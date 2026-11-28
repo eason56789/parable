@@ -1649,11 +1649,365 @@ pub async fn window(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::too
     }
 }
 
+// ============================================================ 程序索引
+
+/// 一个可启动的程序条目（来自开始菜单 .lnk 或桌面快捷方式）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppEntry {
+    /// 显示名（去掉 .lnk 后缀、保留大小写）。
+    pub name: String,
+    /// .lnk 的绝对路径 —— 启动时 ShellExecute 打开它即可（跟随快捷方式的
+    /// 目标与工作目录，不需要自己解析 PE 头）。
+    pub path: String,
+    /// 来源："startmenu" | "desktop"。
+    pub source: &'static str,
+}
+
+/// 扫描开始菜单（系统 + 用户）与桌面，收集所有 .lnk 快捷方式。
+///
+/// 只读目录、不启动任何命令：比 `dir /s` 或 PowerShell 一次性遍历省掉
+/// 一整轮 tool 往返的 token（模型原本要跑 2-3 条 shell 才拿到清单）。
+pub fn scan_apps() -> Vec<AppEntry> {
+    let mut out = Vec::new();
+    let mut roots: Vec<(std::path::PathBuf, &'static str)> = Vec::new();
+    if let Some(pd) = std::env::var_os("ProgramData") {
+        roots.push((
+            std::path::PathBuf::from(pd).join("Microsoft/Windows/Start Menu/Programs"),
+            "startmenu",
+        ));
+    }
+    if let Some(ad) = std::env::var_os("APPDATA") {
+        roots.push((
+            std::path::PathBuf::from(ad).join("Microsoft/Windows/Start Menu/Programs"),
+            "startmenu",
+        ));
+    }
+    if let Some(up) = std::env::var_os("USERPROFILE") {
+        roots.push((
+            std::path::PathBuf::from(&up).join("Desktop"),
+            "desktop",
+        ));
+        roots.push((
+            std::path::PathBuf::from(up).join("OneDrive/Desktop"),
+            "desktop",
+        ));
+    }
+    for (root, source) in roots {
+        collect_lnk(&root, source, 0, &mut out);
+    }
+    // 同名去重（开始菜单里常有 PDF 之类的重复项），保留先扫到的。
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    out
+}
+
+fn collect_lnk(dir: &std::path::Path, source: &'static str, depth: u32, out: &mut Vec<AppEntry>) {
+    // 深度上限 4：Start Menu 通常 2-3 层，防止符号链接造成无限递归。
+    if depth > 4 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for ent in rd.flatten() {
+        let path = ent.path();
+        let Ok(ft) = ent.file_type() else { continue };
+        if ft.is_dir() {
+            collect_lnk(&path, source, depth + 1, out);
+            continue;
+        }
+        let is_lnk = path
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false);
+        if !is_lnk {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let name = stem.trim();
+        // 过滤卸载/帮助这类噪音条目：模型搜 "卸载" 时不该命中一堆卸载程序。
+        let low = name.to_lowercase();
+        if low.contains("uninstall")
+            || low.contains("卸载")
+            || low.contains("readme")
+            || low.contains("帮助")
+            || low.contains("help")
+        {
+            continue;
+        }
+        if name.is_empty() {
+            continue;
+        }
+        out.push(AppEntry {
+            name: name.to_string(),
+            path: path.to_string_lossy().to_string(),
+            source,
+        });
+    }
+}
+
+/// 模糊匹配：名字包含 query（不区分大小写），或 query 的各字符按顺序出现。
+/// 打分排序：完全相等 > 前缀 > 包含 > 子序列，同分按名字长度升序。
+pub fn match_apps<'a>(apps: &'a [AppEntry], query: &str, limit: usize) -> Vec<&'a AppEntry> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return apps.iter().take(limit).collect();
+    }
+    let mut hits: Vec<(i32, usize, &AppEntry)> = Vec::new();
+    for a in apps {
+        let n = a.name.to_lowercase();
+        let score = if n == q {
+            100
+        } else if n.starts_with(&q) {
+            80
+        } else if n.contains(&q) {
+            60
+        } else if is_subsequence(&q, &n) {
+            30
+        } else {
+            continue;
+        };
+        hits.push((score, a.name.chars().count(), a));
+    }
+    hits.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.name.cmp(&y.2.name)));
+    hits.into_iter().take(limit).map(|(_, _, a)| a).collect()
+}
+
+/// q 的字符是否按顺序出现在 n 里（忽略大小写已由调用方处理）。
+fn is_subsequence(q: &str, n: &str) -> bool {
+    let mut it = n.chars();
+    for c in q.chars() {
+        loop {
+            match it.next() {
+                Some(x) if x == c => break,
+                Some(_) => continue,
+                None => return false,
+            }
+        }
+    }
+    true
+}
+
+/// desktop_app：列出 / 搜索 / 启动本机程序（不走命令行，省 token）。
+///
+/// actions:
+///   list   — 列出全部可启动程序（分页；默认 60 条）
+///   search — 按名字模糊搜索（query 必填，默认返回 20 条）
+///   open   — 启动一个程序（name 或 path；path 支持完整 .lnk 路径）
+pub async fn app(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
+    let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
+    match action {
+        "list" | "search" => {
+            let query = a.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let limit = a
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(if action == "list" { 60 } else { 20 })
+                .clamp(1, 500) as usize;
+            ctx.authorize("desktop_app", "list apps", crate::permission::Risk::ReadOnly)
+                .await?;
+            let apps = scan_apps();
+            let total = apps.len();
+            let hits = match_apps(&apps, query, limit);
+            let mut out = String::new();
+            if query.trim().is_empty() {
+                out.push_str(&format!("已安装程序（{total} 个，显示前 {}）:\n", hits.len()));
+            } else {
+                out.push_str(&format!(
+                    "搜索「{query}」命中 {} / 共 {total} 个:\n",
+                    hits.len()
+                ));
+            }
+            for e in &hits {
+                out.push_str(&format!("- {} [{}]\n", e.name, e.source));
+            }
+            if hits.is_empty() {
+                out.push_str("(没有匹配项；换个关键词，或用 action=list 看全部)\n");
+            }
+            Ok(super::tools::ToolOutcome::text(
+                true,
+                format!("Apps · {} / {total}", hits.len()),
+                out,
+            ))
+        }
+        "open" => {
+            let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let path = a.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() && path.is_empty() {
+                return Err(HarnessError::Tool(
+                    "open 需要 `name`（先 search 拿名字）或 `path`（.lnk 绝对路径）".into(),
+                ));
+            }
+            // 解析目标：给了 path 就直接用（必须是已存在的 .lnk/.exe）；
+            // 只给 name 就先查索引，唯一命中才启动。
+            let resolved = if !path.is_empty() {
+                let p = std::path::PathBuf::from(path);
+                if !p.is_file() {
+                    return Err(HarnessError::Tool(format!("文件不存在: {path}")));
+                }
+                if !is_launchable(&p) {
+                    return Err(HarnessError::Tool(
+                        "只允许启动 .lnk / .exe / .bat / .cmd / .msc".into(),
+                    ));
+                }
+                (p.to_string_lossy().to_string(), name.to_string())
+            } else {
+                ctx.authorize("desktop_app", "list apps", crate::permission::Risk::ReadOnly)
+                    .await?;
+                let apps = scan_apps();
+                let hits = match_apps(&apps, name, 8);
+                match hits.len() {
+                    0 => {
+                        return Err(HarnessError::Tool(format!(
+                            "没有名为「{name}」的程序；先用 action=search 查一下"
+                        )))
+                    }
+                    1 => (hits[0].path.clone(), hits[0].name.clone()),
+                    _ => {
+                        let names: Vec<String> = hits.iter().map(|e| e.name.clone()).collect();
+                        return Err(HarnessError::Tool(format!(
+                            "「{name}」命中多个程序，请用更精确的名字或直接给 path：{}",
+                            names.join(" / ")
+                        )));
+                    }
+                }
+            };
+            ctx.authorize(
+                "desktop_app",
+                &format!("open {}", if resolved.1.is_empty() { &resolved.0 } else { &resolved.1 }),
+                crate::permission::Risk::Shell,
+            )
+            .await?;
+            launch(&resolved.0)?;
+            let label = if resolved.1.is_empty() { resolved.0.clone() } else { resolved.1 };
+            Ok(super::tools::ToolOutcome::text(
+                true,
+                format!("Launched {label}"),
+                format!("已启动 {label}"),
+            ))
+        }
+        other => Err(HarnessError::Tool(format!(
+            "unknown desktop_app action: {other}（支持 list / search / open）"
+        ))),
+    }
+}
+
+fn is_launchable(p: &std::path::Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            matches!(
+                e.to_lowercase().as_str(),
+                "lnk" | "exe" | "bat" | "cmd" | "msc"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// ShellExecute 打开 .lnk/.exe：跟随快捷方式（含工作目录与参数），
+/// 比 CreateProcess 直接跑 PE 更贴近用户双击的行为。
+#[cfg(windows)]
+fn launch(path: &str) -> Result<(), HarnessError> {
+    // 用 explorer 打开快捷方式最接近用户双击（会解析 .lnk 的目标与工作目录）；
+    // 不用 cmd /c start，避免多弹一个控制台窗口。
+    let mut cmd = std::process::Command::new("explorer.exe");
+    cmd.arg(path);
+    crate::no_window(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| HarnessError::Tool(format!("启动失败: {e}")))
+}
+
+#[cfg(not(windows))]
+fn launch(_path: &str) -> Result<(), HarnessError> {
+    Err(HarnessError::Tool("desktop_app 仅支持 Windows".into()))
+}
+
 // ============================================================ tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app(name: &str) -> AppEntry {
+        AppEntry {
+            name: name.into(),
+            path: format!("C:/apps/{name}.lnk"),
+            source: "startmenu",
+        }
+    }
+
+    #[test]
+    fn match_apps_ranks_exact_prefix_contains_subsequence() {
+        let apps = vec![
+            app("Visual Studio Code"),
+            app("Code"),
+            app("CodeBlocks"),
+            app("Bilibili Music"),
+            app("微信"),
+        ];
+        // 完全相同排最前
+        let hit: Vec<&str> = match_apps(&apps, "code", 3).iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(hit[0], "Code", "exact match must rank first: {hit:?}");
+        // 前缀次之
+        assert!(hit.contains(&"CodeBlocks"), "prefix match expected: {hit:?}");
+        // 中文包含匹配
+        let hit: Vec<&str> = match_apps(&apps, "微信", 5).iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(hit, vec!["微信"]);
+        // 子序列：bmat → Bilibili Music? 不成立；bm → Bilibili Music 成立
+        let hit: Vec<&str> = match_apps(&apps, "bm", 5).iter().map(|a| a.name.as_str()).collect();
+        assert!(hit.contains(&"Bilibili Music"), "subsequence match expected: {hit:?}");
+        // 无命中
+        assert!(match_apps(&apps, "zzzz", 5).is_empty());
+    }
+
+    #[test]
+    fn match_apps_empty_query_returns_first_n() {
+        let apps = vec![app("A"), app("B"), app("C")];
+        let hit = match_apps(&apps, "   ", 2);
+        assert_eq!(hit.len(), 2, "empty query = paginated listing");
+    }
+
+    #[test]
+    fn is_subsequence_basics() {
+        assert!(is_subsequence("bm", "bilibili music"));
+        assert!(is_subsequence("abc", "abc"));
+        assert!(!is_subsequence("ba", "abc"), "order must be respected");
+        assert!(is_subsequence("", "anything"));
+    }
+
+    #[test]
+    fn launchable_extensions() {
+        for ok in ["a.lnk", "b.EXE", "c.bat", "d.cmd", "e.msc"] {
+            assert!(is_launchable(std::path::Path::new(ok)), "{ok} should be launchable");
+        }
+        for no in ["a.txt", "b.pdf", "noext"] {
+            assert!(!is_launchable(std::path::Path::new(no)), "{no} must be refused");
+        }
+    }
+
+    #[test]
+    fn scan_apps_finds_start_menu_entries() {
+        // 真机扫描：Windows 上开始菜单几乎不可能为空；非 Windows 直接跳过。
+        if !cfg!(windows) {
+            return;
+        }
+        let apps = scan_apps();
+        assert!(!apps.is_empty(), "Start Menu scan returned nothing");
+        // 名字里不该残留 .lnk 后缀
+        assert!(
+            apps.iter().all(|a| !a.name.to_lowercase().ends_with(".lnk")),
+            "trailing .lnk must be stripped"
+        );
+        // 卸载器噪音应被过滤
+        let noisy: Vec<&str> = apps
+            .iter()
+            .filter(|a| {
+                let n = a.name.to_lowercase();
+                n.contains("uninstall") || n.contains("卸载")
+            })
+            .map(|a| a.name.as_str())
+            .collect();
+        assert!(noisy.is_empty(), "uninstallers must be filtered out: {noisy:?}");
+    }
 
     #[test]
     fn desktop_key_map_basics() {

@@ -1387,6 +1387,18 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
+            ToolSpec {
+                name: "desktop_app".into(),
+                description: "Find and launch installed programs WITHOUT a shell: list scans the Start Menu + Desktop for .lnk shortcuts (already filtered of uninstallers/readmes), search does fuzzy name matching (exact > prefix > contains > subsequence), open launches a program by name or .lnk path. Much cheaper than running dir/PowerShell — one call replaces several shell round-trips.".into(),
+                input_schema: obj(json!({
+                    "action": str_prop("list | search | open"),
+                    "query": str_prop("search: fuzzy name to match (Chinese or English, case-insensitive)"),
+                    "limit": int_prop("list/search: max results (default 60 / 20, max 500)"),
+                    "name": str_prop("open: program name from a previous search (must match exactly one)"),
+                    "path": str_prop("open: absolute path to a .lnk/.exe/.bat/.cmd/.msc"),
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator."),
+                }), &[]),
+            },
             // ---- plugin management & authoring (the agent maintains its own plugins) ----
             ToolSpec {
                 name: "plugin_list".into(),
@@ -1576,6 +1588,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "desktop_scroll" => crate::desktop::scroll(args, ctx).await,
                     "desktop_drag" => crate::desktop::drag(args, ctx).await,
                     "desktop_window" => crate::desktop::window(args, ctx).await,
+                    "desktop_app" => crate::desktop::app(args, ctx).await,
                     other => Err(HarnessError::Tool(format!("unknown tool: {other}"))),
                 }
             }

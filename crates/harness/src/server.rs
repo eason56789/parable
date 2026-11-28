@@ -529,8 +529,11 @@ async fn overlay_page() -> Response {
      结束态显示「接管结束，5s 后退出」，5s 后窗口由壳层隐藏。
      圆角收到 10px（比之前的胶囊更偏矩形），毛玻璃 + 顶部高光条。 */
   .pill{position:fixed;left:50%;top:12px;translate:-50%;
-    display:flex;align-items:center;gap:9px;
-    height:34px;padding:0 14px;border-radius:10px;
+    display:flex;align-items:center;justify-content:center;gap:9px;
+    /* 对称 padding：胶囊宽度 = 左padding + 文字窗 + gap + 三点 + 右padding，
+       整体以 left:50% + translate(-50%) 在屏幕上水平居中 ——
+       居中点是「文字与三点组合」的中心，不是文字自己的中心。 */
+    height:34px;padding:0 11px;border-radius:10px;
     background:rgba(22,21,20,.62);
     -webkit-backdrop-filter:blur(18px) saturate(1.5);
             backdrop-filter:blur(18px) saturate(1.5);
@@ -539,7 +542,7 @@ async fn overlay_page() -> Response {
                inset 0 1px 0 rgba(255,255,255,.20),
                0 0 20px rgba(120,140,255,.16);
     color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden;
-    transition:width calc(.2s * var(--o-anim, 1)) cubic-bezier(.2,.8,.2,1)}
+    transition:width .5s cubic-bezier(.2,.8,.2,1)}
   /* 顶部高光：一条从左上到右上的白色渐隐细带，叠在边框内侧 */
   .pill::before{content:'';position:absolute;left:0;right:0;top:0;height:1px;
     background:linear-gradient(90deg,transparent,rgba(255,255,255,.55) 22%,rgba(255,255,255,.75) 50%,rgba(255,255,255,.55) 78%,transparent);
@@ -547,22 +550,43 @@ async fn overlay_page() -> Response {
   /* 文字窗口：固定行高、隐藏溢出；蒙版在两侧做羽化，进出时文字不会硬切。
      flex:none 必须写：overflow:hidden 的 flex 子项默认 min-width:auto 会被
      压缩，文字直接被裁掉（实测「Parable 正在接管你的电脑」只剩前半截）。 */
-  .txt{position:relative;display:block;flex:none;overflow:hidden;white-space:nowrap;
-    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 2px,#000 calc(100% - 2px),transparent 100%);
-            mask-image:linear-gradient(90deg,transparent 0,#000 2px,#000 calc(100% - 2px),transparent 100%)}
+  /* --pad 是左右留白：蒙版渐变带（--fade）落在留白里，字形本体全在
+     不透明区，否则首末字会被压进渐变、看起来被切掉半截（实测「滚动列表」
+     的“滚”字左半边直接消失）。JS 量宽时要把两侧留白加回去。
+     负 margin 抵消 padding：留白只服务蒙版，不参与布局 —— 否则框会凭空
+     变宽 22px，且字形左边距 25px、右边距 55px，视觉上明显偏左。 */
+  /* --pad：蒙版留白（左右对称，字形才在 .txt 内居中）。 */
+  .txt{--pad:7px;--fade:7px;
+    position:relative;display:block;flex:none;overflow:hidden;white-space:nowrap;
+    /* border-box：JS 设的 width 已含左右留白，框宽才是「文字+22px」而不是再加 22px
+       （content-box 下 padding 会额外撑宽，实测框宽多出 22px、文字还偏左）。 */
+    padding:0 var(--pad);box-sizing:border-box;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--fade),#000 calc(100% - var(--fade)),transparent 100%);
+            mask-image:linear-gradient(90deg,transparent 0,#000 var(--fade),#000 calc(100% - var(--fade)),transparent 100%);
+    }
+  /* 位移/透明度跑满 0.25s，模糊提前一点收尾（0.17s）：
+     模糊是最"钝"的一层，拖到最后一刻会显得整段在慢慢化开——
+     让它先落定，剩下的位移继续走完，收尾更利落。 */
   .txt>span{display:block;will-change:transform,filter,opacity;
-    transition:transform .1s cubic-bezier(.4,0,.2,1),
-               filter .1s linear,
-               opacity .1s linear}
+    transition:transform .25s cubic-bezier(.4,0,.2,1),
+               filter .17s ease-out,
+               opacity .25s linear}
   /* 旧的这一格：模糊 + 左移 */
   .txt>span.out{transform:translateX(-46%);filter:blur(5px);opacity:0}
   /* 新的这一格：起手在右侧、糊着，随即归位清晰 */
   .txt>span.in{transform:translateX(46%);filter:blur(5px);opacity:0}
   .txt>span.still{transform:none;filter:none;opacity:1}
   /* 结束态：收成更暗的色调，提示「正在退出」 */
-  .pill.done{background:rgba(30,29,27,.60);border-color:rgba(255,255,255,.10)}
+  /* 结束态隐藏三点，连 gap 一起归零 —— 否则 gap 仍占 9px，文字窗口在
+     剩余空间里居中就偏右（实测左 26px / 右 35px）。 */
+  /* 结束态隐藏三点：gap 归零，剩余内容（只有文字）自然跟着胶囊居中。 */
+  .pill.done{gap:0;background:rgba(30,29,27,.60);border-color:rgba(255,255,255,.10)}
   .pill.done::after{content:'';position:absolute;left:14px;right:14px;bottom:0;height:1px;
     background:linear-gradient(90deg,transparent,rgba(140,255,190,.55),transparent)}
+  /* 三点固定在胶囊右内侧，占位不影响文字居中 */
+  /* 三点是正常 flex 子项：宽度自然计入胶囊（之前绝对定位 + JS 硬编码
+     留白，实测三点压在文字上）。.txt 与 #dots 之间由 gap 分隔。 */
+  #dots{display:inline-flex;gap:3px;flex:none}
   .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;flex:none;
     animation:bounce 1.2s ease-in-out infinite}
   .dot:nth-child(2){animation-delay:.15s;background:#b59bff}
@@ -600,7 +624,9 @@ async fn overlay_page() -> Response {
   const dots = document.getElementById('dots');
   const qs = new URLSearchParams(location.search);
   const token = qs.get('token') || '';
-  if (!token) return;
+  // 演示模式不需要 token（不连 SSE），必须在 token 守卫之前分流。
+  const demoMode = qs.get('demo') === '1';
+  if (!token && !demoMode) return;
 
   let cur = document.getElementById('t1');
   let curText = cur.textContent;
@@ -625,23 +651,43 @@ async fn overlay_page() -> Response {
     oldEl.style.left = '0';
     oldEl.style.top = '0';
 
+    // 用离屏探针量新文字的「自然宽度」。探针必须挂到 body 且 position:fixed：
+    // 挂在 .pill 里会被 flex 布局当作子项参与分配，量出来受容器宽度影响
+    //（实测「接管结束，5s 后退出」量到 46px 而实际需要 124px）。
+    const probe = document.createElement('span');
+    probe.textContent = next;
+    probe.style.cssText =
+      'position:fixed;left:-9999px;top:0;visibility:hidden;white-space:nowrap;pointer-events:none';
+    const tsp = getComputedStyle(cur);
+    ['font','fontSize','fontFamily','fontWeight','letterSpacing'].forEach(k => {
+      if (tsp[k]) probe.style[k] = tsp[k];
+    });
+    document.body.appendChild(probe);
+    const w1 = Math.ceil(probe.getBoundingClientRect().width);
+    probe.remove();
+
     const inn = document.createElement('span');
     inn.className = 'in';
     inn.textContent = next;
     txt.appendChild(inn);
 
-    // 新字自然宽度：临时放开宽度量一次，再设成目标宽度让容器过渡伸展。
-    txt.style.width = 'auto';
-    const w1 = inn.getBoundingClientRect().width;
-    void inn.offsetWidth;               // 让 .in 初始态生效
-    txt.style.width = w1 + 'px';
+    // 胶囊宽度改由内容自然撑开（文字窗 + gap + 三点 + 左右 padding）：
+    // 不再由 JS 硬编码 —— 硬编码的留白值算不准实际三点宽，实测会把三点
+    // 压到文字上、结束态右侧还不留白。
+    // 过渡靠 .txt 自身宽度变化带动：先把旧宽钉成 px 再落到新宽。
+    if (Math.abs(w1 - txt.getBoundingClientRect().width) >= 1) {
+      const cur2 = Math.round(txt.getBoundingClientRect().width);
+      txt.style.width = cur2 + 'px';
+      void getComputedStyle(txt).width;
+      txt.style.width = (w1 + parseFloat(getComputedStyle(txt).paddingLeft || '0') * 2) + 'px';
+    }
 
     requestAnimationFrame(() => {
       oldEl.className = 'out';
       inn.className = 'still';
     });
     // 出场（100ms）结束后移除旧节点。
-    setTimeout(() => { if (oldEl.parentNode) oldEl.remove(); }, 140);
+    setTimeout(() => { if (oldEl.parentNode) oldEl.remove(); }, 300);
     cur = inn;
   }
 
@@ -663,6 +709,37 @@ async fn overlay_page() -> Response {
     pill.classList.remove('done');
     dots.style.display = '';
   }
+
+  /* 演示模式（?demo=1）：不连 SSE，自己循环演一遍完整过程——
+     接管开始 → 逐步摘要 → 结束倒计时 → 淡出 → 重来。
+     用于预览动效、截图与验收，不影响真实接管（真实模式只走 SSE）。 */
+  function runDemo() {
+    const steps = ['读取屏幕', '点播放按钮', '输入歌名', '找评论区', '滚动列表', '读取窗口'];
+    const tick = (fn, ms) => new Promise(r => setTimeout(() => { fn(); r(); }, ms));
+    (async () => {
+      for (;;) {
+        resetPill();
+        setText('Parable 正在接管你的电脑');
+        await tick(() => {}, 1400);
+        for (const s of steps) await tick(() => setText(s), 900);
+        await tick(() => showDone(5000), 700);
+        await tick(() => {}, 5400);           // 等淡出走完
+        document.body.style.opacity = '0';
+        await tick(() => {                     // 清场，下一轮从零开始
+          txt.style.width = '';
+          [...txt.querySelectorAll('span')].slice(1).forEach(el => el.remove());
+          cur = txt.querySelector('span');
+          cur.className = 'still';
+          cur.style.position = '';
+          cur.style.left = '';
+          cur.style.top = '';
+          cur.textContent = 'Parable 正在接管你的电脑';
+          curText = cur.textContent;
+        }, 500);
+      }
+    })();
+  }
+  if (demoMode) { runDemo(); return; }
 
   async function connect() {
     try {
