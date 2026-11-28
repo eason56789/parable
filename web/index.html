@@ -309,11 +309,23 @@ body.chat #chat{opacity:1;pointer-events:auto}
 /* 已经滚到顶部时撤掉渐隐：否则第一行会被顶部蒙版吃掉，永远看不完整。 */
 .th.open.clipped.top .thb>div::before{opacity:0}
 .th.open.clipped.top .thbody{-webkit-mask-image:none;mask-image:none}
-/* ---- 工具运行组：同一气泡里连续出现的工具卡折叠成一行统计，可展开 ---- */
-.tgrp{margin:0 0 4px}
-/* 紧贴组壳的正文行收敛自己的段距，避免「段距+组距」叠加出大缝；
-   上下都收敛到 4px：上方 = 前段 4px + 组 0，下方 = 组 4px + 段 0，视觉对称 */
-.ab>*:has(+ .tgrp){margin-bottom:4px}
+/* ---- 工具运行组：同一气泡里连续出现的工具卡折叠成一行统计，可展开 ----
+   间距规则（与正文段落统一，避免「离得近的是工具、离得远的是段落」）：
+
+     · 工具组与正文之间：上下各 8px，**两侧相等**
+     · 段落与段落之间：仍是 .9em（约 13px），比工具组略松 ——
+       工具组是「过程的注脚」，贴着它所属的那段文字更合理
+
+   实现上用 margin 而不是 gap：`.ab` 是普通块容器，靠 `:has()` 把
+   「前一段」的下边距收敛到同一个值，两侧才不会因为两个 margin 相加而失衡。 */
+/* 与正文用同一套节奏：上下都取 .55em（约 8px），紧致但不贴。
+   之所以不再用 .9em：工具组是一行 13px 的灰字，给到段落的段距会显得
+   「一行的东西占了两段的空」。 */
+.tgrp{margin:.55em 0}
+.ab>*:has(+ .tgrp){margin-bottom:.55em}
+/* 注：不额外收敛 .wktop 的下边距。相邻 margin 取较大值而不是相加，
+   写一条 2px 也不会改变结果（.tgrp 的 8.8px 会赢），只会让读代码的人
+   误以为那里更紧。 */
 .tgrp-h{display:flex;align-items:center;gap:7px;max-width:100%;padding:2px 0;border:0;background:none;color:var(--fg2);font:13px var(--sans);cursor:pointer;text-align:left;transition:color calc(.2s * var(--animd))}
 .tgrp-h:hover{color:var(--fg)}
 .tgrp-ic{display:flex;flex:none}.tgrp-ic svg{width:14px;height:14px}
@@ -2764,7 +2776,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.4.1';
+const APP_VER = '0.4.2';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
