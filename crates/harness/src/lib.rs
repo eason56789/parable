@@ -26,6 +26,7 @@ pub mod skills;
 pub mod subagent;
 pub mod team;
 pub mod term;
+pub mod takeover;
 pub mod tools;
 pub mod token;
 pub mod usage;

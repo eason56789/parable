@@ -1535,15 +1535,28 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "computer_navigate" => crate::computer::navigate(args, ctx).await,
             "computer_tabs" => crate::computer::tabs(args, ctx).await,
             "computer_wait" => crate::computer::wait_ms(args, ctx).await,
-            "desktop_snapshot" => crate::desktop::snapshot(args, ctx).await,
-            "desktop_screenshot" => crate::desktop::screenshot(args, ctx).await,
-            "desktop_extract" => crate::desktop::extract(args, ctx).await,
-            "desktop_click" => crate::desktop::click(args, ctx).await,
-            "desktop_type" => crate::desktop::type_text(args, ctx).await,
-            "desktop_key" => crate::desktop::key(args, ctx).await,
-            "desktop_scroll" => crate::desktop::scroll(args, ctx).await,
-            "desktop_drag" => crate::desktop::drag(args, ctx).await,
-            "desktop_window" => crate::desktop::window(args, ctx).await,
+            // OS 级桌面接管：这组工具动的是用户整台电脑（截屏/读屏/注入
+            // 鼠标键盘/管理窗口），先过接管闸门（设置预允许 → 本轮已批准
+            // → 「是否允许 Parable 接管你的电脑」确认框），再进各工具的
+            // 逐次授权。见 takeover.rs。
+            d if d.starts_with("desktop_") => {
+                let bridge = ctx.desktop.as_ref().ok_or_else(|| {
+                    HarnessError::Tool("desktop 未挂载".into())
+                })?;
+                bridge.ensure_takeover(ctx).await?;
+                match d {
+                    "desktop_snapshot" => crate::desktop::snapshot(args, ctx).await,
+                    "desktop_screenshot" => crate::desktop::screenshot(args, ctx).await,
+                    "desktop_extract" => crate::desktop::extract(args, ctx).await,
+                    "desktop_click" => crate::desktop::click(args, ctx).await,
+                    "desktop_type" => crate::desktop::type_text(args, ctx).await,
+                    "desktop_key" => crate::desktop::key(args, ctx).await,
+                    "desktop_scroll" => crate::desktop::scroll(args, ctx).await,
+                    "desktop_drag" => crate::desktop::drag(args, ctx).await,
+                    "desktop_window" => crate::desktop::window(args, ctx).await,
+                    other => Err(HarnessError::Tool(format!("unknown tool: {other}"))),
+                }
+            }
             "doc_read" => crate::docs::doc_read(args, ctx).await,
             "doc_create" => crate::docs::doc_create(args, ctx).await,
             "doc_edit" => crate::docs::doc_edit(args, ctx).await,

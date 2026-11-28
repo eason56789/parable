@@ -306,6 +306,12 @@ pub struct Config {
     /// （内置浏览器独立窗口）/ "system"（系统默认浏览器）。
     #[serde(default = "default_link_target")]
     pub link_target: String,
+    /// OS 级桌面接管预允许（TakeoverGate）：开启后 desktop_* 工具不再弹
+    /// 「是否允许 Parable 接管你的电脑」确认框。来源有两处——确认框里勾
+    /// 「记住我的选择」（takeover.rs answer 的 remember 分支）和设置里的
+    /// 开关，二者写同一个字段；关掉即恢复每轮询问。
+    #[serde(default)]
+    pub desktop_takeover_allowed: bool,
 
     // ---- 通知 ---------------------------------------------------------
     /// turn 结束且页面在后台时弹系统通知。
@@ -648,6 +654,7 @@ impl Default for Config {
             ctx_warn_pct: default_ctx_warn(),
             browser_headless: true,
             link_target: default_link_target(),
+            desktop_takeover_allowed: false,
             notify: true,
             notify_sound: false,
             auto_archive_days: 0,

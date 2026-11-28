@@ -1155,6 +1155,43 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .aum-x:hover{background:var(--hov);color:var(--fg)}
 .aum-bd{padding:2px 22px 4px;overflow:auto;min-height:0}
 .aum-ft{display:flex;justify-content:flex-end;gap:8px;padding:12px 22px 18px;border-top:.5px solid var(--line);margin-top:12px}
+/* ── 接管确认弹窗（#tkm）────────────────────────────────────────
+   仿系统权限对话框：权限✓列表、可展开详情、记住勾选、是/否。
+   z-index 130 高于普通弹层（120）：接管请求可能在任何界面状态下弹出。 */
+#tkm{position:fixed;inset:0;z-index:130;display:grid;place-items:center;padding:20px;
+  background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
+  opacity:0;pointer-events:none;
+  transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
+#tkm.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.tkmb{width:min(460px,92vw)}
+#tkm.open .cfmb{opacity:1;transform:none}
+.tkm-t{font:600 15.5px var(--sans);color:var(--fg);margin-bottom:14px}
+.tkm-sec{margin-bottom:10px}
+.tkm-lbl{display:block;font:600 12.5px var(--sans);color:var(--fg2);margin-bottom:8px}
+.tkm-perms{list-style:none;margin:0;padding:0}
+.tkm-perms li{display:flex;align-items:flex-start;gap:9px;padding:5px 0;
+  font:13px/1.5 var(--sans);color:var(--fg)}
+.tkm-perms li::before{content:'✓';flex:none;width:17px;height:17px;margin-top:1px;
+  display:grid;place-items:center;border-radius:50%;
+  background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);
+  font:600 11px/1 var(--sans)}
+.tkm-more{border:0;background:none;padding:0;cursor:pointer;
+  font:13px var(--sans);color:var(--accent);
+  transition:opacity calc(.15s * var(--animd))}
+.tkm-more:hover{opacity:.8}
+.tkm-detail{margin-top:10px;padding:12px 14px;border-radius:10px;background:var(--hov);
+  font:12.5px/1.7 var(--sans);color:var(--fg2);white-space:pre-line}
+.tkm-remember{display:flex;align-items:center;gap:9px;margin-top:14px;cursor:pointer;
+  font:13px var(--sans);color:var(--fg)}
+.tkm-remember input{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
+/* 两列等宽按钮；scoped 到 #tkm 压过 .cfma 的 flex（同为单类选择器时后者居后） */
+#tkm .tkm-ft{margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#tkm .tkm-ft .btn{height:38px}
+/* 「是」为主动作：accent 实底（参考系统权限对话框的蓝色主按钮） */
+#tkm #tkm-yes{background:var(--accent);border-color:var(--accent);color:#fff}
+#tkm #tkm-yes:hover{filter:brightness(1.06)}
+.tkm-timer{margin-top:10px;text-align:center;font:11.5px var(--sans);color:var(--fg2);
+  opacity:.75}
 /* 弹窗里 .tk-form 去掉自带边框/留白：卡片本身就是容器，避免「框中框」。 */
 .aum-bd .tk-form{margin:0;padding:0;border:0;border-radius:0;gap:10px}
 /* 弹窗内表单：控件统一间距与盒模型，行内控件等宽自适应，文本框整行撑满。 */
@@ -2680,6 +2717,19 @@ body.r2-ws-drag #r2-ws{transition:none}
     <button class="btn" id="injm-save"></button>
   </div>
 </div></div>
+<!-- OS 级桌面接管确认弹窗（takeover）：仿系统权限对话框 —— 请求的权限✓列表、
+     显示更多详细信息、记住我的选择、是/否。答案 POST /api/takeover。
+     z-index 130：接管请求可能从设置层/任意弹层之上冒出来。 -->
+<div id="tkm"><div class="cfmb tkmb">
+  <div class="cfmt tkm-t"></div>
+  <div class="tkm-sec"><b class="tkm-lbl" id="tkm-req-lbl"></b>
+    <ul class="tkm-perms" id="tkm-perms"></ul></div>
+  <button type="button" class="tkm-more" id="tkm-more"></button>
+  <div class="tkm-detail" id="tkm-detail" hidden></div>
+  <label class="tkm-remember"><input type="checkbox" id="tkm-remember-ck"><span id="tkm-remember-lbl"></span></label>
+  <div class="cfma tkm-ft"><button class="btn ghost" id="tkm-no"></button><button class="btn" id="tkm-yes"></button></div>
+  <div class="tkm-timer" id="tkm-timer"></div>
+</div></div>
 <div id="pib"><div class="cfmb">
   <div class="cfmt"></div>
   <input class="pibi" type="text" spellcheck="false" autocomplete="off">
@@ -3078,6 +3128,16 @@ const L = {
     inj_err_name:'请填写名称', inj_err_content:'请填写注入内容',
     inj_count:'{n} 条注入', inj_enabled_n:'启用中',
     inj_pos_h:{before_system:'拼在系统提示词之前', after_system:'拼在系统提示词之后', top_of_chat:'作为一条消息插到对话最开头', bottom_of_chat:'作为一条消息插到最新消息之前', at_depth:'作为一条消息插到指定深度'},
+    // tkm_ 前缀（takeover modal）：tk_ 已被用量面板占用（tk_title = Token 用量）
+    tkm_title:'是否允许 Parable 接管你的电脑？',
+    tkm_req:'请求的权限：',
+    tkm_perm_mouse:'控制鼠标与键盘', tkm_perm_win:'打开、排列和关闭所有窗口',
+    tkm_perm_screen:'读取屏幕内容与窗口结构', tkm_perm_type:'在任意窗口输入文本（含中文）',
+    tkm_more:'显示更多详细信息', tkm_less:'收起详细信息',
+    tkm_detail:'Parable 将通过屏幕截图与辅助功能读取屏幕，并把鼠标移动、点击、键盘输入（含中文输入法）直接发送到真实的窗口。模型可以看到屏幕上的全部内容——包括其他应用里未加密显示的信息。只影响当前这一轮对话；你随时可以在「设置 → 权限与思考」里关闭「默认允许桌面接管」恢复每次询问。',
+    tkm_remember:'记住我的选择，不再询问', tkm_yes:'是', tkm_no:'否',
+    tkm_timer:'{n} 秒后未应答将自动拒绝',
+    pcAllow:'默认允许桌面接管', pcAllowH:'开启后，模型操作你的电脑（desktop 工具：截屏、读屏、控制鼠标键盘、管理窗口）不再弹出确认框。关闭即恢复每轮询问。',
     sysprev:'预览下一轮发出的 system 原文',
     dsk:'DeepSeek 搜索 API Key', dskh:'填入后启用 deepseek_search 工具（DeepSeek 内置搜索引擎，返回带评分的网页结果）；留空则该工具不可用',
     lang:'语言', think:'显示思考过程', toolThink:'工具调用之间显示思考过程', toolThinkH:'默认关闭；关闭时只显示第一次工具调用前的思考，工具之间和工具之后的思考会隐藏。', theme:'配色模式', light:'浅色', auto:'跟随系统', dark:'深色',
@@ -3432,6 +3492,15 @@ const L = {
     inj_err_name:'Name is required', inj_err_content:'Content is required',
     inj_count:'{n} injections', inj_enabled_n:'enabled',
     inj_pos_h:{before_system:'Prepended to the system prompt', after_system:'Appended to the system prompt', top_of_chat:'Inserted as a message at the very start', bottom_of_chat:'Inserted as a message before the latest one', at_depth:'Inserted as a message at the given depth'},
+    tkm_title:'Allow Parable to take over your computer?',
+    tkm_req:'Requested permissions:',
+    tkm_perm_mouse:'Control the mouse and keyboard', tkm_perm_win:'Open, arrange and close all windows',
+    tkm_perm_screen:'Read screen contents and window structure', tkm_perm_type:'Type text into any window (incl. CJK input)',
+    tkm_more:'Show more details', tkm_less:'Hide details',
+    tkm_detail:'Parable will read the screen via screenshots and accessibility APIs, and send real mouse movement, clicks and keyboard input (including CJK IME) directly to your windows. The model can see everything on screen — including any information displayed unencrypted in other apps. This only lasts for the current turn; you can turn off "Allow desktop takeover by default" in Settings → Permissions at any time to restore per-turn prompts.',
+    tkm_remember:'Remember my choice, don\'t ask again', tkm_yes:'Yes', tkm_no:'No',
+    tkm_timer:'Auto-denied after {n}s without an answer',
+    pcAllow:'Allow desktop takeover by default', pcAllowH:'When on, the model operating your computer (desktop tools: screenshot, read screen, control mouse/keyboard, manage windows) no longer asks for confirmation. Turn off to restore per-turn prompts.',
     sysprev:'Preview the raw system text sent next turn',
     dsk:'DeepSeek search API key', dskh:'Enables the deepseek_search tool (DeepSeek\u2019s in-house search engine, returns scored web results); leave empty to keep the tool disabled',
     prefsh:'What preferences should Parable consider in responses?',
@@ -3625,6 +3694,8 @@ const DEF = {
   notify:true, notifySound:false, autoArchiveDays:0,
   codeLineNumbers:true, codeWrap:false,
   httpProxy:'', httpNoProxy:'', modelIoLog:false, enterMode:'enter', browserHeadless:true, linkTarget:'side',
+  // OS 级桌面接管预允许（takeover）：默认关 = 每个 turn 首次 desktop 操作都问
+  desktopAllow:false,
   sessionRetentionDays:0, hooks:[], profiles:[], activeProfile:''
 };
 // 本地缓存不落敏感字段：搜索/模型 API Key 只由服务端 /config 下发到内存，
@@ -3844,7 +3915,7 @@ function settingsPatch() {
         askAutoResolve: S.askAutoResolve, keepAwake: S.keepAwake, ctxWarnPct: S.ctxWarnPct,
         notify: S.notify, notifySound: S.notifySound, autoArchiveDays: S.autoArchiveDays,
         codeLineNumbers: S.codeLineNumbers, codeWrap: S.codeWrap,
-        httpProxy: S.httpProxy, httpNoProxy: S.httpNoProxy, modelIoLog: S.modelIoLog, enterMode: S.enterMode, browserHeadless: S.browserHeadless, linkTarget: S.linkTarget,
+        httpProxy: S.httpProxy, httpNoProxy: S.httpNoProxy, modelIoLog: S.modelIoLog, enterMode: S.enterMode, browserHeadless: S.browserHeadless, linkTarget: S.linkTarget, desktopAllow: S.desktopAllow,
         sessionRetentionDays: S.sessionRetentionDays, hooks: S.hooks, profiles: S.profiles, activeProfile: S.activeProfile
   };
 }
@@ -3961,6 +4032,103 @@ function confirmBox(message, opts) {
     // 焦点落在取消按钮上（危险确认默认不预聚焦确定键），回车/空格由 onKey 分流。
     setTimeout(() => (danger ? cancelBtn : okBtn).focus(), 60);
   });
+}
+
+/* ==================================================================
+   OS 级桌面接管确认弹窗（#tkm）
+   ------------------------------------------------------------------
+   takeover.rs 的 TakeoverGate 在本轮首次 desktop_* 调用时发
+   takeover.request 事件并阻塞等答案；这里渲染「是否允许 Parable 接管
+   你的电脑」弹窗（仿系统权限对话框），答案 POST /api/takeover：
+   - 是        → allow（仅本轮）
+   - 勾记住 + 是 → remember（本轮 + 永久写入配置，等同设置里的开关）
+   - 否 / Esc / 点背景 / 300s 无应答 → deny（拒绝，安全默认）
+   ================================================================== */
+let tkCallId = null;      // 当前弹窗对应的请求 call_id
+let tkTimer = null;       // 倒计时 interval
+const TK_TIMEOUT = 300;   // 与后端 ASK_TIMEOUT_SECS 一致
+
+function tkAnswer(decision) {
+  const id = tkCallId;
+  tkClose();
+  if (!id) return;
+  api('/takeover', { method: 'POST', body: { call_id: id, decision } }).catch(() => {});
+}
+
+function tkClose() {
+  const w = $('#tkm');
+  if (tkTimer) { clearInterval(tkTimer); tkTimer = null; }
+  tkCallId = null;
+  w.classList.remove('open');
+  document.body.classList.remove('modal-open');
+}
+
+function tkOpen(callId) {
+  const w = $('#tkm');
+  if (!w) return;
+  // 同一请求重复推送（重连恢复）不重开；新请求顶掉旧的：后端 300s 超时
+  // 会把未应答的旧请求按拒绝收场，界面只展示最新的一条。
+  if (tkCallId === callId) return;
+  if (tkTimer) { clearInterval(tkTimer); tkTimer = null; }
+  tkCallId = callId;
+
+  $('#tkm .tkm-t').textContent = t('tkm_title');
+  $('#tkm-req-lbl').textContent = t('tkm_req');
+  $('#tkm-perms').innerHTML = ['tkm_perm_mouse', 'tkm_perm_win', 'tkm_perm_screen', 'tkm_perm_type']
+    .map(k => '<li>' + esc(t(k)) + '</li>').join('');
+  $('#tkm-detail').textContent = t('tkm_detail');
+  $('#tkm-detail').hidden = true;
+  $('#tkm-more').textContent = t('tkm_more');
+  $('#tkm-remember-ck').checked = false;
+  $('#tkm-remember-lbl').textContent = t('tkm_remember');
+  $('#tkm-yes').textContent = t('tkm_yes');
+  $('#tkm-no').textContent = t('tkm_no');
+  $('#tkm-more').onclick = () => {
+    const d = $('#tkm-detail');
+    d.hidden = !d.hidden;
+    $('#tkm-more').textContent = t(d.hidden ? 'tkm_more' : 'tkm_less');
+  };
+
+  // 300s 倒计时：与后端超时对齐，到点按拒绝收场（安全默认）。
+  let left = TK_TIMEOUT;
+  const tim = $('#tkm-timer');
+  const drawTim = () => { tim.textContent = t('tkm_timer').replace('{n}', String(left)); };
+  drawTim();
+  tkTimer = setInterval(() => {
+    left--;
+    if (left <= 0) { tkAnswer('deny'); return; }
+    drawTim();
+  }, 1000);
+
+  $('#tkm-yes').onclick = () => {
+    const remember = $('#tkm-remember-ck').checked;
+    if (remember) {
+      // 本地立即生效（不等 PATCH 往返），再由后端持久化同一字段。
+      S.desktopAllow = true;
+      flushSettings();
+      tkAnswer('remember');
+    } else {
+      tkAnswer('allow');
+    }
+  };
+  $('#tkm-no').onclick = () => tkAnswer('deny');
+  const onKey = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); tkAnswer('deny'); }
+  };
+  document.addEventListener('keydown', onKey, true);
+  w.onclick = e => { if (e.target === w) tkAnswer('deny'); };
+  // 关闭时撤键盘钩子（tkAnswer→tkClose 之后事件已无意义，避免泄漏）。
+  const obs = new MutationObserver(() => {
+    if (!w.classList.contains('open')) {
+      document.removeEventListener('keydown', onKey, true);
+      obs.disconnect();
+    }
+  });
+  obs.observe(w, { attributes: true, attributeFilter: ['class'] });
+
+  document.body.classList.add('modal-open');
+  w.classList.add('open');
+  setTimeout(() => { try { $('#tkm-yes').focus({ preventScroll: true }); } catch (e) {} }, 60);
 }
 
 /* ---- 自写的输入框 ----------------------------------------------------
@@ -8550,6 +8718,18 @@ function dispatch(ev) {
           }
         }
       }
+      break;
+
+    case 'takeover.request':
+      // {callId, tool:"desktop"}：OS 级接管确认（takeover.rs）。弹窗应答
+      // 走 POST /api/takeover；超时后端按拒绝收场。
+      tkOpen(ev.callId);
+      break;
+
+    case 'takeover.active':
+      // {active}：指示器状态由桌面壳的覆盖窗承担（main.rs 订阅同一事件），
+      // 前端只记状态供后续 UI（徽标等）使用。
+      S.takeoverActive = !!ev.active;
       break;
 
     case 'question':
@@ -13411,6 +13591,9 @@ const SC = {
   p:[
     { k:'perm', t:'rl', l:'permT', h:'permH', o:PK },
     { k:'lvl', t:'seg', l:'lvlT', o:[0,1,2,3], i:1, p:'l' },
+    // OS 级桌面接管预允许：开了之后 desktop_* 工具不再弹「是否允许接管」
+    // 确认框（takeover.rs）。与确认框里勾「记住我的选择」写同一配置字段。
+    { k:'desktopAllow', t:'tg', l:'pcAllow', h:'pcAllowH' },
     { t:'rules', l:'rulesT', h:'rulesH' },
     { t:'profiles', l:'profT', h:'profH' }
   ],
@@ -13494,7 +13677,7 @@ const TAB_KW = {
   s:'搜索 密钥 key deepseek anysearch 供应商 搜索接口 pref',
   a:'主题 深色 浅色 字体 字号 宽度 强调色 配色 侧栏 theme font size width accent',
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
-  p:'权限 文件 工具 命令 规则 允许 禁止 permission mode',
+  p:'权限 文件 工具 命令 规则 允许 禁止 permission mode 接管 电脑 desktop takeover 鼠标 键盘',
   n:'动画 流式 速度 模糊 animation stream blur',
   bg:'背景 底图 壁纸 图片 模糊 亮度 透明度 缩放 wallpaper background image blur brightness opacity',
   net:'网络 代理 proxy http https 证书',
@@ -16838,10 +17021,19 @@ addEventListener('focus', ensureEvents);
  */
 async function restorePending() {
   let list = [];
+  let takeover = [];
   try {
     const r = await api('/pending');
     list = r.permissions || [];
+    takeover = r.takeover || [];
   } catch (e) { return; }
+  // 接管确认框：与会话无关地弹（OS 级操作是全局的；但同一时刻只展示
+  // 最新一条，旧请求由后端超时兜底）。挂起中的请求若正好属于当前可见
+  // 会话之外，也照样弹——用户必须给出答案，否则那个会话的 desktop 调用
+  // 只能等 300s 超时拒绝。
+  for (const tk of takeover) {
+    if (tk.id) tkOpen(tk.id);
+  }
   for (const p of list) {
     const callId = p.id || p.callId;
     if (!callId || toolEls[callId]) continue;
@@ -19849,6 +20041,7 @@ async function boot() {
       enterMode: c.enter_mode ?? S.enterMode,
       browserHeadless: c.browser_headless ?? S.browserHeadless,
       linkTarget: c.link_target ?? S.linkTarget,
+      desktopAllow: c.desktop_takeover_allowed ?? S.desktopAllow,
       sessionRetentionDays: c.session_retention_days ?? S.sessionRetentionDays,
       hooks: c.hooks ?? S.hooks,
       profiles: c.profiles ?? S.profiles,

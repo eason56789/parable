@@ -251,6 +251,9 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/interrupt", post(interrupt))
         .route("/permission", post(permission))
         .route("/answer", post(answer))
+        // OS 级桌面接管的确认框应答（takeover.rs）：allow=仅本轮，
+        // remember=本轮 + 永久写入配置，deny=拒绝。
+        .route("/takeover", post(takeover_answer))
         .route("/config", get(get_config).patch(patch_config))
         // 内置提示词的默认模板：设置页「恢复默认」与首次打开编辑器都要它
         .route("/config/builtin-prompt", get(get_builtin_prompt))
@@ -393,6 +396,10 @@ pub fn build_router(state: SharedState) -> Router {
         .nest("/api", api)
         .route("/", get(index))
         .route("/index.html", get(index))
+        // 接管指示器覆盖窗的页面：纯 CSS 动画（四边彩光 + 顶部胶囊），
+        // 无任何 API 调用与数据，桌面壳的 overlay 窗口加载它。挂在 /
+        // 的守卫之下（Host/Origin + security headers）。
+        .route("/overlay", get(overlay_page))
         .fallback(get(index))
         .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
@@ -445,6 +452,88 @@ async fn index(
     resp.headers_mut().insert(
         axum::http::header::PRAGMA,
         axum::http::HeaderValue::from_static("no-cache"),
+    );
+    apply_html_security_headers(resp.headers_mut());
+    resp
+}
+
+/// GET /overlay — 接管指示器覆盖窗的页面（crates/app 的 "overlay" 窗口加载）。
+///
+/// 纯展示：四边彩虹流光 + 顶部居中「parable正在接管你的电脑」胶囊 + 三点
+/// 弹跳动画。没有任何脚本与 API 调用（无 token 需求、无外联），显隐由桌面
+/// 壳订阅 `takeover.active` 事件控制窗口本身。style-src 'unsafe-inline' 已
+/// 在 apply_html_security_headers 放行，inline <style> 可用。
+async fn overlay_page() -> Response {
+    const HTML: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>parable takeover</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;
+    font:600 13px/1 "Segoe UI",system-ui,sans-serif;user-select:none}
+
+  /* ── 四边彩虹流光 ─────────────────────────────────────────────
+     全视口固定层 + conic-gradient 以注册自定义属性 --a 作角度动画
+     （Chromium @property，WebView2 evergreen 支持），mask 只露出一圈
+     边环（外沿全显、内沿挖空），模糊层在其下方制造光晕。
+     注意不能用「旋转巨型方块」的经典 border 技巧：环带在方块边缘，
+     方块一大环带就跑到视口外、一小旋转时又盖不住角 —— 角度动画没有
+     这两个问题。prefers-reduced-motion 时静止为静态彩虹边。 */
+  @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+  .ring,.halo{position:fixed;inset:0;
+    background:conic-gradient(from var(--a) at 50% 50%,
+      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d)}
+  .ring{
+    -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+    -webkit-mask-composite:xor;
+            mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+            mask-composite:exclude;
+    padding:3.5vmin;box-sizing:border-box;
+    animation:spin 7s linear infinite}
+  .halo{
+    -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+    -webkit-mask-composite:xor;
+            mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+            mask-composite:exclude;
+    padding:7vmin;box-sizing:border-box;
+    filter:blur(18px) saturate(1.25);opacity:.55;
+    animation:spin 7s linear infinite reverse}
+  @keyframes spin{to{--a:360deg}}
+  @media (prefers-reduced-motion: reduce){
+    .ring,.halo{animation:none}
+  }
+
+  /* ── 顶部居中胶囊 ───────────────────────────────────────────── */
+  .pill{position:fixed;left:50%;top:12px;translate:-50%;
+    display:flex;align-items:center;gap:10px;
+    padding:8px 18px 8px 16px;border-radius:999px;
+    background:rgba(22,21,20,.92);
+    border:1px solid rgba(255,255,255,.14);
+    box-shadow:0 6px 24px rgba(0,0,0,.45),0 0 18px rgba(120,140,255,.18);
+    color:#f0ede8;letter-spacing:.4px;white-space:nowrap}
+  .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;
+    animation:bounce 1.2s ease-in-out infinite}
+  .dot:nth-child(2){animation-delay:.15s;background:#b59bff}
+  .dot:nth-child(3){animation-delay:.3s;background:#7fe0ff}
+  @keyframes bounce{0%,100%{transform:translateY(0);opacity:.35}
+    40%{transform:translateY(-5px);opacity:1}}
+  @media (prefers-reduced-motion: reduce){
+    .dot{animation:none;opacity:.9}
+  }
+</style></head>
+<body>
+  <div class="halo"></div>
+  <div class="ring"></div>
+  <div class="pill">parable正在接管你的电脑
+    <span style="display:inline-flex;gap:4px">
+      <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    </span>
+  </div>
+</body></html>"#;
+    let mut resp = Html(HTML).into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, must-revalidate"),
     );
     apply_html_security_headers(resp.headers_mut());
     resp
@@ -897,6 +986,36 @@ async fn answer(
     Json(json!({"answered": ok})).into_response()
 }
 
+#[derive(Debug, Deserialize)]
+struct TakeoverReq {
+    call_id: String,
+    /// "allow" = 仅本轮放行；"remember" = 本轮放行并永久写入配置（等同
+    /// 设置里开「默认允许」）；"deny" = 拒绝。
+    decision: String,
+}
+
+/// POST /api/takeover — 接管确认框的应答（takeover.rs 的 TakeoverGate）。
+async fn takeover_answer(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(r): Json<TakeoverReq>,
+) -> Response {
+    if !check_auth(&headers, None, &state) {
+        return unauthorized();
+    }
+    if !matches!(r.decision.as_str(), "allow" | "remember" | "deny") {
+        return bad_request("decision must be allow|remember|deny");
+    }
+    if r.decision == "remember" {
+        // 「记住我的选择」：写 desktop_takeover_allowed 并持久化。先落盘
+        // 再唤醒等待者，保证下一个 desktop 调用读到的就是已允许。
+        crate::takeover::persist_remember(&state.config).await;
+    }
+    let gate = &state.agent.desktop.takeover;
+    let ok = gate.answer(&r.call_id, &r.decision);
+    Json(json!({"resolved": ok})).into_response()
+}
+
 // ------------------------------------------------- attachments & pending
 
 /// GET /api/pending:当前挂起的权限请求。前端断线重连后用它恢复面板,
@@ -906,7 +1025,9 @@ async fn pending_permissions(State(state): State<SharedState>, headers: HeaderMa
         return unauthorized();
     }
     let list = state.broker.pending_list().await;
-    Json(json!({"permissions": list})).into_response()
+    // 接管确认框与权限面板同机制恢复：断线重连后按 sessionId 匹配弹窗。
+    let takeover = state.agent.desktop.takeover.pending_list();
+    Json(json!({"permissions": list, "takeover": takeover})).into_response()
 }
 
 /// POST /api/fs/save-image?name=<filename> — write image bytes to the uploads
@@ -1373,6 +1494,11 @@ fn merge_config(cfg: &mut Config, v: &Value) {
                 // 两个窗口（主界面 + 独立浏览器）各有自己的 localStorage，
                 // 走配置才能保持一致。
                 "animOff" | "anim_off" => cfg.anim_off = val.as_bool().unwrap_or(false),
+                // OS 级桌面接管预允许（takeover.rs）：确认框勾「记住」与
+                // 设置开关写同一个字段，false 即恢复每轮询问。
+                "desktopAllow" | "desktop_takeover_allowed" => {
+                    cfg.desktop_takeover_allowed = val.as_bool().unwrap_or(false);
+                }
                 "stream" => cfg.stream = val.as_bool().unwrap_or(true),
                 "think" => cfg.think = val.as_bool().unwrap_or(true),
                 "side" => cfg.side = val.as_bool().unwrap_or(true),
@@ -6869,6 +6995,162 @@ mod schedule_api {
             }
         }
         assert!(ended, "a one-shot task must end after it fires");
+    }
+
+    /// 接管确认（takeover.rs）的 HTTP 往返：
+    /// - remember 决策写配置并持久化，GET /config 读回 desktopTakeover…
+    /// - allow 决策唤醒挂起的 ensure 等待者
+    /// - 未知 call_id 返回 resolved:false
+    /// 注意：remember 会调 Config::save()，必须用 TestHome 隔离，
+    /// 否则测试会改写真实 ~/.parable/config.toml。
+    #[tokio::test]
+    async fn takeover_answer_roundtrip() {
+        let _home = crate::testutil::TestHome::new("takeover-rt");
+        let token = "takeover-token".to_string();
+        let home = std::env::temp_dir().join(format!(
+            "parable-regression-takeover-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let (port, state, _handle) = serve_in(
+            token.clone(),
+            StdArc::new(RwLock::new(Config::default())),
+            0,
+            Some(home),
+        )
+        .await
+        .unwrap();
+        let base = format!("http://127.0.0.1:{port}");
+        let cli = reqwest::Client::new();
+        let auth = |req: reqwest::RequestBuilder| req.header("x-parable-token", &token);
+
+        // 未知 call_id：resolved false，不出错。
+        let r: Value = auth(
+            cli.post(format!("{base}/api/takeover"))
+                .json(&json!({"call_id": "nope", "decision": "allow"})),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(r["resolved"], false);
+
+        // 非法 decision：400。
+        let st = auth(
+            cli.post(format!("{base}/api/takeover"))
+                .json(&json!({"call_id": "x", "decision": "wat"})),
+        )
+        .send()
+        .await
+        .unwrap()
+        .status();
+        assert_eq!(st, axum::http::StatusCode::BAD_REQUEST);
+
+        // 完整链路：spawn 一个 ensure 等待者（模拟 desktop 工具调用），
+        // POST remember 应答 → ensure 通过 + 配置持久化 + GET 读回。
+        let gate = Arc::clone(&state.agent.desktop.takeover);
+        let mut ctx = crate::tools::ToolCtx {
+            workspace: std::path::PathBuf::from("."),
+            permission_mode: "ws".into(),
+            plan_mode: false,
+            broker: state.broker.clone(),
+            questions: state.questions.clone(),
+            hub: state.hub.clone(),
+            session_id: "sess-tk".into(),
+            call_id: "call-tk".into(),
+            schedule: None,
+            subagents: None,
+            store: state.store.clone(),
+            runtime: None,
+            search_key: String::new(),
+            anysearch_key: String::new(),
+            search_pref: "auto".into(),
+            computer: None,
+            desktop: Some(Arc::clone(&state.agent.desktop)),
+            ask_timeout_ms: 0,
+            hooks: Arc::new(Vec::new()),
+            checkpoint: None,
+            turn_id: "turn-tk".into(),
+            mcp: None,
+            config: Some(StdArc::clone(&state.config)),
+            terms: None,
+        };
+        // 第二段用的新 ctx（ToolCtx 不可 Clone，直接整体再建一份）。
+        let mut ctx2 = crate::tools::ToolCtx {
+            workspace: std::path::PathBuf::from("."),
+            permission_mode: "ws".into(),
+            plan_mode: false,
+            broker: state.broker.clone(),
+            questions: state.questions.clone(),
+            hub: state.hub.clone(),
+            session_id: "sess-tk".into(),
+            call_id: "call-tk".into(),
+            schedule: None,
+            subagents: None,
+            store: state.store.clone(),
+            runtime: None,
+            search_key: String::new(),
+            anysearch_key: String::new(),
+            search_pref: "auto".into(),
+            computer: None,
+            desktop: Some(Arc::clone(&state.agent.desktop)),
+            ask_timeout_ms: 0,
+            hooks: Arc::new(Vec::new()),
+            checkpoint: None,
+            turn_id: "turn-tk".into(),
+            mcp: None,
+            config: Some(StdArc::clone(&state.config)),
+            terms: None,
+        };
+        let waiter_gate = Arc::clone(&gate);
+        let waiter = tokio::spawn(async move { waiter_gate.ensure(&ctx).await });
+        // 等 pending 挂上（ensure 先注册再阻塞）。
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let pend: Value = auth(cli.get(format!("{base}/api/pending")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            pend["takeover"][0]["id"], "call-tk",
+            "GET /api/pending must expose the takeover request"
+        );
+        let r: Value = auth(
+            cli.post(format!("{base}/api/takeover"))
+                .json(&json!({"call_id": "call-tk", "decision": "remember"})),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(r["resolved"], true);
+        waiter.await.unwrap().expect("remember must unblock ensure");
+        assert!(gate.is_active(), "approved takeover must light the indicator");
+
+        // 配置已持久化：GET /api/config 读回 true（打码逻辑不影响布尔）。
+        let cfg: Value = auth(cli.get(format!("{base}/api/config")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            cfg["desktop_takeover_allowed"], true,
+            "remember must persist desktop_takeover_allowed"
+        );
+
+        // 预允许生效：新 turn 的 ensure 直接通过、不再询问。
+        ctx2.turn_id = "turn-tk2".into();
+        ctx2.call_id = "call-tk2".into();
+        gate.ensure(&ctx2).await.expect("pre-allow must pass");
+        assert!(gate.pending_list().is_empty());
     }
 }
 

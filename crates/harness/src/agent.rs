@@ -414,6 +414,7 @@ impl AgentRuntime {
         questions: Arc<QuestionBroker>,
         store: SharedStore,
     ) -> Self {
+        let desktop = Arc::new(crate::desktop::DesktopBridge::new(hub.clone()));
         Self {
             config,
             hub,
@@ -426,7 +427,7 @@ impl AgentRuntime {
             subagents: Arc::new(RwLock::new(None)),
             usage: None,
             computer: Arc::new(crate::computer::ComputerBridge::new()),
-            desktop: Arc::new(crate::desktop::DesktopBridge::new()),
+            desktop,
             checkpoints: Arc::new(crate::checkpoint::CheckpointStore::new(
                 Config::checkpoints_dir(),
             )),
@@ -450,6 +451,9 @@ impl AgentRuntime {
         // 工具权限面板同理：future 被 drop 后 pending 若还在，重连会弹出
         // 一个已经无效的“允许/拒绝”面板。
         self.broker.cancel_for_session(session_id).await;
+        // 接管确认框：打断时清掉挂起请求与本轮批准（等待者按拒绝收尾，
+        // 覆盖窗若只为本轮亮起也会随之熄灭）。
+        self.desktop.takeover.end_turn(session_id);
         match self.running.lock().await.get(session_id) {
             Some(c) => {
                 c.cancel.cancel();
@@ -2506,6 +2510,9 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         // 统一收尾：所有出口（正常/取消/出错）都走这里记账并发布 turn.end。
         // 先归还防休眠锁（看门狗线程随之退出）。
         awake_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        // OS 级接管的指示器随本轮收尾熄灭（desktop 分发臂在确认通过时点亮，
+        // 详见 takeover.rs）。所有出口都经过这里，取消/报错也不会残留。
+        self.desktop.takeover.end_turn(session_id);
         let final_stop = match &result {
             Ok(s) => s.clone(),
             Err(_) => "error".to_string(),

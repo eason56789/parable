@@ -69,7 +69,8 @@ fn main() {
                 match server::serve(token.clone(), config, DESKTOP_PORT).await {
                     Ok((port, state, _server_task)) => {
                         // Stash the state so window-close can stop running turns.
-                        handle.manage::<SharedState>(state);
+                        // 克隆一份 Arc 给下面的接管指示器订阅任务。
+                        handle.manage::<SharedState>(state.clone());
                         let url = format!("http://127.0.0.1:{port}/?token={token}");
                         let parsed: tauri::Url =
                             url.parse().expect("127.0.0.1 url must always parse");
@@ -266,6 +267,48 @@ fn main() {
                                 }
                             }
                         });
+
+                        // ── 接管指示器覆盖窗 ─────────────────────────────
+                        // harness 的 TakeoverGate（takeover.rs）在 desktop_* 工具
+                        // 获批后发 `takeover.active` 事件；这里订阅同一 EventHub，
+                        // 惰性创建一个全屏透明、置顶、点击穿透、不抢焦点的
+                        // "overlay" 窗口显示 /overlay 页（四边彩虹流光 + 顶部
+                        // 胶囊 + 三点动画），turn 结束/中断时隐藏复用。
+                        // 窗口创建与显隐都必须在主线程（同 browser 窗口的注释）。
+                        {
+                            let ov_handle = handle.clone();
+                            let ov_state = Arc::clone(&state);
+                            let ov_url = format!("http://127.0.0.1:{port}/overlay");
+                            tauri::async_runtime::spawn(async move {
+                                let mut rx = ov_state.hub.subscribe();
+                                loop {
+                                    match rx.recv().await {
+                                        Ok(ev) => {
+                                            if ev.kind != "takeover.active" {
+                                                continue;
+                                            }
+                                            let active = ev
+                                                .payload
+                                                .get("active")
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false);
+                                            let h = ov_handle.clone();
+                                            let url = ov_url.clone();
+                                            let hh = h.clone();
+                                            let _ = h.run_on_main_thread(move || {
+                                                overlay_set_visible(&hh, &url, active);
+                                            });
+                                        }
+                                        // Lagged：指示器只关心最新状态，丢掉中间
+                                        // 事件没关系——下一次事件会纠正显隐。
+                                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                            continue;
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                            });
+                        }
                     }
                     Err(e) => {
                         tracing::error!("harness server failed to start: {e}");
@@ -295,4 +338,88 @@ fn main() {
             }
         }
     });
+}
+
+/// 显示/隐藏接管指示器覆盖窗（主线程调用）。
+///
+/// 窗口惰性创建一次后复用：显示前按主显示器重设位置尺寸（分辨率变了也
+/// 能贴边）；隐藏仅 `hide()`，进程与 webview 保留，下一次接管直接复用。
+/// 整窗点击穿透 + 不可聚焦：指示器只是视觉提示，绝不能挡住被接管的
+/// 鼠标键盘，也不能在出现瞬间把焦点抢走。
+fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
+    match handle.get_webview_window("overlay") {
+        Some(w) => {
+            if active {
+                fit_overlay_to_monitor(&w);
+                let _ = w.show();
+            } else {
+                let _ = w.hide();
+            }
+        }
+        None if active => {
+            let parsed: tauri::Url = match url.parse() {
+                Ok(u) => u,
+                Err(e) => {
+                    tracing::error!("overlay url parse failed: {e}");
+                    return;
+                }
+            };
+            // 独立 data directory：Tauri 要求不同 browser args 配不同
+            // data directory（同 browser 窗口的注释），覆盖窗带自己的
+            // 精简参数，就给它一个专属目录。
+            let data_dir = Config::home_dir().join("parable-overlay");
+            let _ = std::fs::create_dir_all(&data_dir);
+            let args = "--no-first-run --no-default-browser-check \
+                        --renderer-process-limit=1 \
+                        --disable-gpu-shader-disk-cache \
+                        --js-flags=--max-old-space-size=64"
+                .to_string();
+            match WebviewWindowBuilder::new(handle, "overlay", WebviewUrl::External(parsed))
+                .title("parable takeover")
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .visible(false)
+                .shadow(false)
+                .data_directory(data_dir)
+                .additional_browser_args(&args)
+                .build()
+            {
+                Ok(w) => {
+                    // 点击穿透 + 永不抢焦点。这两个属性创建后立即设置；
+                    // 失败只影响体验不影响功能，记日志即可。
+                    if let Err(e) = w.set_ignore_cursor_events(true) {
+                        tracing::warn!("overlay set_ignore_cursor_events failed: {e}");
+                    }
+                    let _ = w.set_focusable(false);
+                    fit_overlay_to_monitor(&w);
+                    let _ = w.show();
+                    tracing::info!("takeover overlay window created");
+                }
+                Err(e) => tracing::error!("overlay window failed: {e}"),
+            }
+        }
+        None => {}
+    }
+}
+
+/// 把覆盖窗贴合主显示器（物理像素）。
+fn fit_overlay_to_monitor(w: &tauri::WebviewWindow) {
+    let m = match w.current_monitor().or_else(|_| w.primary_monitor()) {
+        Ok(Some(m)) => Some(m),
+        Ok(None) => None,
+        Err(_) => None,
+    };
+    if let Some(m) = m {
+        let _ = w.set_position(tauri::PhysicalPosition::new(
+            m.position().x,
+            m.position().y,
+        ));
+        let _ = w.set_size(tauri::PhysicalSize::new(
+            m.size().width,
+            m.size().height,
+        ));
+    }
 }

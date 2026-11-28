@@ -146,17 +146,32 @@ struct Job {
 /// 桌面桥：异步侧句柄。所有实际工作在专用 STA 线程上。
 pub struct DesktopBridge {
     tx: Sender<Job>,
+    /// OS 级接管闸门：desktop_* 工具统一入口的确认框 + 指示器状态
+    /// （takeover.rs）。挂在桥上而不是 ToolCtx 上，免加字段。
+    pub takeover: Arc<crate::takeover::TakeoverGate>,
 }
 
 impl DesktopBridge {
-    pub fn new() -> Self {
+    pub fn new(hub: crate::event::EventHub) -> Self {
         dpi_aware_once();
         let (tx, rx) = channel::<Job>();
         std::thread::Builder::new()
             .name("parable-desktop".into())
             .spawn(move || worker_main(rx))
             .expect("spawn desktop worker");
-        Self { tx }
+        Self {
+            tx,
+            takeover: Arc::new(crate::takeover::TakeoverGate::new(hub)),
+        }
+    }
+
+    /// desktop_* 工具的统一前置闸门：设置预允许 / 本轮已批准 / 弹窗询问。
+    /// 拒绝返回 Err，工具与模型如实收场。
+    pub async fn ensure_takeover(
+        &self,
+        ctx: &super::tools::ToolCtx,
+    ) -> Result<(), HarnessError> {
+        self.takeover.ensure(ctx).await
     }
 
     async fn call(&self, cmd: Cmd, timeout_ms: u64) -> Result<JobReply, HarnessError> {
