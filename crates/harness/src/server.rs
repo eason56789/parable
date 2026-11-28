@@ -1369,6 +1369,10 @@ fn merge_config(cfg: &mut Config, v: &Value) {
                 "blur" => cfg.blur = val.as_u64().unwrap_or(8) as u32,
                 "sf" => cfg.sf = val.as_f64().unwrap_or(1.5) as f32,
                 "anim" => cfg.anim = val.as_f64().unwrap_or(1.0) as f32,
+                // 一键关闭全部动画。放在后端而不是只存 localStorage：
+                // 两个窗口（主界面 + 独立浏览器）各有自己的 localStorage，
+                // 走配置才能保持一致。
+                "animOff" | "anim_off" => cfg.anim_off = val.as_bool().unwrap_or(false),
                 "stream" => cfg.stream = val.as_bool().unwrap_or(true),
                 "think" => cfg.think = val.as_bool().unwrap_or(true),
                 "side" => cfg.side = val.as_bool().unwrap_or(true),

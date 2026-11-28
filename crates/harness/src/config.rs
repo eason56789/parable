@@ -196,6 +196,9 @@ pub struct Config {
     pub sf: f32,
     #[serde(default = "default_anim")]
     pub anim: f32,
+    /// 一键关闭全部动画：过渡、逐字打字、粒子。优先于 `anim` 速率。
+    #[serde(default)]
+    pub anim_off: bool,
     #[serde(default = "default_true")]
     pub stream: bool,
     #[serde(default = "default_true")]
@@ -610,6 +613,7 @@ impl Default for Config {
             blur: default_blur(),
             sf: default_sf(),
             anim: default_anim(),
+            anim_off: false,
             stream: true,
             think: true,
             side: true,

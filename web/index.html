@@ -35,6 +35,18 @@
    用 :where() 压低权重，避免与既有单条规则（如 .tn:focus-visible i）打架。 */
 :where(button, a[href], select, [role="button"], input[type="checkbox"], input[type="radio"], input[type="range"], [tabindex]):focus-visible{outline:2px solid var(--accent-focus);outline-offset:2px;border-radius:inherit}
 html,body{height:100%;margin:0}
+/* 「关闭所有动画」的兜底：--animd:0 已经能让 162 处 calc(... * var(--animd))
+   归零，但将来新增的样式若忘了乘这个乘数，仍会漏网。这里用一条通配规则
+   全部压平 —— !important 是必要的：它要压过任何特异性更高的选择器。
+   注意只作用于「被关闭动画时」，正常状态下这条不参与层叠。 */
+.ct.dis{opacity:.4;pointer-events:none}
+body.noanim *,body.noanim *::before,body.noanim *::after{
+  transition-duration:0s!important;
+  animation-duration:0s!important;
+  animation-delay:0s!important;
+  animation-iteration-count:1!important;
+  scroll-behavior:auto!important;
+}
 body{font:var(--ui,13px)/1.45 var(--sans);background:var(--side);color:var(--fg);overflow:hidden;transition:background-color calc(.6s * var(--animd)),color calc(.6s * var(--animd));-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit}
 svg{display:block}
@@ -540,7 +552,7 @@ textarea::placeholder{color:var(--fg2)}
   /* 卡片化：与 Codex 风格推理等级卡一致，深色下靠 1px 描边分层 */
   background:var(--hov);border-radius:12px;border:.5px solid var(--line);padding:11px 13px 13px}
 .pklt{display:flex;align-items:center;gap:8px;font:12.5px var(--sans);color:var(--fg);margin-bottom:11px}
-.pklt b{font-size:14px;font-weight:600;transition:color .18s}
+.pklt b{font-size:14px;font-weight:600;transition:color calc(.18s * var(--animd))}
 /* 档位名右侧的小箭头：视觉上像「可展开」，与参考实现一致（滑条本身就是展开态） */
 .pklt .pkchev{margin-left:auto;display:grid;place-items:center;color:var(--fg2);opacity:.75}
 .pklt .pkchev svg{width:14px;height:14px}
@@ -574,7 +586,7 @@ textarea::placeholder{color:var(--fg2)}
 .pkstars{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
 .pkstar{position:absolute;left:0;border-radius:50%;background:#f4f8ff;
   box-shadow:0 0 3px rgba(234,240,255,.95),0 0 6px rgba(168,120,255,.5);opacity:0;
-  animation:pkdrift var(--d,7s) linear infinite;animation-delay:var(--del,0s)}
+  animation:pkdrift var(--d,calc(7s * var(--animd))) linear infinite;animation-delay:var(--del,calc(0s * var(--animd)))}
 /* 星尘显隐由滑条根节点的一个 data-stars 属性控制：拖动时 JS 只写这一个
    属性（O(1)），而不是逐颗设 display（O(22) × 每个 pointermove）。
    1..22 各写一条 `:nth-child(-n+N)` 规则，命中前 N 颗，其余保持隐藏。 */
@@ -610,7 +622,7 @@ textarea::placeholder{color:var(--fg2)}
 /* 刻度：每档一个小点，已到达的档位更亮 */
 .pktick{position:absolute;top:50%;width:4px;height:4px;border-radius:50%;
   transform:translate(-50%,-50%);background:color-mix(in srgb,var(--fg) 26%,transparent);
-  transition:background .2s,opacity .2s}
+  transition:background calc(.2s * var(--animd)),opacity calc(.2s * var(--animd))}
 .pktick.hit{background:rgba(255,255,255,.78)}
 /* 旋钮：永远是白球（深色主题下也能从轨道上跳出来）。位置由 JS 写成
    `calc(13px + p * (100% - 26px))`，与填充的右端同一条线。 */
@@ -664,7 +676,7 @@ body.chat #sbar{margin-top:10px;opacity:1;transform:none;pointer-events:auto}
 .spr{display:flex;justify-content:space-between;align-items:center;padding:4px 0;color:var(--fg2);font-size:12.5px;white-space:nowrap}
 .spr span:last-child{color:var(--fg);font-family:var(--mono);font-size:12px;margin-left:16px}
 .spbar{height:6px;border-radius:3px;background:var(--line);margin:8px 0 12px;display:flex;overflow:hidden}
-.spbar i{display:block;height:100%;transition:width .4s cubic-bezier(.32,.72,0,1)}
+.spbar i{display:block;height:100%;transition:width calc(.4s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .spbar .b1{background:#c5c5c5}.spbar .b2{background:#a78bfa}.spbar .b3{background:#60a5fa}
 .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 /* 窄窗口：状态栏只留图标，避免文字溢出 */
@@ -1038,7 +1050,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   background:linear-gradient(90deg,var(--ag-strong) 0%,var(--ag-strong) 34%,var(--ag-soft) 50%,var(--ag-strong) 66%,var(--ag-strong) 100%);
   background-size:300% 100%;background-repeat:no-repeat;color:transparent;-webkit-text-fill-color:transparent;
   -webkit-background-clip:text;background-clip:text;
-  animation:ag-flow 4s linear infinite}
+  animation:ag-flow calc(4s * var(--animd)) linear infinite}
 .agtext-subtle{--ag-strong:var(--fg2);--ag-soft:color-mix(in srgb,var(--fg2) 18%,transparent)}
 @keyframes ag-flow{0%{background-position:100% 0}50%{background-position:0 0}to{background-position:100% 0}}
 .ech{margin-left:auto;color:var(--fg2);display:grid;place-items:center;transition:color calc(.25s * var(--animd));padding-right:2px}
@@ -1247,11 +1259,11 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .mp-field{margin-bottom:14px}
 /* 模型编辑弹窗 */
 .mdl{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.5);backdrop-filter:blur(3px);
-  display:grid;place-items:center;padding:18px;animation:fade .2s both}
+  display:grid;place-items:center;padding:18px;animation:fade calc(.2s * var(--animd)) both}
 @keyframes fade{from{opacity:0}}
 .mdlc{width:min(720px,100%);max-height:calc(100vh - 36px);display:flex;flex-direction:column;
   background:var(--bg);border:.5px solid var(--line);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.4);
-  animation:rise .4s cubic-bezier(.16,.84,.3,1) both}
+  animation:rise calc(.4s * var(--animd)) cubic-bezier(.16,.84,.3,1) both}
 .mdlh{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 6px}
 .mdlh h3{margin:0;font:600 15px var(--sans)}
 .mdlb{padding:6px 20px 8px;overflow-y:auto;flex:1}
@@ -1344,7 +1356,7 @@ select.mp-in{appearance:none;background-image:linear-gradient(45deg,transparent 
 body.sp0 #sdp{width:0;opacity:0;border-left-color:transparent}
 /* 左侧拖拽条：拖动改宽度，双击复位 */
 #spdrag{position:absolute;left:0;top:0;bottom:0;width:7px;z-index:6;border:0;padding:0;background:none;cursor:col-resize}
-#spdrag::after{content:'';position:absolute;left:3px;top:0;bottom:0;width:2px;background:transparent;transition:background-color .18s}
+#spdrag::after{content:'';position:absolute;left:3px;top:0;bottom:0;width:2px;background:transparent;transition:background-color calc(.18s * var(--animd))}
 #spdrag:hover::after,body.spdrag #spdrag::after{background:var(--accent)}
 body.spdrag{cursor:col-resize;user-select:none}
 body.spdrag #sdp{transition:none}
@@ -1414,7 +1426,7 @@ body.spmax #sdp{position:fixed;inset:46px 0 0 0;width:100vw;max-width:none;z-ind
 .spnav:active{transform:scale(.94)}
 .spnav.pri{color:var(--accent);border-color:var(--accent)}
 .spnav svg{width:14px;height:14px}
-#spb-url{flex:1;min-width:0;padding:7px 14px;border:1.5px solid var(--line);border-radius:999px;background:var(--input);color:var(--fg);font:12.5px var(--mono);outline:0;transition:border-color .15s,box-shadow .15s}
+#spb-url{flex:1;min-width:0;padding:7px 14px;border:1.5px solid var(--line);border-radius:999px;background:var(--input);color:var(--fg);font:12.5px var(--mono);outline:0;transition:border-color calc(.15s * var(--animd)),box-shadow calc(.15s * var(--animd))}
 #spb-url:focus{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent)}
 .spbhint{padding:6px 10px;color:var(--fg2);font-size:11px;opacity:.75}
 .spbtxt{margin:6px 10px 10px}
@@ -1482,7 +1494,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 #iv-close{position:absolute;top:14px;right:14px;z-index:4;width:34px;height:34px;padding:0;border:0;
   border-radius:50%;display:grid;place-items:center;cursor:pointer;color:#fff;
   background:rgba(0,0,0,.42);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
-  transition:background-color .16s}
+  transition:background-color calc(.16s * var(--animd))}
 /* 桌面壳右上角是自绘的窗口控制条（#winctl，46px 高、z-index 60）。灯箱层级
    更高，× 压在那一带上会把最小化/关闭挡住——下移一档让开。 */
 body.desktop #iv-close{top:calc(46px + 12px)}
@@ -1493,7 +1505,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 #iv-prev,#iv-next{position:absolute;top:50%;transform:translateY(-50%);z-index:3;
   width:40px;height:56px;padding:0;border:0;border-radius:12px;display:none;place-items:center;
   cursor:pointer;color:#fff;background:rgba(0,0,0,.42);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:background-color .16s,opacity .16s}
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:background-color calc(.16s * var(--animd)),opacity calc(.16s * var(--animd))}
 #iv-prev{left:16px}#iv-next{right:16px}
 #iv-prev:hover,#iv-next:hover{background:rgba(0,0,0,.68)}
 #iv-prev:disabled,#iv-next:disabled{opacity:.28;cursor:default;background:rgba(0,0,0,.3)}
@@ -1514,7 +1526,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 #iv.panned::before,#iv.panned::after{opacity:1}
 #iv-spin{position:absolute;inset:0;display:none;place-items:center;z-index:2}
 #iv-spin .sp{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.22);
-  border-top-color:#fff;animation:ivspin .8s linear infinite}
+  border-top-color:#fff;animation:ivspin calc(.8s * var(--animd)) linear infinite}
 @keyframes ivspin{to{transform:rotate(360deg)}}
 #iv.loading #iv-spin{display:grid}
 #iv-err{position:absolute;inset:0;display:none;place-items:center;padding:40px;z-index:2;
@@ -1534,7 +1546,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .mdimgw.loading{min-width:120px;min-height:80px}
 .mdimgw.loading::before{content:'';position:absolute;inset:0;border-radius:10px;
   background:linear-gradient(100deg,var(--hov) 30%,color-mix(in srgb,var(--hov) 45%,transparent) 50%,var(--hov) 70%);
-  background-size:220% 100%;animation:mdshim 1.6s linear infinite}
+  background-size:220% 100%;animation:mdshim calc(1.6s * var(--animd)) linear infinite}
 @keyframes mdshim{to{background-position:-120% 0}}
 /* 加载失败退化成链接时的样式 */
 .mdimglink{color:var(--accent);text-decoration:none;border-bottom:.5px solid color-mix(in srgb,var(--accent) 40%,transparent);
@@ -1598,7 +1610,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbnav2 .spnav.on{color:var(--accent);background:var(--hov)}
 .spbnav2 .spnav:disabled{opacity:.28}
 .spbaddr{flex:1;min-width:0;display:flex;align-items:center;gap:4px;height:30px;padding:0 5px 0 8px;
-  border:1px solid var(--line);border-radius:9px;background:var(--bg);transition:border-color .15s}
+  border:1px solid var(--line);border-radius:9px;background:var(--bg);transition:border-color calc(.15s * var(--animd))}
 .spbaddr:focus-within{border-color:var(--accent)}
 .spbsec{flex:none;display:grid;place-items:center;width:18px;height:18px;color:var(--fg2)}
 .spbsec svg{width:13px;height:13px}
@@ -1611,7 +1623,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbico:hover{background:var(--hov);color:var(--fg)}
 .spbico svg{width:12px;height:12px}
 .spbload{flex:none;width:12px;height:12px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--fg2) 40%,transparent);
-  border-top-color:var(--accent);animation:spbspin .7s linear infinite}
+  border-top-color:var(--accent);animation:spbspin calc(.7s * var(--animd)) linear infinite}
 .spbload[hidden]{display:none!important}
 .spbmenu{position:absolute;right:8px;top:calc(100% + 5px);z-index:30;min-width:186px;padding:5px;
   border-radius:11px;border:.5px solid var(--line);background:color-mix(in srgb,var(--bg) 92%,transparent);
@@ -1640,7 +1652,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbimg{display:block;width:100%;max-width:none;border-radius:0;border:0;
   background:var(--bg);cursor:crosshair;outline:0;user-select:none;margin:0 auto}
 .spbimg:focus-visible{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 45%,transparent)}
-.spbview.spbbusy .spbimg{opacity:.84;transition:opacity .15s}
+.spbview.spbbusy .spbimg{opacity:.84;transition:opacity calc(.15s * var(--animd))}
 .spbview.spbbusy::after{content:'';position:absolute;right:18px;top:18px;width:16px;height:16px;border-radius:50%;
   border:2px solid color-mix(in srgb,var(--fg2) 45%,transparent);border-top-color:var(--accent);
   animation:spbspin .7s linear infinite;pointer-events:none}
@@ -1655,7 +1667,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbempty p{margin:0;max-width:300px;font:11.5px/1.65 var(--sans);color:var(--fg2)}
 .spbrip{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
   background:color-mix(in srgb,var(--accent) 55%,transparent);pointer-events:none;
-  animation:spbrip .5s ease-out forwards}
+  animation:spbrip calc(.5s * var(--animd)) ease-out forwards}
 @keyframes spbrip{0%{transform:scale(.5);opacity:.9}100%{transform:scale(2.2);opacity:0}}
 .spbime{position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 .spbtxt{margin:0;padding:4px 10px 0}
@@ -1668,7 +1680,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbhint[hidden]{display:none!important}
 .spbstate{display:inline-flex;align-items:center;gap:4px}
 .spbstate i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:inline-block}
-.spbstate.load i{background:var(--fg2);animation:spbblink 1s ease-in-out infinite}
+.spbstate.load i{background:var(--fg2);animation:spbblink calc(1s * var(--animd)) ease-in-out infinite}
 @keyframes spbblink{50%{opacity:.25}}
 /* 辅助对话面板 */
 .spsc{padding:0;display:flex;flex-direction:column;height:100%}
@@ -1761,7 +1773,7 @@ body.desktop #iv-close{top:calc(46px + 12px)}
    改名 .cmdsub 分离。 */
 .cmdsub{display:block;font-size:11.5px;color:var(--fg2);opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
 /* 搜索跳转命中的消息：高亮一下 */
-.msg.flash{animation:msgflash 1.6s ease}
+.msg.flash{animation:msgflash calc(1.6s * var(--animd)) ease}
 @keyframes msgflash{0%{background:color-mix(in srgb,var(--accent) 22%,transparent);border-radius:10px}
   70%{background:color-mix(in srgb,var(--accent) 12%,transparent)}100%{background:transparent}}
 .cmdg{padding:8px 10px 4px;font-size:11.5px;color:var(--fg2);letter-spacing:.02em}
@@ -1857,7 +1869,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .memtb .fl{flex:1}
 .msearch{width:220px;max-width:100%;padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);font:13px var(--sans);outline:0}
 .msearch:focus{border-color:var(--accent)}
-.memc{display:flex;align-items:flex-start;gap:14px;padding:16px 18px;border:.5px solid var(--line);border-radius:12px;margin-bottom:12px;background:var(--bg);transition:border-color .2s}
+.memc{display:flex;align-items:flex-start;gap:14px;padding:16px 18px;border:.5px solid var(--line);border-radius:12px;margin-bottom:12px;background:var(--bg);transition:border-color calc(.2s * var(--animd))}
 .memc .mtx{flex:1;min-width:0;line-height:1.7;font-size:13.5px;white-space:pre-wrap;word-break:break-word}
 .mmeta{display:block;font:11.5px var(--mono);color:var(--fg2);margin-top:8px}
 .mtag{flex:none;padding:2.5px 10px;border-radius:999px;font-size:11.5px;line-height:1.5;
@@ -1895,7 +1907,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .diag{border:1px solid color-mix(in srgb,#e0a000 55%,transparent);background:color-mix(in srgb,#e0a000 10%,transparent);border-radius:10px;margin-bottom:10px;font-size:13px}
 .diag .dh{display:flex;align-items:center;gap:8px;padding:11px 14px;cursor:pointer}
 .diag .dh svg{width:14px;height:14px;flex:none}
-.diag .dh svg:first-child{transition:transform .2s}
+.diag .dh svg:first-child{transition:transform calc(.2s * var(--animd))}
 .diag.open .dh svg:first-child{transform:rotate(90deg)}
 .diag .dh svg:nth-child(2){color:#e0a000}
 .dbody{display:none;padding:0 14px 12px 36px;color:var(--fg2);font:12px/1.8 var(--mono);word-break:break-all}
@@ -1928,7 +1940,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .sksh .fl{flex:1}
 .sksh .ib{border:1px solid var(--line);width:30px;height:30px}
 .sksh .ib svg{width:15px;height:15px}
-.sksh .ib.spin svg{animation:skspin .8s linear infinite}
+.sksh .ib.spin svg{animation:skspin calc(.8s * var(--animd)) linear infinite}
 @keyframes skspin{to{transform:rotate(360deg)}}
 .skl{border:.5px solid var(--line);border-radius:14px;background:var(--hov);overflow:hidden}
 .skr .skt b{font-size:13.5px}
@@ -1976,14 +1988,14 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .prhd .sp{flex:1}
 .prbtn{width:32px;height:32px;display:grid;place-items:center;border:.5px solid var(--line);
   background:none;color:var(--fg);border-radius:9px;cursor:pointer;flex:none;
-  transition:background-color .16s,transform .16s}
+  transition:background-color calc(.16s * var(--animd)),transform calc(.16s * var(--animd))}
 .prbtn:hover{background:var(--hov)}
 .prbtn:active{transform:scale(.94)}
 .prbtn svg{width:16px;height:16px}
 .prta{display:block;width:100%;box-sizing:border-box;min-height:300px;resize:vertical;
   padding:14px 15px;border:.5px solid var(--line);border-radius:12px;background:var(--bg);
   color:var(--fg);font:13.5px/1.65 var(--mono);outline:none;
-  transition:border-color .16s}
+  transition:border-color calc(.16s * var(--animd))}
 .prta:focus{border-color:var(--accent-focus)}
 /* 内置提示词是整份文本（约 9KB），编辑框给够高度 */
 .prta-lg{min-height:420px}
@@ -1999,7 +2011,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .prchip{border:0;background:color-mix(in srgb,var(--warn) 20%,var(--hov));
   color:color-mix(in srgb,var(--warn) 45%,var(--fg));border-radius:999px;
   padding:6px 12px;font:12.5px var(--sans);cursor:pointer;white-space:nowrap;
-  transition:filter .16s,transform .16s}
+  transition:filter calc(.16s * var(--animd)),transform calc(.16s * var(--animd))}
 .prchip:hover{filter:brightness(.96)}
 .prchip:active{transform:scale(.96)}
 .prchip code{font:11.5px var(--mono);opacity:.72;margin-left:4px}
@@ -2015,7 +2027,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 /* 注入列表行 */
 .injrow{display:flex;align-items:flex-start;gap:12px;padding:13px 15px;
   border:.5px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--input);
-  transition:border-color .16s}
+  transition:border-color calc(.16s * var(--animd))}
 .injrow:hover{border-color:color-mix(in srgb,var(--fg) 22%,var(--line))}
 .injrow.off{opacity:.55}
 .injrow .meta{flex:1;min-width:0}
@@ -2026,7 +2038,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .injrow .acts{display:flex;gap:4px;flex:none;align-items:center}
 .injrow .ib{width:30px;height:30px;display:grid;place-items:center;border:0;background:none;
   color:var(--fg2);border-radius:8px;cursor:pointer;
-  transition:background-color .15s,color .15s,opacity .15s}
+  transition:background-color calc(.15s * var(--animd)),color calc(.15s * var(--animd)),opacity calc(.15s * var(--animd))}
 .injrow .ib:hover{background:var(--hov);color:var(--fg)}
 .injrow .ib.danger:hover{color:var(--danger-text);background:color-mix(in srgb,var(--danger-text) 14%,transparent)}
 .injrow .ib svg{width:15px;height:15px}
@@ -2056,7 +2068,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .injfoot .go{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 26px;
   border:0;border-radius:999px;background:color-mix(in srgb,var(--warn) 42%,var(--hov));
   color:var(--fg);font:600 13.5px var(--sans);cursor:pointer;
-  transition:filter .16s,transform .18s}
+  transition:filter calc(.16s * var(--animd)),transform calc(.18s * var(--animd))}
 .injfoot .go:hover{filter:brightness(1.04)}
 .injfoot .go:active{transform:scale(.97)}
 .injfoot .go svg{width:15px;height:15px}
@@ -2126,7 +2138,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
   background:var(--hov);cursor:pointer;flex:none;transition:background-color .2s}
 .injm-sw.on{background:var(--ok)}
 .injm-sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;
-  border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  border-radius:50%;background:#fff;transition:transform calc(.2s * var(--animd));box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .injm-sw.on::after{transform:translateX(18px)}
 .ug-ha{display:flex;align-items:center;gap:10px;flex:none}
 .lr{font-size:12px;color:var(--fg2);white-space:nowrap}
@@ -2150,7 +2162,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .hmg{display:grid;grid-template-columns:repeat(53,minmax(0,1fr));column-gap:2px}
 .hmc{display:grid;grid-auto-rows:10px;row-gap:2px}
 .hmc i{display:block;width:100%;height:10px;aspect-ratio:auto;border-radius:2px;border:1px solid transparent;
-  background:color-mix(in srgb,var(--fg2) 11%,transparent);transition:transform .12s}
+  background:color-mix(in srgb,var(--fg2) 11%,transparent);transition:transform calc(.12s * var(--animd))}
 .hmc i:hover{transform:scale(1.18);border-color:var(--fg2)}
 .hmc i.u{border-color:var(--line)}
 .hmc i.l1{background:color-mix(in srgb,var(--uch1) 28%,transparent)}
@@ -2176,7 +2188,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .tw svg{width:100%;display:block;overflow:visible}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--bg);border:1px solid var(--line);
   border-radius:10px;padding:8px 10px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.14);
-  min-width:190px;opacity:0;transform:translateX(-50%);transition:opacity .12s;z-index:3}
+  min-width:190px;opacity:0;transform:translateX(-50%);transition:opacity calc(.12s * var(--animd));z-index:3}
 .tip .t{font-weight:500;margin-bottom:5px}
 .tip div.r{display:flex;align-items:center;gap:7px;justify-content:space-between}
 .tip div.r>span{display:flex;align-items:center;gap:6px;color:var(--fg2)}
@@ -2363,7 +2375,7 @@ body.r2-ws-file .r2-ws-view{flex:1 1 62%}
 .r2-empty{padding:18px 12px;color:var(--fg2);font:12px var(--sans);text-align:center}
 /* 面板宽度拖拽抓手：4px 命中区，hover/拖拽时显 accent 细线；键盘 ←/→ 微调。 */
 #r2-ws-drag{position:absolute;top:0;bottom:0;right:0;width:6px;z-index:6;border:0;padding:0;background:none;cursor:col-resize}
-#r2-ws-drag::after{content:'';position:absolute;right:2px;top:0;bottom:0;width:2px;background:transparent;transition:background-color .18s}
+#r2-ws-drag::after{content:'';position:absolute;right:2px;top:0;bottom:0;width:2px;background:transparent;transition:background-color calc(.18s * var(--animd))}
 #r2-ws-drag:hover::after,body.r2-ws-drag #r2-ws-drag::after{background:var(--accent)}
 body.r2-ws-drag{cursor:col-resize;user-select:none}
 body.r2-ws-drag #r2-ws{transition:none}
@@ -2776,7 +2788,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.4.2';
+const APP_VER = '0.4.3';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -3079,7 +3091,7 @@ const L = {
     codeSizeh:'代码块、diff、终端输出的字号',
     densityh:'消息之间的留白，不影响字号',
     side:'默认展开侧边栏', stream:'逐字模糊动画', speed:'出字间隔', cd:'单字动画时长',
-    blur:'模糊强度', sf:'初始放大倍数', animRate:'动画速率', pv:'动画预览', play:'播放', reset:'恢复默认设置',
+    blur:'模糊强度', sf:'初始放大倍数', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。开启后速率调节不生效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
     toast:'操作失败，请重试',
     export:'导出对话', exported:'已导出为 Markdown', export_none:'当前还没有对话',
     cm_pin:'置顶', cm_unpin:'取消置顶', cm_rename:'重命名', cm_cpid:'复制对话 ID', cm_delete:'删除', cm_renamed:'已重命名',
@@ -3435,7 +3447,7 @@ const L = {
     densityh:'Spacing between messages, not font size',
     accent:'Accent color', side:'Open sidebar by default', stream:'Blur-in text animation',
     speed:'Character interval', cd:'Per-character duration', blur:'Blur strength', sf:'Initial scale',
-    animRate:'Animation speed', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
+    animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
     toast:'Action failed, please try again',
     export:'Export conversation', exported:'Exported as Markdown', export_none:'No conversation yet',
     cm_pin:'Pin', cm_unpin:'Unpin', cm_rename:'Rename', cm_cpid:'Copy conversation ID', cm_delete:'Delete', cm_renamed:'Renamed',
@@ -3605,7 +3617,7 @@ const DEF = {
   // 个性化背景（底图）：bgImg 为 dataURL；透明度/模糊/亮度/缩放/裁剪位置
   // 分别控制层不透明度、模糊、滤镜亮度、cover 之上的尺寸系数与背景定位。
   bgImg:'', bgOn:true, bgOpacity:55, bgBlur:0, bgBright:100, bgZoom:100, bgX:50, bgY:50, bgFixed:true,
-  speed:22, cd:650, blur:8, sf:1.5, anim:1, stream:true, think:true, toolThink:false, side:true,
+  speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
@@ -3761,9 +3773,16 @@ function apply(pushToServer) {
   st.setProperty('--w', S.w + 'px');
   st.setProperty('--blur', S.blur + 'px');
   st.setProperty('--sf', S.sf);
-  st.setProperty('--cd', Math.max(1, Math.round(S.cd / S.anim)) + 'ms');
+  // --cd 是逐字打字每字的间隔；关闭动画时归 0（JS 侧也会跳过逐字包装，
+  // 这里同步是为了任何遗漏的 .c 节点也瞬间完成）。
+  st.setProperty('--cd', S.animOff ? '0ms' : Math.max(1, Math.round(S.cd / S.anim)) + 'ms');
   st.setProperty('--anim', S.anim);
-  st.setProperty('--animd', 1 / S.anim);
+  // --animd 是所有 CSS 过渡/动画的**时长乘数**（162 处 calc(... * var(--animd))）。
+  // 关闭动画时给 0：calc(.3s * 0) = 0s，过渡瞬间完成。
+  // 不用 display:none 之类的做法——那会打断已经在跑的 transitionend 回调。
+  st.setProperty('--animd', S.animOff ? 0 : 1 / S.anim);
+  // 给 JS 侧的动效一个统一的判断位（逐字打字、粒子、滚动跟手）。
+  document.body.classList.toggle('noanim', !!S.animOff);
   applyBg();
 
   if (apply.lg !== S.lang) {
@@ -3815,7 +3834,7 @@ function settingsPatch() {
   return {
         lang: S.lang, name: S.name, theme: S.theme, font: S.font, size: S.size,
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
-        sf: S.sf, anim: S.anim, stream: S.stream, think: S.think, side: S.side,
+        sf: S.sf, anim: S.anim, animOff: S.animOff, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
         prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
         compactionEnabled: S.compactionEnabled, compactionPct: S.compactionPct, maxSteps: S.maxSteps,
@@ -5454,7 +5473,7 @@ function iwrite(st, text, sig) {
   // 界面统一性：流式正文里的 emoji 去掉
   let s = noEmoji(st.pend + text);
   st.pend = '';
-  const an = S.stream && !st.noanim && !PERF.slow;
+  const an = S.stream && !S.animOff && !st.noanim && !PERF.slow;
   const mk = ch => {
     // 动画预算用完（或已判慢）就直接拼文本节点：几千个带 blur 的 span
     // 同时播放会把渲染线程饿死，表现就是「整页定格、只有小球还在动」。
@@ -6552,7 +6571,11 @@ let shimTimer = 0;
 
 function shimTick() {
   const sec = (performance.now() - SHIM_T0) / 1000;
-  const d = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd')) || 1;
+  const d = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd'));
+  // 关闭动画时 --animd 是 0：除法会得到 Infinity、取模得到 NaN，
+  // 写进 backgroundPosition 是非法值（浏览器静默丢弃，光带会卡在上一帧）。
+  // 直接停在这里，让光带保持静止。
+  if (!(d > 0)) return 0;
   // 0 → 1 的线性相位；对应 ZCode 的 backgroundPosition 100% center → 0% center。
   const phase = (sec / (SHIM_P * d)) % 1;
   const pos = (100 - phase * 100).toFixed(2) + '% center, 0 0';
@@ -7564,7 +7587,8 @@ function qsReset(instant) {
   surf.classList.remove('show');
   box.classList.add('qrestore');
   box.style.height = (QBOX.h0 || box.offsetHeight) + 'px';
-  const dur = 500;
+  // 关闭动画时过渡是 0s，这 500ms 就成了纯等待 —— 用户会感觉「点了没反应」。
+  const dur = S.animOff ? 0 : 500;
   QBOX.timer = setTimeout(() => {
     surf.hidden = true;
     surf.removeAttribute('style');
@@ -13388,8 +13412,11 @@ const SC = {
     { t:'profiles', l:'profT', h:'profH' }
   ],
   n:[
+    // 总开关在前：它是「我不想看任何动效」的一键答案；
+    // 下面的速率是细调，两者语义不同、互不替代。
+    { k:'animOff', t:'tg', l:'animOff', h:'animOffH' },
     { k:'stream', t:'tg', l:'stream' },
-    { k:'anim', t:'rg', l:'animRate', min:0.5, max:2, step:0.1, u:'×' },
+    { k:'anim', t:'rg', l:'animRate', h:'animRateH', min:0.25, max:4, step:0.05, u:'×' },
     { k:'speed', t:'rg', l:'speed', min:6, max:120, step:2, u:'ms' },
     { k:'cd', t:'rg', l:'cd', min:200, max:1600, step:50, u:'ms' },
     { k:'blur', t:'rg', l:'blur', min:0, max:20, step:1, u:'px' },
@@ -13744,6 +13771,13 @@ function panel() {
         }
         ct.firstChild.value = v;
         ct.querySelector('.rv').textContent = v + c.u;
+        // 动画总开关打开时，速率滑块没有意义 —— 置灰而不是藏起来：
+        // 藏起来会让设置面板的高度跳变，用户也会以为这一项没了。
+        if (c.k === 'anim') {
+          const off = !!S.animOff;
+          ct.classList.toggle('dis', off);
+          ct.firstChild.disabled = off;
+        }
       } else if (c.t === 'bg') {
         // 自定义：选图 / 预览 / 移除。图片转 dataURL 存进 S.bgImg（随设置
         // 持久化到 localStorage，与其它个性化项同一条链路）。
@@ -13825,12 +13859,16 @@ function panel() {
       } else if (c.t === 'tg') {
         ct.innerHTML = '<button class="tg' + (v ? ' on' : '') + '"></button>';
         ct.firstChild.onclick = () => {
+          const was = S[c.k];
           S[c.k] = !S[c.k];
           // 首次开启系统通知时向浏览器申请权限
           if (c.k === 'notify' && S.notify && 'Notification' in window && Notification.permission === 'default') {
             Notification.requestPermission();
           }
-          apply(); f();
+          apply();
+          // 动画总开关会改变速率滑块的可用性，必须整表重绘
+          if (c.k === 'animOff') { panel(); return; }
+          f();
         };
       } else if (c.t === 'rs') {
         ct.className = '';
@@ -19767,7 +19805,7 @@ async function boot() {
       lang: c.lang ?? S.lang, name: c.name ?? S.name, theme: c.theme ?? S.theme,
       font: c.font ?? S.font, size: c.size ?? S.size, w: c.width ?? S.w,
       accent: c.accent ?? S.accent, speed: c.speed ?? S.speed, cd: c.cd ?? S.cd,
-      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, anim: c.anim ?? S.anim,
+      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, anim: c.anim ?? S.anim, animOff: c.anim_off ?? S.animOff,
       stream: c.stream ?? S.stream,
       think: c.think ?? S.think,
       side: c.side ?? S.side,
