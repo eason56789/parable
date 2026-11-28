@@ -2005,12 +2005,19 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .injrow .sub{font:11.5px var(--sans);color:var(--fg2);display:flex;gap:8px;flex-wrap:wrap}
 .injrow .sub span{background:var(--hov);border-radius:6px;padding:1px 7px}
-.injrow .acts{display:flex;gap:4px;flex:none}
-.injrow .ib{width:28px;height:28px;display:grid;place-items:center;border:0;background:none;
-  color:var(--fg2);border-radius:7px;cursor:pointer}
+.injrow .acts{display:flex;gap:4px;flex:none;align-items:center}
+.injrow .ib{width:30px;height:30px;display:grid;place-items:center;border:0;background:none;
+  color:var(--fg2);border-radius:8px;cursor:pointer;
+  transition:background-color .15s,color .15s,opacity .15s}
 .injrow .ib:hover{background:var(--hov);color:var(--fg)}
 .injrow .ib.danger:hover{color:var(--danger-text);background:color-mix(in srgb,var(--danger-text) 14%,transparent)}
 .injrow .ib svg{width:15px;height:15px}
+/* 停用行的操作按钮保持可点（否则没法重新启用/删除） */
+.injrow.off .acts .ib{opacity:.75}
+.injrow.off .acts .ib:hover{opacity:1}
+/* 删除按钮：默认淡一点，悬停整行时提亮 —— 平时不抢视觉，需要时一眼能找到 */
+.injrow .ib.danger{opacity:.55}
+.injrow:hover .ib.danger{opacity:1}
 /* 空态 */
 .injempty{text-align:center;padding:76px 20px 60px;color:var(--fg2)}
 .injempty .big{width:76px;height:76px;margin:0 auto 20px;border-radius:24px;
@@ -2035,24 +2042,38 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .injfoot .go:hover{filter:brightness(1.04)}
 .injfoot .go:active{transform:scale(.97)}
 .injfoot .go svg{width:15px;height:15px}
+/* 预览输出：等宽、可滚、带边框，像一块只读的终端 */
+.prprev{margin:12px 0 0;padding:14px 16px;border:.5px solid var(--line);border-radius:12px;
+  background:var(--bg);color:var(--fg);font:12px/1.7 var(--mono);
+  white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto;user-select:text}
+.prprev[hidden]{display:none}
 /* 注入弹窗：复用 cfmb 的材料，宽度比确认框宽 */
 #injm .cfmb{width:min(560px,94vw);max-height:86vh;display:flex;flex-direction:column}
 #injm .injm-bd{overflow-y:auto;flex:1;min-height:0;padding:4px 2px 2px}
-.injm-row{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-/* hidden 属性必须压过 display:flex（作者样式的优先级高于 UA 的 [hidden]） */
+/* 两列表单：左列是固定宽度的标签，右列占满剩余宽度。
+   上一版把说明文字塞在同一行的 flex 里，优先级那一行被挤成半截、
+   下拉框只有内容那么宽 —— 各行控件的左边缘对不齐。 */
+.injm-row{display:grid;grid-template-columns:88px 1fr;align-items:center;
+  gap:6px 14px;margin-bottom:16px}
 .injm-row[hidden],.injm-hint[hidden]{display:none!important}
-.injm-row>label{flex:none;width:74px;font:13px var(--sans);color:var(--fg2)}
+.injm-row>label{font:13px var(--sans);color:var(--fg2);line-height:36px}
 .injm-row>input[type=text],.injm-row>input[type=number],.injm-row>select{
-  flex:1;min-width:0;height:36px;box-sizing:border-box;padding:0 11px;
+  width:100%;min-width:0;height:36px;box-sizing:border-box;padding:0 11px;
   border:.5px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);
-  font:13px var(--sans);outline:none}
+  font:13px var(--sans);outline:none;appearance:none}
+.injm-row>select{background-image:none;cursor:pointer}
 .injm-row>input:focus,.injm-row>select:focus{border-color:var(--accent-focus)}
-.injm-ta{width:100%;box-sizing:border-box;min-height:180px;resize:vertical;padding:12px 13px;
+/* 说明文字占右列，与控件左边缘对齐 */
+.injm-row .injm-hint{grid-column:2;margin:0;font:11.5px/1.5 var(--sans);color:var(--fg2)}
+.injm-ta{width:100%;box-sizing:border-box;min-height:190px;resize:vertical;padding:12px 13px;
   border:.5px solid var(--line);border-radius:10px;background:var(--input);color:var(--fg);
   font:13px/1.6 var(--mono);outline:none}
 .injm-ta:focus{border-color:var(--accent-focus)}
-.injm-lbl{font:13px var(--sans);color:var(--fg2);margin:0 0 8px}
-.injm-hint{font:11.5px/1.5 var(--sans);color:var(--fg2);margin:-8px 0 14px}
+/* 「注入内容」标签放进同一套两列网格：左列空、右列放标签，
+   这样它的左边缘与上面各行的标签列、控件列都对得上。 */
+.injm-lbl{display:block;font:13px var(--sans);color:var(--fg2);
+  margin:2px 0 8px;padding-left:102px}
+.injm-hint{font:11.5px/1.5 var(--sans);color:var(--fg2);margin:-10px 0 16px}
 .injm-sw{position:relative;width:44px;height:26px;border:0;border-radius:999px;
   background:var(--hov);cursor:pointer;flex:none;transition:background-color .2s}
 .injm-sw.on{background:var(--ok)}
@@ -2707,7 +2728,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.3.0';
+const APP_VER = '0.3.1';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -2972,6 +2993,12 @@ const L = {
     pr_nickname:'用户昵称', pr_nickname_h:'{{user}} 与 {{nickname}} 的取值，留空用 "user"',
     pr_assistant:'助手名称', pr_assistant_h:'{{char}} 的取值，留空用 "Parable"',
     pr_locale:'语言环境', pr_locale_h:'{{locale}} 的取值，如 zh-CN；留空按系统推断',
+    pr_raw:'原文级覆盖（高级）', pr_raw_h:'非空时整条替换发给模型的 system 原文，上面的系统提示词与变量提示词都不再生效。变量同样可用。',
+    pr_raw_ph:'留空表示使用内置提示词 + 上面的系统提示词',
+    pr_raw_on:'原文覆盖已启用', pr_raw_off:'原文覆盖已关闭', pr_raw_clear:'清除覆盖',
+    pr_preview:'预览下一轮发出的 system 原文', pr_preview_h:'把当前设置（含变量替换与注入）拼成最终字符串',
+    pr_preview_empty:'（暂无内容）', pr_preview_err:'预览失败',
+    pr_scope:'生效范围',
     pr_indep:'独立对话系统提示', pr_indep_h:'允许每个对话单独设置系统提示词',
     pr_sess_title:'本对话的系统提示词', pr_sess_h:'留空表示跟随全局设置。非空时整段替换全局提示词。',
     pr_sess_open:'设置本对话提示词', pr_sess_set:'自定义', pr_sess_clear:'清除覆盖',
@@ -3317,6 +3344,12 @@ const L = {
     pr_nickname:'Your nickname', pr_nickname_h:'Value of {{user}} and {{nickname}}. Empty means "user".',
     pr_assistant:'Assistant name', pr_assistant_h:'Value of {{char}}. Empty means "Parable".',
     pr_locale:'Locale', pr_locale_h:'Value of {{locale}}, e.g. zh-CN. Empty = detect from the system.',
+    pr_raw:'Raw override (advanced)', pr_raw_h:'When non-empty this fully replaces the system text sent to the model — the prompt above and the variable prompt stop applying. Variables still work.',
+    pr_raw_ph:'Empty means: built-in prompt + the system prompt above',
+    pr_raw_on:'Raw override is on', pr_raw_off:'Raw override is off', pr_raw_clear:'Clear override',
+    pr_preview:'Preview the system text for the next turn', pr_preview_h:'Assembles the current settings — variables and injections included',
+    pr_preview_empty:'(nothing yet)', pr_preview_err:'Preview failed',
+    pr_scope:'Scope',
     pr_indep:'Per-chat system prompt', pr_indep_h:'Let each chat have its own system prompt',
     pr_sess_title:'System prompt for this chat', pr_sess_h:'Empty means follow the global setting. Non-empty replaces the whole global prompt.',
     pr_sess_open:'Set this chat prompt', pr_sess_set:'Custom', pr_sess_clear:'Clear override',
@@ -14928,10 +14961,26 @@ function renderPromptPage(host) {
           '<input id="pr-loc" type="text" value="' + esc(S.locale || '') + '" placeholder="zh-CN">' +
           '<span class="hp">' + esc(t('pr_locale_h')) + '</span></div>' +
       '</div>' +
+      // 原文级覆盖：非空时整条替换，优先级高于上面的系统提示词
+      '<div class="prcard">' +
+        '<div class="prhd"><h3>' + esc(t('pr_raw')) + '</h3><span class="sp"></span>' +
+          '<button type="button" class="prbtn" id="pr-clear" title="' + esc(t('pr_raw_clear')) + '">' + ic('trash') + '</button>' +
+        '</div>' +
+        '<textarea class="prta" id="pr-raw" spellcheck="false" style="min-height:170px" placeholder="' +
+          esc(t('pr_raw_ph')) + '">' + esc(S.systemPromptRaw || '') + '</textarea>' +
+        '<div class="prvars"><b style="font-weight:400">' + esc(t('pr_raw_h')) + '</b></div>' +
+      '</div>' +
       '<div class="prcard">' +
         '<div class="prrow"><span class="lb">' + esc(t('pr_indep')) + '</span>' +
           '<button type="button" class="tg' + (S.independentPrompt ? ' on' : '') + '" id="pr-indep"></button>' +
           '<span class="hp">' + esc(t('pr_indep_h')) + '</span></div>' +
+      '</div>' +
+      '<div class="prcard">' +
+        '<div class="prhd"><h3>' + esc(t('pr_preview')) + '</h3><span class="sp"></span>' +
+          '<button type="button" class="prbtn" id="pr-prev-btn" title="' + esc(t('pr_preview')) + '">' + ic('eye') + '</button>' +
+        '</div>' +
+        '<div class="prvars"><b style="font-weight:400">' + esc(t('pr_preview_h')) + '</b></div>' +
+        '<pre class="prprev" id="pr-prev" hidden></pre>' +
       '</div>' +
       '<input type="file" id="pr-file" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden>' +
     '</div>';
@@ -14995,6 +15044,41 @@ function renderPromptPage(host) {
       toast(t('pr_import_fail'));
     }
     file.value = '';
+  };
+
+  // 原文级覆盖
+  const raw = host.querySelector('#pr-raw');
+  raw.oninput = () => { S.systemPromptRaw = raw.value; apply(); };
+  host.querySelector('#pr-clear').onclick = () => {
+    raw.value = '';
+    S.systemPromptRaw = '';
+    apply();
+    toast(t('pr_raw_clear'));
+  };
+
+  // 预览：向服务端要「下一轮真正会发出去的 system」。
+  //
+  // 不能用前端拼：变量替换（日期/系统版本/设备信息）和注入合并都在 Rust 侧，
+  // 前端拼只会得到一个近似值，反而误导用户。
+  const prevBtn = host.querySelector('#pr-prev-btn');
+  const prevBox = host.querySelector('#pr-prev');
+  prevBtn.onclick = async () => {
+    prevBtn.disabled = true;
+    try {
+      // 复用已有的预览端点：它走的是同一条 compose_system 路径，
+      // 变量替换与注入合并都由后端完成。有当前会话时带上它，
+      // 这样会话级覆盖也会体现出来。
+      //
+      // 没有会话时用一个占位 id：compose_system 对不存在的会话读不到
+      // 覆盖，等价于「全局预览」。
+      const sid = (conv && conv.id) || 'preview';
+      const r = await api('/sessions/' + encodeURIComponent(sid) + '/prompt');
+      prevBox.hidden = false;
+      prevBox.textContent = (r && r.system) ? r.system : t('pr_preview_empty');
+    } catch (e) {
+      prevBox.hidden = false;
+      prevBox.textContent = t('pr_preview_err') + '：' + e.message;
+    } finally { prevBtn.disabled = false; }
   };
 
   // 三项文本设置
@@ -15133,17 +15217,17 @@ function injOpen(idx) {
       '<input type="text" id="injm-name" value="' + esc(cur.name) + '" placeholder="' +
         esc(t('inj_name_ph')) + '" spellcheck="false"></div>' +
     '<div class="injm-row"><label>' + esc(t('inj_enabled')) + '</label>' +
-      '<button type="button" class="injm-sw' + (cur.enabled ? ' on' : '') + '" id="injm-en"></button></div>' +
+      '<div><button type="button" class="injm-sw' + (cur.enabled ? ' on' : '') + '" id="injm-en"></button></div></div>' +
     '<div class="injm-row"><label>' + esc(t('inj_priority')) + '</label>' +
       '<input type="number" id="injm-prio" value="' + (cur.priority | 0) + '" step="1">' +
-      '<span class="injm-hint" style="margin:0">' + esc(t('inj_priority_h')) + '</span></div>' +
+      '<span class="injm-hint">' + esc(t('inj_priority_h')) + '</span></div>' +
     '<div class="injm-row"><label>' + esc(t('inj_position')) + '</label>' +
-      '<select id="injm-pos">' + posOpts + '</select></div>' +
+      '<select id="injm-pos">' + posOpts + '</select>' +
+      '<span class="injm-hint" id="injm-poshint"></span></div>' +
     '<div class="injm-row" id="injm-depthrow"><label>' + esc(t('inj_depth')) + '</label>' +
       '<input type="number" id="injm-depth" value="' + (cur.inject_depth | 0) + '" min="1" step="1">' +
-      '</div>' +
-    '<div class="injm-hint" id="injm-poshint"></div>' +
-    '<div class="injm-row"><label>' + esc(t('inj_role')) + '</label>' +
+      '<span class="injm-hint">' + esc(t('inj_depth_h')) + '</span></div>' +
+    '<div class="injm-row" id="injm-rolerow"><label>' + esc(t('inj_role')) + '</label>' +
       '<select id="injm-role">' +
         '<option value="user"' + (cur.role !== 'assistant' ? ' selected' : '') + '>' +
           esc(t('inj_role_user')) + '</option>' +
@@ -15158,11 +15242,12 @@ function injOpen(idx) {
   const posSel = q('injm-pos');
   const depthRow = q('injm-depthrow');
   const roleSel = q('injm-role');
+  const roleRow = q('injm-rolerow');
   const syncPos = () => {
     const p = posSel.value;
     // 深度只在 at_depth 有意义；role 对 system 两种位置也没意义
     depthRow.hidden = p !== 'at_depth';
-    roleSel.closest('.injm-row').hidden = p === 'before_system' || p === 'after_system';
+    roleRow.hidden = p === 'before_system' || p === 'after_system';
     q('injm-poshint').textContent = (t('inj_pos_h') || {})[p] || '';
   };
   posSel.onchange = syncPos;
