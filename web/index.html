@@ -2049,12 +2049,19 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .prprev[hidden]{display:none}
 /* 注入弹窗：复用 cfmb 的材料，宽度比确认框宽 */
 #injm .cfmb{width:min(560px,94vw);max-height:86vh;display:flex;flex-direction:column}
-#injm .injm-bd{overflow-y:auto;flex:1;min-height:0;padding:4px 2px 2px}
+/* 与 .aum-bd 保持同样的 22px 左右内边距。上一版写 padding:4px 2px 2px
+   把整张表压到卡片边缘，所有控件都贴着描边，看着闷。 */
+#injm .injm-bd{overflow-y:auto;flex:1;min-height:0;padding:6px 22px 4px}
 /* 两列表单：左列是固定宽度的标签，右列占满剩余宽度。
    上一版把说明文字塞在同一行的 flex 里，优先级那一行被挤成半截、
    下拉框只有内容那么宽 —— 各行控件的左边缘对不齐。 */
 .injm-row{display:grid;grid-template-columns:88px 1fr;align-items:center;
-  gap:6px 14px;margin-bottom:16px}
+  gap:6px 14px;margin-bottom:18px}
+/* 行内的说明文字自带 margin-top，行与行之间就不再需要额外的 row-gap。
+   用 class 而不是 :has()：WebView2 的版本不一定支持后者。 */
+/* 带说明的行：控件与说明是一组，说明的 margin-top 提供 6px； */
+.injm-row.with-hint{row-gap:0}
+.injm-row.with-hint>.injm-hint{margin-top:6px}
 .injm-row[hidden],.injm-hint[hidden]{display:none!important}
 .injm-row>label{font:13px var(--sans);color:var(--fg2);line-height:36px}
 .injm-row>input[type=text],.injm-row>input[type=number],.injm-row>select{
@@ -2062,18 +2069,41 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
   border:.5px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);
   font:13px var(--sans);outline:none;appearance:none}
 .injm-row>select{background-image:none;cursor:pointer}
+/* 全局的 select 增强会把 <select> 包进 <span class="selx"> 并把它移出屏幕，
+   改由 .selx-trg 做可见控件。.selx 默认是 inline-flex，在 grid 列里宽度会
+   塌成触发器内容宽（甚至 0）——这里必须让它撑满。
+   同时把触发器的内边距/圆角对齐到本表单的其他输入框。 */
+.injm-row .selx{display:block;width:100%}
+.injm-row .selx-trg{width:100%;height:36px;box-sizing:border-box;padding:0 11px;
+  border:.5px solid var(--line);border-radius:9px;background:var(--input);
+  font:13px var(--sans);color:var(--fg)}
+.injm-row .selx-trg:hover{border-color:color-mix(in srgb,var(--fg) 30%,var(--line))}
+.injm-row .selx-trg:focus{border-color:var(--accent-focus)}
 .injm-row>input:focus,.injm-row>select:focus{border-color:var(--accent-focus)}
 /* 说明文字占右列，与控件左边缘对齐 */
 .injm-row .injm-hint{grid-column:2;margin:0;font:11.5px/1.5 var(--sans);color:var(--fg2)}
-.injm-ta{width:100%;box-sizing:border-box;min-height:190px;resize:vertical;padding:12px 13px;
+/* 特异性要压过 `.aum-bd textarea{width:100%}`（0,1,1）：
+   .injm-bd .injm-ta 是 0,2,0，否则左缩进被那份 100% 覆盖掉。 */
+.injm-bd .injm-ta{box-sizing:border-box;min-height:190px;resize:vertical;padding:11px 12px;
   border:.5px solid var(--line);border-radius:10px;background:var(--input);color:var(--fg);
-  font:13px/1.6 var(--mono);outline:none}
-.injm-ta:focus{border-color:var(--accent-focus)}
-/* 「注入内容」标签放进同一套两列网格：左列空、右列放标签，
-   这样它的左边缘与上面各行的标签列、控件列都对得上。 */
+  font:13px/1.6 var(--mono);outline:none;
+  /* 与上面各行的控件同列：左边缘对齐、宽度一致。
+     textarea 不在 .injm-row 里，所以手动补左缩进；
+     宽度用 100%（整行）减去缩进 —— 上一版写在 .injm-bd 的 padding 之内，
+     又多减了内边距，结果比控件宽出一截。 */
+  display:block;box-sizing:border-box;margin-left:102px;
+  width:calc(100% - 102px)}
+.injm-bd .injm-ta:focus{border-color:var(--accent-focus)}
+/* 「注入内容」是一个字段名，应该和上面各行的标签同一列左对齐。
+   上一版把它缩进到控件列，读起来像上一条说明的续行，而不是新字段。 */
+/* 与上一个字段留出和行间距一致的间隔（18px），紧贴 textarea（8px）。 */
 .injm-lbl{display:block;font:13px var(--sans);color:var(--fg2);
-  margin:2px 0 8px;padding-left:102px}
-.injm-hint{font:11.5px/1.5 var(--sans);color:var(--fg2);margin:-10px 0 16px}
+  margin:4px 0 8px;padding:0}
+/* 说明行：紧贴它所属的控件（7px），但与下一行拉开（18px）。
+   上一版用 -10px 负边距把它顶到控件边缘，反而和下一行挤在一起。 */
+.injm-hint{font:11.5px/1.5 var(--sans);color:var(--fg2);margin:6px 0 0}
+/* 说明与「下一行」之间由 .injm-row 的 margin-bottom 提供；
+   与所属控件之间留 6px —— 再紧就粘成控件的一部分了。 */
 .injm-sw{position:relative;width:44px;height:26px;border:0;border-radius:999px;
   background:var(--hov);cursor:pointer;flex:none;transition:background-color .2s}
 .injm-sw.on{background:var(--ok)}
@@ -2728,7 +2758,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.3.1';
+const APP_VER = '0.3.2';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -15218,13 +15248,13 @@ function injOpen(idx) {
         esc(t('inj_name_ph')) + '" spellcheck="false"></div>' +
     '<div class="injm-row"><label>' + esc(t('inj_enabled')) + '</label>' +
       '<div><button type="button" class="injm-sw' + (cur.enabled ? ' on' : '') + '" id="injm-en"></button></div></div>' +
-    '<div class="injm-row"><label>' + esc(t('inj_priority')) + '</label>' +
+    '<div class="injm-row with-hint"><label>' + esc(t('inj_priority')) + '</label>' +
       '<input type="number" id="injm-prio" value="' + (cur.priority | 0) + '" step="1">' +
       '<span class="injm-hint">' + esc(t('inj_priority_h')) + '</span></div>' +
-    '<div class="injm-row"><label>' + esc(t('inj_position')) + '</label>' +
+    '<div class="injm-row with-hint"><label>' + esc(t('inj_position')) + '</label>' +
       '<select id="injm-pos">' + posOpts + '</select>' +
       '<span class="injm-hint" id="injm-poshint"></span></div>' +
-    '<div class="injm-row" id="injm-depthrow"><label>' + esc(t('inj_depth')) + '</label>' +
+    '<div class="injm-row with-hint" id="injm-depthrow"><label>' + esc(t('inj_depth')) + '</label>' +
       '<input type="number" id="injm-depth" value="' + (cur.inject_depth | 0) + '" min="1" step="1">' +
       '<span class="injm-hint">' + esc(t('inj_depth_h')) + '</span></div>' +
     '<div class="injm-row" id="injm-rolerow"><label>' + esc(t('inj_role')) + '</label>' +
