@@ -90,7 +90,7 @@ body.has-bg .sbtn:hover{background:color-mix(in srgb,var(--hov) 60%,transparent)
    画面完全干净（滚动内容的可读性由文字本身保证）。 */
 body.has-bg #main::after{content:none;display:none}
 /* 弹窗类保持实色：短文本压在照片上也要可读（与整页半透明不冲突）。 */
-body.has-bg .cfmb,body.has-bg #aum .aumb{background:color-mix(in srgb,var(--bg) 94%,transparent);
+body.has-bg .cfmb,body.has-bg #aum .aumb,body.has-bg #injm .aumb{background:color-mix(in srgb,var(--bg) 94%,transparent);
   -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
 /* 底图选择控件：预览缩略图 + 选图/移除按钮 */
 .bgpick{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -1120,15 +1120,15 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 #cfm.open .cfmb{opacity:1;transform:none}
 #pib.open .cfmb{opacity:1;transform:none}
 /* 自动化任务弹窗：与确认框同一套遮罩/卡片/动画（#cfm 同款），卡片更宽以容纳表单。 */
-#aum{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;
+#aum,#injm{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;
   background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
   opacity:0;pointer-events:none;
   transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
-#aum.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#aum.open,#injm.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 /* 布局常驻，透明度/位移由隐藏态与 #aum.open 控制（特异性压过 .cfmb 的初始态）。 */
-#aum .aumb{width:min(660px,94vw);max-height:88vh;display:flex;flex-direction:column;padding:0;
+#aum .aumb,#injm .aumb{width:min(660px,94vw);max-height:88vh;display:flex;flex-direction:column;padding:0;
   opacity:0;transform:translateY(10px) scale(.97)}
-#aum.open .aumb{opacity:1;transform:none}
+#aum.open .aumb,#injm.open .aumb{opacity:1;transform:none}
 .aum-hd{display:flex;align-items:center;gap:10px;padding:18px 22px 12px}
 .aum-hd b{font:600 15.5px var(--sans);color:var(--fg)}
 .aum-x{margin-left:auto;width:26px;height:26px;border:0;border-radius:7px;background:transparent;
@@ -1953,6 +1953,112 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .hd h2{margin:0;font:600 26px var(--serif)}
 .hd p{margin:6px 0 0;color:var(--fg2);font-size:13px}
 .ug .hd{margin-bottom:0}
+/* ============ 提示词页（复刻 RikkaHub 的提示词卡片） ============
+   一张大卡片包住 textarea，右上两个圆形按钮（全屏 / 导入），下方是变量胶囊。
+   胶囊用暖黄色底 —— 与应用的米色主调一致，也不至于和正文抢注意力。 */
+.prcard{background:var(--input);border:.5px solid var(--line);border-radius:16px;
+  padding:18px 18px 16px;margin-bottom:14px}
+.prcard.pad0{padding:0;overflow:hidden}
+.prhd{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.prhd h3{margin:0;font:600 17px var(--sans);color:var(--fg)}
+.prhd .sp{flex:1}
+.prbtn{width:32px;height:32px;display:grid;place-items:center;border:.5px solid var(--line);
+  background:none;color:var(--fg);border-radius:9px;cursor:pointer;flex:none;
+  transition:background-color .16s,transform .16s}
+.prbtn:hover{background:var(--hov)}
+.prbtn:active{transform:scale(.94)}
+.prbtn svg{width:16px;height:16px}
+.prta{display:block;width:100%;box-sizing:border-box;min-height:300px;resize:vertical;
+  padding:14px 15px;border:.5px solid var(--line);border-radius:12px;background:var(--bg);
+  color:var(--fg);font:13.5px/1.65 var(--mono);outline:none;
+  transition:border-color .16s}
+.prta:focus{border-color:var(--accent-focus)}
+.prta::placeholder{color:var(--fg2);opacity:.65}
+/* 变量胶囊 */
+.prvars{margin-top:14px}
+.prvars>b{display:block;font:600 12.5px var(--sans);color:var(--fg2);margin-bottom:9px}
+.prchips{display:flex;flex-wrap:wrap;gap:7px}
+.prchip{border:0;background:color-mix(in srgb,var(--warn) 20%,var(--hov));
+  color:color-mix(in srgb,var(--warn) 45%,var(--fg));border-radius:999px;
+  padding:6px 12px;font:12.5px var(--sans);cursor:pointer;white-space:nowrap;
+  transition:filter .16s,transform .16s}
+.prchip:hover{filter:brightness(.96)}
+.prchip:active{transform:scale(.96)}
+.prchip code{font:11.5px var(--mono);opacity:.72;margin-left:4px}
+/* 单行设置（昵称/助手名/语言） */
+.prrow{display:flex;align-items:center;gap:12px;padding:11px 0}
+.prrow+.prrow{border-top:.5px solid var(--line)}
+.prrow .lb{flex:none;width:120px;font:13px var(--sans);color:var(--fg)}
+.prrow .hp{flex:1;min-width:0;font:11.5px/1.5 var(--sans);color:var(--fg2)}
+.prrow input{flex:none;width:190px;height:32px;box-sizing:border-box;padding:0 11px;
+  border:.5px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg);
+  font:13px var(--sans);outline:none}
+.prrow input:focus{border-color:var(--accent-focus)}
+/* 注入列表行 */
+.injrow{display:flex;align-items:flex-start;gap:12px;padding:13px 15px;
+  border:.5px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--input);
+  transition:border-color .16s}
+.injrow:hover{border-color:color-mix(in srgb,var(--fg) 22%,var(--line))}
+.injrow.off{opacity:.55}
+.injrow .meta{flex:1;min-width:0}
+.injrow .nm{font:600 13.5px var(--sans);color:var(--fg);margin-bottom:3px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.injrow .sub{font:11.5px var(--sans);color:var(--fg2);display:flex;gap:8px;flex-wrap:wrap}
+.injrow .sub span{background:var(--hov);border-radius:6px;padding:1px 7px}
+.injrow .acts{display:flex;gap:4px;flex:none}
+.injrow .ib{width:28px;height:28px;display:grid;place-items:center;border:0;background:none;
+  color:var(--fg2);border-radius:7px;cursor:pointer}
+.injrow .ib:hover{background:var(--hov);color:var(--fg)}
+.injrow .ib.danger:hover{color:var(--danger-text);background:color-mix(in srgb,var(--danger-text) 14%,transparent)}
+.injrow .ib svg{width:15px;height:15px}
+/* 空态 */
+.injempty{text-align:center;padding:76px 20px 60px;color:var(--fg2)}
+.injempty .big{width:76px;height:76px;margin:0 auto 20px;border-radius:24px;
+  display:grid;place-items:center;background:color-mix(in srgb,var(--warn) 16%,var(--hov));
+  color:color-mix(in srgb,var(--warn) 65%,var(--fg))}
+.injempty .big svg{width:34px;height:34px}
+.injempty b{display:block;font:600 15px var(--sans);color:var(--fg);margin-bottom:6px}
+.injempty p{margin:0;font:13px var(--sans)}
+/* 底部胶囊「添加」按钮 */
+.injfootwrap{display:flex;justify-content:center;padding:22px 0 8px}
+.injfoot{display:inline-flex;align-items:center;gap:13px;padding:9px 13px 9px 20px;
+  border:1px solid color-mix(in srgb,var(--warn) 32%,var(--line));
+  background:color-mix(in srgb,var(--warn) 9%,var(--input));border-radius:999px}
+.injfoot .ib{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+  border:0;background:none;color:color-mix(in srgb,var(--warn) 55%,var(--fg));cursor:pointer;flex:none}
+.injfoot .ib:hover{background:color-mix(in srgb,var(--warn) 16%,transparent)}
+.injfoot .ib svg{width:17px;height:17px}
+.injfoot .go{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 26px;
+  border:0;border-radius:999px;background:color-mix(in srgb,var(--warn) 42%,var(--hov));
+  color:var(--fg);font:600 13.5px var(--sans);cursor:pointer;
+  transition:filter .16s,transform .18s}
+.injfoot .go:hover{filter:brightness(1.04)}
+.injfoot .go:active{transform:scale(.97)}
+.injfoot .go svg{width:15px;height:15px}
+/* 注入弹窗：复用 cfmb 的材料，宽度比确认框宽 */
+#injm .cfmb{width:min(560px,94vw);max-height:86vh;display:flex;flex-direction:column}
+#injm .injm-bd{overflow-y:auto;flex:1;min-height:0;padding:4px 2px 2px}
+.injm-row{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+/* hidden 属性必须压过 display:flex（作者样式的优先级高于 UA 的 [hidden]） */
+.injm-row[hidden],.injm-hint[hidden]{display:none!important}
+.injm-row>label{flex:none;width:74px;font:13px var(--sans);color:var(--fg2)}
+.injm-row>input[type=text],.injm-row>input[type=number],.injm-row>select{
+  flex:1;min-width:0;height:36px;box-sizing:border-box;padding:0 11px;
+  border:.5px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);
+  font:13px var(--sans);outline:none}
+.injm-row>input:focus,.injm-row>select:focus{border-color:var(--accent-focus)}
+.injm-ta{width:100%;box-sizing:border-box;min-height:180px;resize:vertical;padding:12px 13px;
+  border:.5px solid var(--line);border-radius:10px;background:var(--input);color:var(--fg);
+  font:13px/1.6 var(--mono);outline:none}
+.injm-ta:focus{border-color:var(--accent-focus)}
+.injm-lbl{font:13px var(--sans);color:var(--fg2);margin:0 0 8px}
+.injm-hint{font:11.5px/1.5 var(--sans);color:var(--fg2);margin:-8px 0 14px}
+.injm-sw{position:relative;width:44px;height:26px;border:0;border-radius:999px;
+  background:var(--hov);cursor:pointer;flex:none;transition:background-color .2s}
+.injm-sw.on{background:var(--ok)}
+.injm-sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;
+  border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.injm-sw.on::after{transform:translateX(18px)}
 .ug-ha{display:flex;align-items:center;gap:10px;flex:none}
 .lr{font-size:12px;color:var(--fg2);white-space:nowrap}
 .ug .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--input);
@@ -2485,6 +2591,15 @@ body.r2-ws-drag #r2-ws{transition:none}
     <button class="btn" id="aum-save"></button>
   </div>
 </div></div>
+<!-- 提示词注入弹窗：卡片材料与动效沿用 .cfmb / .aumb，字段由 injOpen 填 -->
+<div id="injm"><div class="cfmb aumb">
+  <div class="aum-hd"><b id="injm-title"></b><button type="button" class="aum-x" id="injm-x" aria-label="Close">×</button></div>
+  <div class="aum-bd injm-bd" id="injm-fields"></div>
+  <div class="aum-ft">
+    <button class="btn ghost" id="injm-cancel"></button>
+    <button class="btn" id="injm-save"></button>
+  </div>
+</div></div>
 <div id="pib"><div class="cfmb">
   <div class="cfmt"></div>
   <input class="pibi" type="text" spellcheck="false" autocomplete="off">
@@ -2592,7 +2707,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.2.7';
+const APP_VER = '0.3.0';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -2848,6 +2963,32 @@ const L = {
     name:'你的名字', nameh:'Parable 会用它来称呼你', prefs:'个人偏好', prefsh:'你希望 Parable 在回复时考虑哪些偏好？',
     sysprompt:'附加系统提示词', sysprompth:'追加在内置提示词之后的额外指令（不替换原文）',
     sysraw:'系统提示词（原文级覆盖）', sysrawh:'非空时整条替换发给模型服务器的 system 原文，内置提示词不再附加。支持 {{workspace}}、{{permission_mode}} 占位符',
+    /* ---- 提示词页（复刻 RikkaHub） ---- */
+    s_sp:'提示词', s_inj:'提示词注入',
+    pr_sys:'系统提示词', pr_sys_ph:'在这里写系统提示词。可用下方变量，发送前会自动替换成真实值。',
+    pr_vars:'可用变量：', pr_vars_hint:'点击插入到光标处',
+    pr_full:'全屏编辑', pr_import:'从文件导入', pr_import_ok:'已导入 {n} 个字符',
+    pr_import_fail:'读取文件失败', pr_saved:'已保存', pr_empty:'还没有内容',
+    pr_nickname:'用户昵称', pr_nickname_h:'{{user}} 与 {{nickname}} 的取值，留空用 "user"',
+    pr_assistant:'助手名称', pr_assistant_h:'{{char}} 的取值，留空用 "Parable"',
+    pr_locale:'语言环境', pr_locale_h:'{{locale}} 的取值，如 zh-CN；留空按系统推断',
+    pr_indep:'独立对话系统提示', pr_indep_h:'允许每个对话单独设置系统提示词',
+    pr_sess_title:'本对话的系统提示词', pr_sess_h:'留空表示跟随全局设置。非空时整段替换全局提示词。',
+    pr_sess_open:'设置本对话提示词', pr_sess_set:'自定义', pr_sess_clear:'清除覆盖',
+    pr_sess_cleared:'已恢复为全局提示词', pr_sess_saved:'本对话提示词已保存',
+    inj_empty:'暂无模式注入', inj_empty_h:'点击下方按钮添加',
+    inj_add:'添加模式注入', inj_edit:'编辑模式注入', inj_new:'新建模式注入',
+    inj_name:'名称', inj_name_ph:'例如：学习模式', inj_enabled:'启用', inj_priority:'优先级',
+    inj_priority_h:'同一注入位置内，数字大的排在前面', inj_position:'注入位置',
+    inj_content:'注入内容', inj_content_ph:'要注入的提示词内容',
+    inj_role:'注入角色', inj_depth:'指定深度', inj_depth_h:'从最新一条消息往回数，1 = 最后一条之前',
+    inj_pos_before_system:'系统提示词前', inj_pos_after_system:'系统提示词后',
+    inj_pos_top_of_chat:'对话开头', inj_pos_bottom_of_chat:'最新消息前', inj_pos_at_depth:'指定深度',
+    inj_role_user:'用户', inj_role_assistant:'助手',
+    inj_del_ask:'确定删除这条注入？', inj_saved:'已保存', inj_created:'已创建',
+    inj_err_name:'请填写名称', inj_err_content:'请填写注入内容',
+    inj_count:'{n} 条注入', inj_enabled_n:'启用中',
+    inj_pos_h:{before_system:'拼在系统提示词之前', after_system:'拼在系统提示词之后', top_of_chat:'作为一条消息插到对话最开头', bottom_of_chat:'作为一条消息插到最新消息之前', at_depth:'作为一条消息插到指定深度'},
     sysprev:'预览下一轮发出的 system 原文',
     dsk:'DeepSeek 搜索 API Key', dskh:'填入后启用 deepseek_search 工具（DeepSeek 内置搜索引擎，返回带评分的网页结果）；留空则该工具不可用',
     lang:'语言', think:'显示思考过程', toolThink:'工具调用之间显示思考过程', toolThinkH:'默认关闭；关闭时只显示第一次工具调用前的思考，工具之间和工具之后的思考会隐藏。', theme:'配色模式', light:'浅色', auto:'跟随系统', dark:'深色',
@@ -3168,6 +3309,31 @@ const L = {
     name:'Your name', nameh:'Parable will use it to address you', prefs:'Personal preferences',
     sysprompt:'Extra system prompt', sysprompth:'Appended after the built-in prompt (does not replace it)',
     sysraw:'System prompt (raw override)', sysrawh:'When non-empty, fully replaces the system text sent to the model server — the built-in prompt is not appended. Supports {{workspace}} and {{permission_mode}} placeholders',
+    s_sp:'Prompts', s_inj:'Prompt injections',
+    pr_sys:'System prompt', pr_sys_ph:'Write your system prompt here. Variables below are replaced with real values before sending.',
+    pr_vars:'Available variables:', pr_vars_hint:'Click to insert at the caret',
+    pr_full:'Full screen', pr_import:'Import from file', pr_import_ok:'Imported {n} characters',
+    pr_import_fail:'Could not read the file', pr_saved:'Saved', pr_empty:'Nothing here yet',
+    pr_nickname:'Your nickname', pr_nickname_h:'Value of {{user}} and {{nickname}}. Empty means "user".',
+    pr_assistant:'Assistant name', pr_assistant_h:'Value of {{char}}. Empty means "Parable".',
+    pr_locale:'Locale', pr_locale_h:'Value of {{locale}}, e.g. zh-CN. Empty = detect from the system.',
+    pr_indep:'Per-chat system prompt', pr_indep_h:'Let each chat have its own system prompt',
+    pr_sess_title:'System prompt for this chat', pr_sess_h:'Empty means follow the global setting. Non-empty replaces the whole global prompt.',
+    pr_sess_open:'Set this chat prompt', pr_sess_set:'Custom', pr_sess_clear:'Clear override',
+    pr_sess_cleared:'Back to the global prompt', pr_sess_saved:'Chat prompt saved',
+    inj_empty:'No injections yet', inj_empty_h:'Add one with the button below',
+    inj_add:'Add injection', inj_edit:'Edit injection', inj_new:'New injection',
+    inj_name:'Name', inj_name_ph:'e.g. Study mode', inj_enabled:'Enabled', inj_priority:'Priority',
+    inj_priority_h:'Within one position, higher numbers come first', inj_position:'Position',
+    inj_content:'Content', inj_content_ph:'The prompt text to inject',
+    inj_role:'Role', inj_depth:'Depth', inj_depth_h:'Counts back from the newest message; 1 = before the last one',
+    inj_pos_before_system:'Before system prompt', inj_pos_after_system:'After system prompt',
+    inj_pos_top_of_chat:'Top of chat', inj_pos_bottom_of_chat:'Before latest message', inj_pos_at_depth:'At depth',
+    inj_role_user:'User', inj_role_assistant:'Assistant',
+    inj_del_ask:'Delete this injection?', inj_saved:'Saved', inj_created:'Created',
+    inj_err_name:'Name is required', inj_err_content:'Content is required',
+    inj_count:'{n} injections', inj_enabled_n:'enabled',
+    inj_pos_h:{before_system:'Prepended to the system prompt', after_system:'Appended to the system prompt', top_of_chat:'Inserted as a message at the very start', bottom_of_chat:'Inserted as a message before the latest one', at_depth:'Inserted as a message at the given depth'},
     sysprev:'Preview the raw system text sent next turn',
     dsk:'DeepSeek search API key', dskh:'Enables the deepseek_search tool (DeepSeek\u2019s in-house search engine, returns scored web results); leave empty to keep the tool disabled',
     prefsh:'What preferences should Parable consider in responses?',
@@ -3354,6 +3520,7 @@ const DEF = {
   bgImg:'', bgOn:true, bgOpacity:55, bgBlur:0, bgBright:100, bgZoom:100, bgX:50, bgY:50, bgFixed:true,
   speed:22, cd:650, blur:8, sf:1.5, anim:1, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
+  injections:[], userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
   // 精装修新增：Agent 行为 / 通知 / 会话管理 / 代码块 / 网络与隐私 / 输入
   compactionEnabled:true, compactionPct:85, maxSteps:100, askAutoResolve:false, keepAwake:false, ctxWarnPct:80,
@@ -3543,7 +3710,7 @@ function apply(pushToServer) {
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
         sf: S.sf, anim: S.anim, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
-        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
+        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
         compactionEnabled: S.compactionEnabled, compactionPct: S.compactionPct, maxSteps: S.maxSteps,
         askAutoResolve: S.askAutoResolve, keepAwake: S.keepAwake, ctxWarnPct: S.ctxWarnPct,
         notify: S.notify, notifySound: S.notifySound, autoArchiveDays: S.autoArchiveDays,
@@ -10857,6 +11024,8 @@ async function loadSessions(quiet) {
       ws: s.workspace || '',
       st: s.state || 'ok',
       dot: !!s.dot,
+      // 会话级系统提示词：右键菜单据此显示「自定义」标记
+      sp: s.system_prompt || '',
     }));
     renderSidebar();
     refreshTimes();
@@ -11900,6 +12069,7 @@ function openChatMenu(c, el, x, y) {
     it('rename', t('cm_rename')) +
     it('cid', t('cm_cpid')) +
     it('rewind', t('cm_rewind')) +
+    (S.independentPrompt ? it('prompt', t('pr_sess_open')) : '') +
     it('set', t('setnav')) +
     '<div class="csep"></div>' +
     it('delete', t('cm_delete'), ' danger');
@@ -11937,6 +12107,68 @@ document.addEventListener('contextmenu', e => {
   if (editable || hasSel) return; // 放行原生菜单：粘贴 / 复制
   e.preventDefault();
 }, true);
+
+/**
+ * 本对话的系统提示词（独立对话功能）。
+ *
+ * 数据源是 `c.sp`（会话摘要里的 system_prompt），写入走
+ * `PATCH /sessions/{id}` 的 `systemPrompt` 字段。空串 = 跟随全局。
+ *
+ * 弹窗刻意做小：这是「覆盖开关」而不是主编辑区，长文本编辑在 设置 → 提示词。
+ */
+async function openSessionPrompt(c) {
+  if (!c || !c.id) { toast(t('pr_sess_open')); return; }
+  const current = c.sp || '';
+  const ov = document.createElement('div');
+  ov.className = 'mdl';
+  ov.innerHTML =
+    '<div class="mdlc" style="width:min(620px,94vw)">' +
+      '<div class="mdlh"><h3>' + esc(t('pr_sess_title')) + '</h3>' +
+        '<button class="ib" data-x>' + ic('x') + '</button></div>' +
+      '<div class="mdlb">' +
+        '<p style="opacity:.7;font-size:12.5px;margin:0 0 10px">' + esc(t('pr_sess_h')) + '</p>' +
+        '<textarea class="prta" id="sess-pr" style="min-height:220px;resize:vertical">' +
+          esc(current) + '</textarea>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">' +
+          '<button class="btn ghost" data-clear>' + esc(t('pr_sess_clear')) + '</button>' +
+          '<button class="btn" data-save>' + esc(t('auto_save')) + '</button>' +
+        '</div>' +
+      '</div></div>';
+  document.body.append(ov);
+  requestAnimationFrame(() => ov.classList.add('open'));
+  const close = () => { ov.classList.remove('open'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('[data-x]').onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
+
+  const put = async (val) => {
+    await api('/sessions/' + c.id, { method: 'PATCH', body: { systemPrompt: val } });
+    const local = CONVS.find(x => x.id === c.id);
+    if (local) local.sp = val;
+  };
+
+  ov.querySelector('[data-save]').onclick = async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await put(ov.querySelector('#sess-pr').value);
+      toast(t('pr_sess_saved'));
+      close();
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+  };
+  ov.querySelector('[data-clear]').onclick = async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await put('');
+      toast(t('pr_sess_cleared'));
+      close();
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+  };
+  const ta = ov.querySelector('#sess-pr');
+  if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
 
 /** 文件回退：列出该会话的检查点，一键恢复该轮改动前的文件状态。 */
 async function openRewind(c) {
@@ -12096,6 +12328,9 @@ CM.addEventListener('click', e => {
     return;
   } else if (k === 'cid') {
     cp(c.id || '');
+  } else if (k === 'prompt') {
+    closeChatMenu();
+    openSessionPrompt(c);
   } else if (k === 'rewind') {
     closeChatMenu();
     openRewind(c);
@@ -12988,12 +13223,15 @@ const TGRP = [
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
-  { k: 's_agent', tabs: ['m', 'p', 'mem', 'sk', 'mcp', 'hk', 'bh'] },
+  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'mcp', 'hk', 'bh'] },
   { k: 's_data', tabs: ['u', 'd', 'arch'] },
   { k: 's_about', tabs: ['ab'] }
 ];
 const SW = ['#d97757', '#6a9bcc', '#788c5d', '#9b87f5', '#d4637a', '#c9a227'];
 const SC = {
+  // sp / inj 是自绘页（见 panel 里的提前 return），留空表只为形状一致
+  sp: [],
+  inj: [],
   g:[
     { k:'name', t:'tx', l:'name', h:'nameh' },
     { k:'lang', t:'seg', l:'lang', o:[['zh','中文'],['en','English']] },
@@ -13005,8 +13243,6 @@ const SC = {
     { k:'notifySound', t:'tg', l:'notifySound', h:'notifySoundH' },
     { k:'autoArchiveDays', t:'seg', l:'autoArchive', h:'autoArchiveH', o:[0,3,7,14,30], i:1, p:'aar_', num:1 },
     { k:'prefs', t:'ta', l:'prefs', h:'prefsh' },
-    { k:'systemPrompt', t:'ta', l:'sysprompt', h:'sysprompth' },
-    { k:'systemPromptRaw', t:'ta', l:'sysraw', h:'sysrawh' },
     { t:'sp' },
     { t:'rs' }
   ],
@@ -13117,7 +13353,9 @@ function nav() {
 
 /** 分类的搜索索引：名称 + 说明 + 关键词。 */
 const TAB_KW = {
-  g:'名字 语言 偏好 提示词 思考 思考强度 工具 工具调用 name prompt lang tool think',
+  sp:'提示词 系统提示词 变量 占位符 模板 昵称 助手名 prompt system variable placeholder template',
+  inj:'注入 提示词注入 模式注入 优先级 位置 injection priority position mode',
+  g:'名字 语言 偏好 思考 思考强度 工具 工具调用 name prompt lang tool think',
   s:'搜索 密钥 key deepseek anysearch 供应商 搜索接口 pref',
   a:'主题 深色 浅色 字体 字号 宽度 强调色 配色 侧栏 theme font size width accent',
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
@@ -13310,6 +13548,10 @@ function panel() {
   if (tab === 'sk') { renderSkillsPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
+  // 提示词页与注入页自绘：需要变量胶囊、全屏编辑、CRUD 列表，
+  // 通用 SC 行渲染表达不了。
+  if (tab === 'sp') { $('#card').classList.add('wide'); renderPromptPage(p); return; }
+  if (tab === 'inj') { renderInjPage(p); return; }
   // 右侧：大标题 + 说明，然后是设置项
   const z = S.lang === 'zh';
   const HD = {
@@ -13319,6 +13561,8 @@ function panel() {
     bg: [t('s_bg'), z ? '上传一张底图，调节透明度、模糊、亮度与裁剪位置。' : 'Pick a wallpaper and tune its opacity, blur, brightness and crop.'],
     n: [t('s_n'), z ? '动画速度、流式效果与视觉效果。' : 'Animation speed, streaming and visual effects.'],
     p: [t('s_p'), z ? '控制 Parable 能对你的文件做什么，以及思考强度。' : 'Control what Parable may do to your files, and thinking effort.'],
+    sp: [t('s_sp'), z ? '写系统提示词，插入日期、模型、工作区等变量，发送前自动替换。' : 'Write the system prompt and insert variables like date, model and workspace — replaced before sending.'],
+    inj: [t('s_inj'), z ? '可开关的提示词片段，按优先级插入到系统提示词或对话的指定位置。' : 'Toggleable prompt fragments inserted at a chosen position, ordered by priority.'],
     net: [t('s_net'), z ? 'HTTP 代理与网络选项。' : 'HTTP proxy and network options.'],
     d: [t('s_d'), z ? '会话保留与数据清理。' : 'Session retention and data cleanup.'],
     arch: [t('s_arch'), z ? '已归档的对话不会出现在侧栏。可以在这里搜索、打开或取消归档。'
@@ -14611,11 +14855,369 @@ function skEdit(id) {
   setTimeout(() => { const f = ov.querySelector('#skn1'); if (f) f.focus(); }, 40);
 }
 
+/* ==================================================================
+   提示词页（复刻 RikkaHub）
+   ------------------------------------------------------------------
+   一张卡片包住系统提示词 textarea，右上两个按钮（全屏 / 从文件导入），
+   下方是变量胶囊；再往下是昵称/助手名/语言三项和「独立对话」开关。
+
+   为什么变量胶囊要能「插入到光标处」而不是整体重写 textarea：用户往往是在
+   一段已有提示词中间插变量，整体写回会把光标甩到末尾，接着打字就跑到最后
+   去了。
+   ================================================================== */
+
+/** 可用变量。后端 PLACEHOLDER_KEYS 是权威列表，这里只补展示名。 */
+const PR_VARS = [
+  ['cur_date', '日期'],
+  ['model_id', '模型 ID'],
+  ['model_name', '模型名称'],
+  ['locale', '语言环境'],
+  ['timezone', '时区'],
+  ['system_version', '系统版本'],
+  ['device_info', '设备信息'],
+  ['nickname', '用户昵称'],
+  ['user', '用户'],
+  ['char', '助手名称'],
+  ['workspace', '工作区'],
+  ['permission_mode', '权限模式'],
+  ['mode', '对话模式'],
+  ['session_id', '会话 ID'],
+];
+
+/** 把 `{{key}}` 插到 textarea 的光标处，并把光标挪到插入内容之后。 */
+function prInsertVar(ta, key) {
+  if (!ta) return;
+  const snippet = '{{' + key + '}}';
+  const s = ta.selectionStart ?? ta.value.length;
+  const e = ta.selectionEnd ?? ta.value.length;
+  ta.value = ta.value.slice(0, s) + snippet + ta.value.slice(e);
+  const pos = s + snippet.length;
+  ta.setSelectionRange(pos, pos);
+  ta.focus();
+  S.systemPrompt = ta.value;
+  apply();
+}
+
+function renderPromptPage(host) {
+  const vars = PR_VARS.map(([k, label]) =>
+    '<button type="button" class="prchip" data-prvar="' + k + '" title="' + esc('{{' + k + '}}') + '">' +
+      esc(label) + '<code>{{' + k + '}}</code></button>').join('');
+  host.innerHTML =
+    '<div class="prpg" style="' + SP_PAD + '">' +
+      spHead(t('s_sp'), '', '') +
+      '<div class="prcard">' +
+        '<div class="prhd"><h3>' + esc(t('pr_sys')) + '</h3><span class="sp"></span>' +
+          '<button type="button" class="prbtn" id="pr-full" title="' + esc(t('pr_full')) + '">' + ic('expand') + '</button>' +
+          '<button type="button" class="prbtn" id="pr-import" title="' + esc(t('pr_import')) + '">' + ic('dl') + '</button>' +
+        '</div>' +
+        '<textarea class="prta" id="pr-ta" spellcheck="false" placeholder="' +
+          esc(t('pr_sys_ph')) + '">' + esc(S.systemPrompt || '') + '</textarea>' +
+        '<div class="prvars"><b>' + esc(t('pr_vars')) +
+          ' <span style="font-weight:400;opacity:.7">· ' + esc(t('pr_vars_hint')) + '</span></b>' +
+          '<div class="prchips">' + vars + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="prcard">' +
+        '<div class="prrow"><span class="lb">' + esc(t('pr_nickname')) + '</span>' +
+          '<input id="pr-nick" type="text" value="' + esc(S.userNickname || '') + '" placeholder="user">' +
+          '<span class="hp">' + esc(t('pr_nickname_h')) + '</span></div>' +
+        '<div class="prrow"><span class="lb">' + esc(t('pr_assistant')) + '</span>' +
+          '<input id="pr-char" type="text" value="' + esc(S.assistantName || '') + '" placeholder="Parable">' +
+          '<span class="hp">' + esc(t('pr_assistant_h')) + '</span></div>' +
+        '<div class="prrow"><span class="lb">' + esc(t('pr_locale')) + '</span>' +
+          '<input id="pr-loc" type="text" value="' + esc(S.locale || '') + '" placeholder="zh-CN">' +
+          '<span class="hp">' + esc(t('pr_locale_h')) + '</span></div>' +
+      '</div>' +
+      '<div class="prcard">' +
+        '<div class="prrow"><span class="lb">' + esc(t('pr_indep')) + '</span>' +
+          '<button type="button" class="tg' + (S.independentPrompt ? ' on' : '') + '" id="pr-indep"></button>' +
+          '<span class="hp">' + esc(t('pr_indep_h')) + '</span></div>' +
+      '</div>' +
+      '<input type="file" id="pr-file" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden>' +
+    '</div>';
+
+  const ta = host.querySelector('#pr-ta');
+  ta.oninput = () => { S.systemPrompt = ta.value; apply(); };
+
+  // 变量胶囊
+  host.querySelectorAll('[data-prvar]').forEach(b => {
+    b.onclick = () => prInsertVar(ta, b.dataset.prvar);
+  });
+
+  // 全屏编辑：一个铺满的编辑层，复用 .mdl 的材料
+  host.querySelector('#pr-full').onclick = () => {
+    const ov = document.createElement('div');
+    ov.className = 'mdl prfs';
+    ov.innerHTML =
+      '<div class="mdlc" style="width:min(980px,94vw);height:min(86vh,900px);display:flex;flex-direction:column">' +
+        '<div class="mdlh"><h3>' + esc(t('pr_sys')) + '</h3>' +
+          '<button class="ib" data-x>' + ic('x') + '</button></div>' +
+        '<div class="mdlb" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:10px">' +
+          '<textarea class="prta" id="prfs-ta" style="flex:1;min-height:0;resize:none">' +
+            esc(ta.value) + '</textarea>' +
+          '<div class="prchips">' + vars + '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.append(ov);
+    requestAnimationFrame(() => ov.classList.add('open'));
+    const big = ov.querySelector('#prfs-ta');
+    const close = () => {
+      // 关闭时把全屏里的内容写回主 textarea 与配置
+      ta.value = big.value;
+      S.systemPrompt = big.value;
+      apply();
+      ov.classList.remove('open');
+      setTimeout(() => ov.remove(), 200);
+    };
+    ov.querySelector('[data-x]').onclick = close;
+    ov.onclick = e => { if (e.target === ov) close(); };
+    ov.querySelectorAll('[data-prvar]').forEach(b => {
+      b.onclick = () => prInsertVar(big, b.dataset.prvar);
+    });
+    big.focus();
+    big.setSelectionRange(big.value.length, big.value.length);
+  };
+
+  // 从文件导入
+  const file = host.querySelector('#pr-file');
+  host.querySelector('#pr-import').onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    try {
+      const text = await f.text();
+      // 追加而不是替换：用户可能是想把一段模板接到现有提示词后面
+      ta.value = ta.value ? ta.value.replace(/\s*$/, '') + '\n\n' + text : text;
+      S.systemPrompt = ta.value;
+      apply();
+      toast(t('pr_import_ok').replace('{n}', String(text.length)));
+    } catch (e) {
+      toast(t('pr_import_fail'));
+    }
+    file.value = '';
+  };
+
+  // 三项文本设置
+  const bind = (id, key) => {
+    const el = host.querySelector(id);
+    if (!el) return;
+    el.oninput = () => { S[key] = el.value; apply(); };
+  };
+  bind('#pr-nick', 'userNickname');
+  bind('#pr-char', 'assistantName');
+  bind('#pr-loc', 'locale');
+
+  // 独立对话开关
+  const ind = host.querySelector('#pr-indep');
+  ind.onclick = () => {
+    S.independentPrompt = !S.independentPrompt;
+    ind.classList.toggle('on', S.independentPrompt);
+    apply();
+    toast(S.independentPrompt ? t('pr_indep') : t('pr_indep'));
+  };
+}
+
+/* ==================================================================
+   提示词注入页
+   ------------------------------------------------------------------
+   列表 + 底部胶囊按钮。编辑走 #injm 弹窗。与 RikkaHub 的差别只有一处：
+   他们用底部 sheet，我们用居中卡片，但沿用 .cfmb 的材料与动效。
+   ================================================================== */
+const INJ_POSITIONS = ['before_system', 'after_system', 'top_of_chat', 'bottom_of_chat', 'at_depth'];
+
+function renderInjPage(host) {
+  const list = Array.isArray(S.injections) ? S.injections : [];
+  const rows = list.map((x, i) => {
+    const pos = t('inj_pos_' + (x.position || 'after_system'));
+    const role = t('inj_role_' + (x.role === 'assistant' ? 'assistant' : 'user'));
+    return '<div class="injrow' + (x.enabled ? '' : ' off') + '" data-inj="' + i + '">' +
+      '<div class="meta"><div class="nm">' + esc(x.name || '(未命名)') + '</div>' +
+        '<div class="sub"><span>' + esc(pos) + '</span>' +
+          (x.position === 'at_depth' ? '<span>D' + (x.inject_depth | 0) + '</span>' : '') +
+          (x.position !== 'before_system' && x.position !== 'after_system' ? '<span>' + esc(role) + '</span>' : '') +
+          '<span>P' + (x.priority | 0) + '</span>' +
+          (x.enabled ? '' : '<span>' + esc(t('inj_enabled') === '启用' ? '已停用' : 'off') + '</span>') +
+        '</div></div>' +
+      '<div class="acts">' +
+        '<button class="ib" data-inj-ed title="' + esc(t('auto_edit_btn')) + '">' + ic('edit') + '</button>' +
+        '<button class="ib danger" data-inj-del title="' + esc(t('auto_delete')) + '">' + ic('trash') + '</button>' +
+      '</div></div>';
+  }).join('');
+
+  host.innerHTML =
+    '<div class="injpg" style="' + SP_PAD + '">' +
+      spHead(t('s_inj'),
+        list.length ? t('inj_count').replace('{n}', String(list.length)) : '', '') +
+      (list.length ? '<div id="inj-list">' + rows + '</div>'
+        : '<div class="injempty"><div class="big">' + ic('wand') + '</div>' +
+            '<b>' + esc(t('inj_empty')) + '</b><p>' + esc(t('inj_empty_h')) + '</p></div>') +
+      '<div class="injfootwrap"><div class="injfoot">' +
+        '<button class="ib" id="inj-import" type="button" title="' + esc(t('pr_import')) + '">' + ic('dl') + '</button>' +
+        '<button class="go" id="inj-add" type="button">' + ic('plus') + esc(t('inj_add')) + '</button>' +
+      '</div></div>' +
+      '<input type="file" id="inj-file" accept=".json" hidden>' +
+    '</div>';
+
+  host.querySelector('#inj-add').onclick = () => injOpen(-1);
+
+  host.querySelectorAll('[data-inj-ed]').forEach(b => {
+    b.onclick = e => {
+      e.stopPropagation();
+      injOpen(+b.closest('[data-inj]').dataset.inj);
+    };
+  });
+  host.querySelectorAll('[data-inj-del]').forEach(b => {
+    b.onclick = async e => {
+      e.stopPropagation();
+      const i = +b.closest('[data-inj]').dataset.inj;
+      if (!(await confirmBox(t('inj_del_ask'), { danger: true }))) return;
+      S.injections.splice(i, 1);
+      apply();
+      panel();
+    };
+  });
+
+  // 导入 JSON：接受单个对象或数组，字段名兼容 camelCase 与 snake_case
+  const file = host.querySelector('#inj-file');
+  host.querySelector('#inj-import').onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const arr = Array.isArray(data) ? data : [data];
+      const norm = arr.map(x => ({
+        id: x.id || ('inj-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)),
+        name: String(x.name || '导入的注入'),
+        enabled: x.enabled !== false,
+        priority: +(x.priority || 0) | 0,
+        position: INJ_POSITIONS.includes(x.position) ? x.position : 'after_system',
+        content: String(x.content || ''),
+        inject_depth: +(x.inject_depth ?? x.injectDepth ?? 4) | 0,
+        role: x.role === 'assistant' ? 'assistant' : 'user',
+      }));
+      S.injections = (S.injections || []).concat(norm);
+      apply();
+      panel();
+      toast(t('pr_import_ok').replace('{n}', String(norm.length)));
+    } catch (e) {
+      toast(t('pr_import_fail'));
+    }
+    file.value = '';
+  };
+}
+
 /**
- * 设置 → 归档对话（与 ZCode 一致：归档不再挤在侧栏，集中在这里管理）。
- * 数据源是已加载的 CONVS（arch=true 的项），操作走既有
- * /sessions/{id}/unarchive 与 DELETE /sessions/{id}。
+ * 注入编辑弹窗。idx < 0 表示新建。
+ *
+ * 结构与 `auOpenTask` 一致：抓节点 → 填表单 → 绑定保存 → 打开。
+ * 位置选 at_depth 时才显示「指定深度」，其余位置下深度没有意义。
  */
+function injOpen(idx) {
+  const wrap = $('#injm');
+  if (!wrap) return;
+  const list = Array.isArray(S.injections) ? S.injections : [];
+  const isNew = idx < 0;
+  const cur = isNew
+    ? { id: '', name: '', enabled: true, priority: 0, position: 'after_system',
+        content: '', inject_depth: 4, role: 'user' }
+    : list[idx];
+  if (!cur) return;
+
+  wrap.querySelector('#injm-title').textContent = t(isNew ? 'inj_new' : 'inj_edit');
+  const posOpts = INJ_POSITIONS.map(p =>
+    '<option value="' + p + '"' + (cur.position === p ? ' selected' : '') + '>' +
+      esc(t('inj_pos_' + p)) + '</option>').join('');
+  wrap.querySelector('#injm-fields').innerHTML =
+    '<div class="injm-row"><label>' + esc(t('inj_name')) + '</label>' +
+      '<input type="text" id="injm-name" value="' + esc(cur.name) + '" placeholder="' +
+        esc(t('inj_name_ph')) + '" spellcheck="false"></div>' +
+    '<div class="injm-row"><label>' + esc(t('inj_enabled')) + '</label>' +
+      '<button type="button" class="injm-sw' + (cur.enabled ? ' on' : '') + '" id="injm-en"></button></div>' +
+    '<div class="injm-row"><label>' + esc(t('inj_priority')) + '</label>' +
+      '<input type="number" id="injm-prio" value="' + (cur.priority | 0) + '" step="1">' +
+      '<span class="injm-hint" style="margin:0">' + esc(t('inj_priority_h')) + '</span></div>' +
+    '<div class="injm-row"><label>' + esc(t('inj_position')) + '</label>' +
+      '<select id="injm-pos">' + posOpts + '</select></div>' +
+    '<div class="injm-row" id="injm-depthrow"><label>' + esc(t('inj_depth')) + '</label>' +
+      '<input type="number" id="injm-depth" value="' + (cur.inject_depth | 0) + '" min="1" step="1">' +
+      '</div>' +
+    '<div class="injm-hint" id="injm-poshint"></div>' +
+    '<div class="injm-row"><label>' + esc(t('inj_role')) + '</label>' +
+      '<select id="injm-role">' +
+        '<option value="user"' + (cur.role !== 'assistant' ? ' selected' : '') + '>' +
+          esc(t('inj_role_user')) + '</option>' +
+        '<option value="assistant"' + (cur.role === 'assistant' ? ' selected' : '') + '>' +
+          esc(t('inj_role_assistant')) + '</option>' +
+      '</select></div>' +
+    '<p class="injm-lbl">' + esc(t('inj_content')) + '</p>' +
+    '<textarea class="injm-ta" id="injm-content" spellcheck="false" placeholder="' +
+      esc(t('inj_content_ph')) + '">' + esc(cur.content) + '</textarea>';
+
+  const q = id => wrap.querySelector('#' + id);
+  const posSel = q('injm-pos');
+  const depthRow = q('injm-depthrow');
+  const roleSel = q('injm-role');
+  const syncPos = () => {
+    const p = posSel.value;
+    // 深度只在 at_depth 有意义；role 对 system 两种位置也没意义
+    depthRow.hidden = p !== 'at_depth';
+    roleSel.closest('.injm-row').hidden = p === 'before_system' || p === 'after_system';
+    q('injm-poshint').textContent = (t('inj_pos_h') || {})[p] || '';
+  };
+  posSel.onchange = syncPos;
+  syncPos();
+
+  const en = q('injm-en');
+  en.onclick = () => en.classList.toggle('on');
+
+  const prevFocus = document.activeElement;
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); finish(); } };
+  const finish = () => {
+    wrap.classList.remove('open');
+    document.body.classList.remove('modal-open');
+    document.removeEventListener('keydown', key, true);
+    if (prevFocus && prevFocus.isConnected) { try { prevFocus.focus({ preventScroll: true }); } catch (e) {} }
+  };
+  document.addEventListener('keydown', key, true);
+  wrap.onclick = e => { if (e.target === wrap) finish(); };
+  q('injm-x').onclick = finish;
+  wrap.querySelector('#injm-cancel').textContent = t('auto_cancel');
+  wrap.querySelector('#injm-save').textContent = t('auto_save');
+  wrap.querySelector('#injm-cancel').onclick = finish;
+
+  wrap.querySelector('#injm-save').onclick = () => {
+    const name = q('injm-name').value.trim();
+    const content = q('injm-content').value;
+    if (!name) { toast(t('inj_err_name')); q('injm-name').focus(); return; }
+    if (!content.trim()) { toast(t('inj_err_content')); q('injm-content').focus(); return; }
+    const rec = {
+      id: cur.id || ('inj-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)),
+      name,
+      enabled: en.classList.contains('on'),
+      priority: +q('injm-prio').value | 0,
+      position: posSel.value,
+      content,
+      inject_depth: Math.max(1, +q('injm-depth').value | 0),
+      role: roleSel.value === 'assistant' ? 'assistant' : 'user',
+    };
+    if (!Array.isArray(S.injections)) S.injections = [];
+    if (isNew) S.injections.push(rec);
+    else S.injections[idx] = rec;
+    apply();
+    toast(t(isNew ? 'inj_created' : 'inj_saved'));
+    finish();
+    // 设置页里必须用 panel() 重绘，不能用 go()（那是主界面路由，
+    // 会把整个设置层关掉）。
+    panel();
+  };
+
+  document.body.classList.add('modal-open');
+  wrap.classList.add('open');
+  setTimeout(() => { const n = q('injm-name'); if (n) n.focus(); }, 60);
+}
+
+
 let archQ = '';
 function renderArchivePage(host) {
   host.innerHTML =
@@ -18956,6 +19558,11 @@ async function boot() {
       prefs: c.prefs ?? S.prefs,
       systemPrompt: c.system_prompt ?? S.systemPrompt,
       systemPromptRaw: c.system_prompt_raw ?? S.systemPromptRaw,
+      injections: Array.isArray(c.injections) ? c.injections : S.injections,
+      userNickname: c.user_nickname ?? S.userNickname,
+      assistantName: c.assistant_name ?? S.assistantName,
+      locale: c.locale ?? S.locale,
+      independentPrompt: c.independent_prompt ?? S.independentPrompt,
       searchKey: c.search_key ?? S.searchKey,
       anysearchKey: c.anysearch_key ?? S.anysearchKey,
       spref: c.search_pref ?? S.spref,

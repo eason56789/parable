@@ -216,6 +216,9 @@ pub struct Config {
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
     /// Extra system prompt appended after the built-in one.
+    ///
+    /// 两处提示词都支持 `{{变量}}` 占位符（见 `agent::expand_placeholders`）：
+    /// 日期、模型、时区、工作区、权限模式等会在每轮发送前替换成真实值。
     #[serde(default)]
     pub system_prompt: String,
     /// Raw system prompt at the transport level: when non-empty it REPLACES the
@@ -224,6 +227,19 @@ pub struct Config {
     /// substituted. Plan-mode safety lines are still appended when plan mode is on.
     #[serde(default)]
     pub system_prompt_raw: String,
+    /// 提示词注入：可开关、带优先级与注入位置的独立片段（对齐 RikkaHub 的
+    /// ModeInjection）。整表替换式持久化（同 `profiles`/`hooks`）。
+    #[serde(default)]
+    pub injections: Vec<InjectionConfig>,
+    /// 用户昵称：`{{user}}` / `{{nickname}}` 的取值。空则回退到 `user`。
+    #[serde(default)]
+    pub user_nickname: String,
+    /// 助手名：`{{char}}` 的取值。空则回退到 `Parable`。
+    #[serde(default)]
+    pub assistant_name: String,
+    /// 语言环境：`{{locale}}` 的取值（如 `zh-CN`）。空则按系统环境推断。
+    #[serde(default)]
+    pub locale: String,
     /// DeepSeek Search API key (`/v1/tools/search`). Empty disables the
     /// `deepseek_search` tool. Stored locally, masked in the API echo.
     #[serde(default)]
@@ -368,6 +384,71 @@ pub struct ProfileConfig {
 }
 
 use serde_json::Value;
+
+/// 注入位置。与 RikkaHub 的 `InjectionPosition` 一一对应。
+///
+/// 前两种作用于 system 字符串本身，后三种往消息列表里塞合成消息——
+/// 后者能影响模型的「对话感」而不只是指令层，是角色扮演/人设类提示词的
+/// 主要手段（在对话开头立一个场景，比在 system 里写一句场景有效得多）。
+pub const INJ_BEFORE_SYSTEM: &str = "before_system";
+pub const INJ_AFTER_SYSTEM: &str = "after_system";
+pub const INJ_TOP_OF_CHAT: &str = "top_of_chat";
+pub const INJ_BOTTOM_OF_CHAT: &str = "bottom_of_chat";
+pub const INJ_AT_DEPTH: &str = "at_depth";
+
+fn default_inj_position() -> String {
+    INJ_AFTER_SYSTEM.to_string()
+}
+fn default_inj_depth() -> i32 {
+    4
+}
+fn default_inj_role() -> String {
+    "user".to_string()
+}
+
+/// 一条提示词注入。
+///
+/// 设计取舍：
+///  - `enabled` 与 `priority` 是两个独立维度 —— 关掉但不删（保留调试中的片段），
+///    优先级只在同一位置内决定拼接顺序（降序，大的在前）。
+///  - `inject_depth` 只在 `position == at_depth` 时有意义：从最新一条消息往回
+///    数，`1` = 最后一条之前。
+///  - `role` 只对三种消息位置有效；system 位置恒为系统文本。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InjectionConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default = "default_inj_position")]
+    pub position: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default = "default_inj_depth")]
+    pub inject_depth: i32,
+    #[serde(default = "default_inj_role")]
+    pub role: String,
+}
+
+impl Default for InjectionConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            // 新建即启用：用户点「添加」就是想让它生效，还要再点一次开关很别扭。
+            enabled: true,
+            priority: 0,
+            position: default_inj_position(),
+            content: String::new(),
+            inject_depth: default_inj_depth(),
+            role: default_inj_role(),
+        }
+    }
+}
 
 /// 项目级设置覆盖：工作区 `.parable/settings.json` 里的键在 run_turn 时
 /// 压过全局配置（仅限白名单键）。缓存按路径 + mtime。
@@ -536,6 +617,10 @@ impl Default for Config {
             },
             system_prompt: String::new(),
             system_prompt_raw: String::new(),
+            injections: Vec::new(),
+            user_nickname: String::new(),
+            assistant_name: String::new(),
+            locale: String::new(),
             search_key: String::new(),
             anysearch_key: String::new(),
             search_pref: default_search_pref(),
@@ -751,6 +836,32 @@ impl Config {
             !s.is_empty() && seen_dirs.insert(s.to_string())
         });
         self.ensure_free_provider();
+        // 注入：补齐 id、规范位置/角色、夹住深度。
+        //
+        // 为什么在这里做而不是在读取处：前端是整表替换上传的，任何一条少写
+        // 字段（旧版本存的、手改 config.toml 的）都会让 serde 回落到默认值；
+        // 但 `position` 写成陌生字符串时默认值不生效，读出来就是「哪儿都不注入」
+        // 且不报错。在 normalize 里收敛到合法值，坏数据最多退化成
+        // after_system，不会静默消失。
+        for (i, inj) in self.injections.iter_mut().enumerate() {
+            if inj.id.trim().is_empty() {
+                inj.id = format!("inj-{}", i + 1);
+            }
+            inj.position = match inj.position.trim() {
+                INJ_BEFORE_SYSTEM | INJ_AFTER_SYSTEM | INJ_TOP_OF_CHAT
+                | INJ_BOTTOM_OF_CHAT | INJ_AT_DEPTH => inj.position.trim().to_string(),
+                _ => default_inj_position(),
+            };
+            inj.role = if inj.role.trim().eq_ignore_ascii_case("assistant") {
+                "assistant".to_string()
+            } else {
+                "user".to_string()
+            };
+            inj.inject_depth = inj.inject_depth.clamp(1, 200);
+        }
+        self.user_nickname = self.user_nickname.trim().to_string();
+        self.assistant_name = self.assistant_name.trim().to_string();
+        self.locale = self.locale.trim().to_string();
     }
 
     /// 内置「OpenCode 免费模型」供应商：匿名可用、无需 key。

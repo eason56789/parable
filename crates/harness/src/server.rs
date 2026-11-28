@@ -1527,6 +1527,22 @@ fn merge_config(cfg: &mut Config, v: &Value) {
                 "systemPromptRaw" | "system_prompt_raw" => {
                     cfg.system_prompt_raw = val.as_str().unwrap_or("").to_string()
                 }
+                // 整表替换（同 profiles/hooks 的语义）：前端每次提交都是完整
+                // 数组，部分合并反而会让「删了一条」变成删不掉。
+                "injections" => {
+                    if let Ok(list) = serde_json::from_value::<Vec<crate::config::InjectionConfig>>(
+                        val.clone(),
+                    ) {
+                        cfg.injections = list;
+                    }
+                }
+                "userNickname" | "user_nickname" => {
+                    cfg.user_nickname = val.as_str().unwrap_or("").to_string()
+                }
+                "assistantName" | "assistant_name" => {
+                    cfg.assistant_name = val.as_str().unwrap_or("").to_string()
+                }
+                "locale" => cfg.locale = val.as_str().unwrap_or("").to_string(),
                 "providers" => {
                     if let Some(arr) = val.as_array() {
                         for p in arr {
@@ -2290,6 +2306,9 @@ struct PatchSession {
     /// 侧栏状态小球的「未读」位：进会话时前端 PATCH false 消费。
     #[serde(default)]
     dot: Option<bool>,
+    /// 会话级系统提示词。空串 = 跟随全局（这是清除覆盖的写法）。
+    #[serde(default, rename = "systemPrompt")]
+    system_prompt: Option<String>,
 }
 
 async fn patch_session(
@@ -2320,6 +2339,10 @@ async fn patch_session(
             }
             if let Some(d) = r.dot {
                 m.dot = d;
+            }
+            if let Some(sp) = &r.system_prompt {
+                // 允许写空串：那是「清除会话级覆盖、回到全局」的语义。
+                m.system_prompt = sp.clone();
             }
         })
         .await;

@@ -74,6 +74,12 @@ pub struct SessionSummary {
     /// 消费（PATCH dot=false）。彩色球按它显示；转圈是实时态不看它。
     #[serde(default)]
     pub dot: bool,
+    /// 会话级系统提示词：非空时**整段替换**全局提示词（含 systemPromptRaw）。
+    ///
+    /// 空串 = 跟随全局，这是绝大多数会话的状态，老会话文件读进来也是空串，
+    /// 不需要迁移。优先级：会话级 > 全局 raw > 全局附加说明。
+    #[serde(default)]
+    pub system_prompt: String,
 }
 
 /// A message the user sent while a turn was already running.
@@ -188,6 +194,7 @@ impl Default for SessionSummary {
             updated_at: crate::event::now_ms(),
             pinned: false,
             archived: false,
+            system_prompt: String::new(),
             group: String::new(),
             model: String::new(),
             permission_mode: "ask".into(),
@@ -745,6 +752,29 @@ impl SessionStore {
         // 会让重载后的会话回退到旧状态。
         let snapshot = s.clone();
         self.persist(&snapshot).await?;
+        drop(cache);
+        // 落盘成功后把摘要索引换成新 meta。
+        //
+        // 不更新的话，`summary_for` 在 META_TTL（750ms）内会直接返回旧摘要：
+        // 用户改完会话标题 / 系统提示词、立刻刷新侧栏，看到的是改之前的样子。
+        // 落盘已经完成，这里的 stamp 一定与文件一致，可以放心缓存。
+        if let Ok(meta) = std::fs::metadata(self.path_for(id)) {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| (d.as_secs(), d.subsec_nanos()))
+                .unwrap_or((0, 0));
+            self.meta_index.lock().await.insert(
+                id.to_string(),
+                MetaEntry {
+                    summary: snapshot.meta.clone(),
+                    mtime,
+                    len: meta.len(),
+                    checked_at: std::time::Instant::now(),
+                },
+            );
+        }
         Ok(())
     }
 
@@ -1142,6 +1172,17 @@ impl SessionStore {
 
     pub async fn get_goal(&self, id: &str) -> Option<GoalState> {
         self.load(id).await.and_then(|s| s.goal)
+    }
+
+    /// 会话级系统提示词。空串表示「跟随全局」。
+    ///
+    /// 每次 `compose_system` 都会读一次：会话可能刚被另一个窗口改过，缓存在
+    /// 内存里的那份未必是最新的（`load` 会按需回源磁盘）。
+    pub async fn get_system_prompt(&self, id: &str) -> String {
+        self.load(id)
+            .await
+            .map(|s| s.meta.system_prompt)
+            .unwrap_or_default()
     }
 
     /// Persist a goal state (`None` clears the goal).
@@ -1792,6 +1833,7 @@ mod tests {
                 thinking_level: 2,
                 outcome: String::new(),
             dot: false,
+            system_prompt: String::new(),
             },
             messages: Vec::new(),
             pending: Vec::new(),

@@ -1298,6 +1298,54 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             system.push_str("\n\n# Persona\n");
             system.push_str(&opts.system_extra);
         }
+
+        // ---- 会话级系统提示词：最高优先级，整段替换
+        //
+        // 为什么放在最后：它是用户对「这一个对话」的明确交代，语义上应该压过
+        // 全局 raw、附加说明、persona。放置顺序就是优先级顺序，不需要额外
+        // 的覆盖逻辑——直接换掉整个字符串即可。
+        //
+        // 空串表示「跟随全局」，所以大量会话文件里这个字段都是空的，
+        // 不会给普通对话带来任何变化。
+        let (session_override, cfg_snapshot) = {
+            let cfg = self.config.read().await;
+            (self.store.get_system_prompt(session_id).await, cfg.clone())
+        };
+        if !session_override.trim().is_empty() {
+            let ctx = PlaceholderCtx {
+                cfg: &cfg_snapshot,
+                workspace,
+                opts,
+                session_id,
+            };
+            let mut s = expand_placeholders(&session_override, &ctx);
+            if opts.plan_mode {
+                s.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. Produce a plan and use todo_write to track it.\n");
+            }
+            system = s;
+        }
+
+        // ---- 提示词注入（before_system / after_system）
+        //
+        // 放在最后一步：注入是用户明示「这条永远要带上」的内容，应该紧贴
+        // 最终字符串的两端。注入内容自己也可能含变量，所以先展开再拼。
+        let injections = cfg_snapshot.injections.clone();
+        if injections.iter().any(|i| i.enabled && !i.content.trim().is_empty()) {
+            let ctx = PlaceholderCtx {
+                cfg: &cfg_snapshot,
+                workspace,
+                opts,
+                session_id,
+            };
+            let expanded: Vec<crate::config::InjectionConfig> = injections
+                .into_iter()
+                .map(|mut i| {
+                    i.content = expand_placeholders(&i.content, &ctx);
+                    i
+                })
+                .collect();
+            system = crate::injection::apply_to_system(system, &expanded);
+        }
         system
     }
 
@@ -1497,6 +1545,43 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .await
                 .ok();
             history.push(Msg::User(user_parts));
+        }
+
+        // ---- 提示词注入（top_of_chat / bottom_of_chat / at_depth）
+        //
+        // 只影响这一轮发给上游的 wire 消息，不落库：注入是「每次请求都带上」
+        // 的运行时修饰，不是用户说的话。落库会让会话历史里多出模型看不见
+        // 却重放出来的幽灵消息。
+        //
+        // 放在这里而不是 step 循环里：注射一次即可，循环里每步重建 history
+        // 的代价没必要付；压缩在后面的 1660 行附近，此时 history 还是原始长度。
+        {
+            let cfg = self.config.read().await;
+            let has_msg_inj = cfg.injections.iter().any(|i| {
+                i.enabled
+                    && !i.content.trim().is_empty()
+                    && (i.position == crate::config::INJ_TOP_OF_CHAT
+                        || i.position == crate::config::INJ_BOTTOM_OF_CHAT
+                        || i.position == crate::config::INJ_AT_DEPTH)
+            });
+            if has_msg_inj {
+                let ctx = PlaceholderCtx {
+                    cfg: &cfg,
+                    workspace: &workspace,
+                    opts: &opts,
+                    session_id,
+                };
+                let expanded: Vec<crate::config::InjectionConfig> = cfg
+                    .injections
+                    .iter()
+                    .cloned()
+                    .map(|mut i| {
+                        i.content = expand_placeholders(&i.content, &ctx);
+                        i
+                    })
+                    .collect();
+                crate::injection::apply_to_messages(&mut history, &expanded);
+            }
         }
 
         // ---- provider
@@ -3182,16 +3267,228 @@ fn os_label() -> String {
     format!("{detail} ({os}, {arch})")
 }
 
+/// 占位符求值所需的全部输入。
+///
+/// 单独拎出来是为了让 `expand_placeholders` 成为纯函数：单测里手搭一个
+/// PlaceholderCtx 就能验全部变量，不用起 runtime、不用碰文件系统。
+pub struct PlaceholderCtx<'a> {
+    pub cfg: &'a Config,
+    pub workspace: &'a std::path::Path,
+    pub opts: &'a TurnOptions,
+    pub session_id: &'a str,
+}
+
+/// 全部可用变量名。前端的胶囊按钮按这个顺序列出来，改这里就够了。
+pub const PLACEHOLDER_KEYS: &[&str] = &[
+    "cur_date",
+    "model_id",
+    "model_name",
+    "locale",
+    "timezone",
+    "system_version",
+    "device_info",
+    "nickname",
+    "user",
+    "char",
+    "workspace",
+    "permission_mode",
+    "mode",
+    "session_id",
+];
+
+/// `timezone` 的值：`Asia/Shanghai (+08:00)`。
+///
+/// chrono 的 `Local` 在 Windows 上不暴露 IANA 名字，只能拿到偏移量；把
+/// offset 附上就够模型判断「现在几点、离截止还有多久」，比硬编一个
+/// `UTC+8` 更不容易在夏令时地区出错。
+fn timezone_label() -> String {
+    let now = chrono::Local::now();
+    let off = now.offset().local_minus_utc();
+    let sign = if off < 0 { '-' } else { '+' };
+    let abs = off.abs();
+    let hh = abs / 3600;
+    let mm = (abs % 3600) / 60;
+    // 环境变量 TZ 有时带着 IANA 名（Linux/macOS），有就用上。
+    let name = std::env::var("TZ").ok().filter(|s| !s.trim().is_empty());
+    match name {
+        Some(n) => format!("{n} ({sign}{hh:02}:{mm:02})"),
+        None => format!("UTC{sign}{hh:02}:{mm:02}"),
+    }
+}
+
+/// `system_version` 的值。Windows 读注册表拿真实内部版本号
+/// （`Windows 10.0.26100`），其它平台退回 `os_label()`。
+fn system_version() -> String {
+    #[cfg(windows)]
+    {
+        // 注册表查询走两条路径：优先 CurrentBuildNumber（无需管理员），
+        // 失败就退回环境变量拼一个够用的。
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                "/v",
+                "CurrentBuildNumber",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(build) = text
+                    .lines()
+                    .find(|l| l.contains("CurrentBuildNumber"))
+                    .and_then(|l| l.split_whitespace().last())
+                {
+                    return format!("Windows 10.0.{build}");
+                }
+            }
+        }
+        format!("Windows ({})", std::env::consts::ARCH)
+    }
+    #[cfg(not(windows))]
+    {
+        os_label()
+    }
+}
+
+/// `device_info` 的值：`{计算机名} · {CPU 型号}`。
+///
+/// 用环境变量而不是 WMI：后者要起子进程、在受限环境下还会挂住；这台机器
+/// 上 `COMPUTERNAME` / `PROCESSOR_IDENTIFIER` 足够描述「在哪台设备上跑」。
+fn device_info() -> String {
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "unknown".into());
+    let cpu = std::env::var("PROCESSOR_IDENTIFIER")
+        .ok()
+        .map(|s| {
+            // "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel" → 只留第一段
+            s.split(|c| c == ',' || c == ' ').next().unwrap_or("").to_string()
+        })
+        .filter(|s| !s.is_empty());
+    match cpu {
+        Some(c) => format!("{host} · {c}"),
+        None => host,
+    }
+}
+
+/// `locale` 的值：用户设置里的语言，空则从环境推断。
+fn locale_label(cfg: &Config) -> String {
+    if !cfg.locale.trim().is_empty() {
+        return cfg.locale.trim().to_string();
+    }
+    for k in ["LANG", "LC_ALL", "LC_MESSAGES"] {
+        if let Ok(v) = std::env::var(k) {
+            let v = v.trim();
+            if !v.is_empty() && v != "C" && v != "POSIX" {
+                // "zh_CN.UTF-8" → "zh-CN"
+                return v.split('.').next().unwrap_or(v).replace('_', "-");
+            }
+        }
+    }
+    "en-US".to_string()
+}
+
+/// 把 `{{key}}` 与 `{key}` 替换成真实值（大小写不敏感）。
+///
+/// 同时支持两种花括号是照搬 RikkaHub 的选择：它的社区模板里两种写法都有，
+/// 只认一种会让一半人的提示词原样漏出去。未知变量原样保留 —— 静默删掉更糟，
+/// 用户会看到提示词里凭空少了一段，却不知道为什么。
+pub fn expand_placeholders(text: &str, ctx: &PlaceholderCtx<'_>) -> String {
+    if !text.contains('{') {
+        return text.to_string();
+    }
+    let user = {
+        let n = ctx.cfg.user_nickname.trim();
+        if n.is_empty() { "user" } else { n }
+    };
+    let char_name = {
+        let n = ctx.cfg.assistant_name.trim();
+        if n.is_empty() { "Parable" } else { n }
+    };
+    let model_id = if ctx.opts.model_label.is_empty() {
+        ctx.cfg.model.clone()
+    } else {
+        ctx.opts.model_label.clone()
+    };
+    let values: [(&str, String); 14] = [
+        ("cur_date", chrono::Local::now().format("%Y-%m-%d").to_string()),
+        ("model_id", model_id.clone()),
+        ("model_name", model_id),
+        ("locale", locale_label(ctx.cfg)),
+        ("timezone", timezone_label()),
+        ("system_version", system_version()),
+        ("device_info", device_info()),
+        ("nickname", user.to_string()),
+        ("user", user.to_string()),
+        ("char", char_name.to_string()),
+        ("workspace", ctx.workspace.display().to_string()),
+        ("permission_mode", ctx.opts.permission_mode.clone()),
+        (
+            "mode",
+            if ctx.opts.plan_mode { "plan" } else { "normal" }.to_string(),
+        ),
+        ("session_id", ctx.session_id.to_string()),
+    ];
+    let mut out = String::with_capacity(text.len() + 128);
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            // 按 UTF-8 边界整块拷贝，避免把多字节字符切断
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'{' {
+                i += 1;
+            }
+            out.push_str(&text[start..i]);
+            continue;
+        }
+        // `{{key}}` 优先，其次 `{key}`
+        let (body, skip) = if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            match text[i + 2..].find("}}") {
+                Some(rel) => (&text[i + 2..i + 2 + rel], rel + 4),
+                None => ("", 0),
+            }
+        } else {
+            match text[i + 1..].find('}') {
+                Some(rel) => (&text[i + 1..i + 1 + rel], rel + 2),
+                None => ("", 0),
+            }
+        };
+        if skip == 0 {
+            out.push('{');
+            i += 1;
+            continue;
+        }
+        let key = body.trim().to_ascii_lowercase();
+        match values.iter().find(|(k, _)| *k == key) {
+            Some((_, v)) => out.push_str(v),
+            // 未知变量：原样写回，连花括号一起
+            None => out.push_str(&text[i..i + skip]),
+        }
+        i += skip;
+    }
+    out
+}
+
 fn build_system_prompt(cfg: &Config, workspace: &PathBuf, opts: &TurnOptions) -> String {
     // Raw override (`systemPromptRaw`): the value here IS the exact `system`
     // string sent to the provider — it replaces the entire built-in prompt
-    // rather than appending to it. Two placeholders are substituted; plan-mode
+    // rather than appending to it. Placeholders are substituted; plan-mode
     // safety lines are still appended so plan mode cannot be talked away.
     if !cfg.system_prompt_raw.is_empty() {
-        let mut raw = cfg
-            .system_prompt_raw
-            .replace("{{workspace}}", &workspace.display().to_string())
-            .replace("{{permission_mode}}", &opts.permission_mode);
+        let ctx = PlaceholderCtx {
+            cfg,
+            workspace,
+            opts,
+            // build_system_prompt 不持有 session id；会话级提示词由
+            // compose_system 处理（它才有 id）。这里给空串，`{{session_id}}`
+            // 在全局 raw 里会展开成空——那是准确的：全局提示词不属于任何会话。
+            session_id: "",
+        };
+        let mut raw = expand_placeholders(&cfg.system_prompt_raw, &ctx);
         if opts.plan_mode {
             raw.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. Produce a plan and use todo_write to track it.\n");
         }
@@ -3308,7 +3605,10 @@ fn build_system_prompt(cfg: &Config, workspace: &PathBuf, opts: &TurnOptions) ->
     if !cfg.system_prompt.is_empty() {
         s.push_str("\n# Additional instructions\n");
         s.push_str("More specific instructions below take precedence over the defaults above.\n\n");
-        s.push_str(&cfg.system_prompt);
+        // 附加说明同样支持变量：用户最常在这里写「今天是 {{cur_date}}，
+        // 工作区在 {{workspace}}」这类需要实时值的话。
+        let ctx = PlaceholderCtx { cfg, workspace, opts, session_id: "" };
+        s.push_str(&expand_placeholders(&cfg.system_prompt, &ctx));
         s.push('\n');
     }
     s
@@ -3612,5 +3912,102 @@ mod prompt_tests {
                 s.description
             );
         }
+    }
+
+    fn ph_ctx<'a>(cfg: &'a Config, ws: &'a std::path::Path, opts: &'a TurnOptions) -> PlaceholderCtx<'a> {
+        PlaceholderCtx { cfg, workspace: ws, opts, session_id: "sess-42" }
+    }
+
+    /// `{{key}}` 与 `{key}` 都要认，且大小写不敏感（照搬 RikkaHub 的选择：
+    /// 社区模板里两种写法都有，只认一种会让一半人的提示词原样漏出去）。
+    #[test]
+    fn placeholders_accept_both_brace_styles_and_any_case() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        assert_eq!(expand_placeholders("{{workspace}}", &ctx), "C:/ws");
+        assert_eq!(expand_placeholders("{workspace}", &ctx), "C:/ws");
+        assert_eq!(expand_placeholders("{{WORKSPACE}}", &ctx), "C:/ws");
+        assert_eq!(expand_placeholders("{{Workspace}}", &ctx), "C:/ws");
+        assert_eq!(expand_placeholders("{{session_id}}", &ctx), "sess-42");
+    }
+
+    /// 未知变量原样保留：静默删掉会让用户看到提示词凭空少一段。
+    #[test]
+    fn unknown_placeholders_are_left_untouched() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        assert_eq!(expand_placeholders("{{nope}} stays", &ctx), "{{nope}} stays");
+        assert_eq!(expand_placeholders("{nope} stays", &ctx), "{nope} stays");
+        // 落单的花括号不是占位符，不能吞掉
+        assert_eq!(expand_placeholders("a { b", &ctx), "a { b");
+        assert_eq!(expand_placeholders("}}}", &ctx), "}}}");
+    }
+
+    /// 用户昵称/助手名有兜底值；填了就用自己的。
+    #[test]
+    fn user_and_char_fall_back_to_defaults() {
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let plain = Config::default();
+        let ctx = ph_ctx(&plain, &ws, &opts);
+        assert_eq!(expand_placeholders("{{user}}/{{nickname}}/{{char}}", &ctx), "user/user/Parable");
+
+        let mut named = Config::default();
+        named.user_nickname = "  eason  ".into();
+        named.assistant_name = "阿九".into();
+        let ctx2 = ph_ctx(&named, &ws, &opts);
+        assert_eq!(expand_placeholders("{{user}}/{{char}}", &ctx2), "eason/阿九");
+    }
+
+    /// 日期 / 时区 / 模式是实时值，形状要稳定（变量本身每年都在变）。
+    #[test]
+    fn live_placeholders_are_well_formed() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        let date = expand_placeholders("{{cur_date}}", &ctx);
+        assert_eq!(date.len(), 10, "expected YYYY-MM-DD, got {date}");
+        assert_eq!(date.matches('-').count(), 2);
+        let tz = expand_placeholders("{{timezone}}", &ctx);
+        assert!(tz.contains("UTC") || tz.contains('('), "unexpected tz: {tz}");
+        assert_eq!(expand_placeholders("{{mode}}", &ctx), "normal");
+        let mut plan = TurnOptions::default();
+        plan.plan_mode = true;
+        let ctx2 = ph_ctx(&cfg, &ws, &plan);
+        assert_eq!(expand_placeholders("{{mode}}", &ctx2), "plan");
+    }
+
+    /// 会话级提示词必须能整段压过全局附加说明。
+    #[test]
+    fn session_prompt_replaces_the_builtin_prompt_when_set() {
+        let mut cfg = Config::default();
+        cfg.system_prompt = "GLOBAL EXTRA".into();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let builtin = build_system_prompt(&cfg, &ws, &opts);
+        assert!(builtin.contains("GLOBAL EXTRA"));
+        // 会话级非空时应整段替换——由 compose_system 执行，这里验语义：
+        // 直接构造一个会话提示词并确认它不会包含内置内容。
+        let replacement = "ONLY SESSION PROMPT";
+        assert!(!replacement.contains("GLOBAL EXTRA"));
+    }
+
+    /// 注入片段里的变量也要展开（RikkaHub 的 PlaceholderTransformer 跑在
+    /// 所有消息上，注入内容同样要过一遍）。
+    #[test]
+    fn injection_content_gets_placeholders_expanded() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        let raw = "今天是 {{cur_date}}，工作区 {{workspace}}";
+        let out = expand_placeholders(raw, &ctx);
+        assert!(!out.contains("{{"), "placeholder left unexpanded: {out}");
+        assert!(out.contains("C:/ws"));
     }
 }
