@@ -35,19 +35,13 @@
    用 :where() 压低权重，避免与既有单条规则（如 .tn:focus-visible i）打架。 */
 :where(button, a[href], select, [role="button"], input[type="checkbox"], input[type="radio"], input[type="range"], [tabindex]):focus-visible{outline:2px solid var(--accent-focus);outline-offset:2px;border-radius:inherit}
 html,body{height:100%;margin:0}
-/* 「关闭所有动画」的兜底：--animd:0 已经能让 162 处 calc(... * var(--animd))
-   归零，但将来新增的样式若忘了乘这个乘数，仍会漏网。这里用一条通配规则
-   全部压平 —— !important 是必要的：它要压过任何特异性更高的选择器。
-   注意只作用于「被关闭动画时」，正常状态下这条不参与层叠。 */
-.ct.dis{opacity:.4;pointer-events:none}
-body.noanim *,body.noanim *::before,body.noanim *::after{
-  transition-duration:0s!important;
-  animation-duration:0s!important;
-  animation-delay:0s!important;
-  animation-iteration-count:1!important;
-  scroll-behavior:auto!important;
-}
-body{font:var(--ui,13px)/1.45 var(--sans);background:var(--side);color:var(--fg);overflow:hidden;transition:background-color calc(.6s * var(--animd)),color calc(.6s * var(--animd));-webkit-font-smoothing:antialiased}
+/* 「关闭所有动画」的兜底：--animd:0 已经能让 194 处 calc(... * var(--animd))
+   归零。曾用一条 body.noanim * 的通配规则做双保险，但走光与展开动画改用
+   --animd-keep（见 apply()）之后，通配 !important 会把它们一并压平 ——
+   通配与「保留名单」在 CSS 层叠里不可共存。所以这里改为**定向暂停**：
+   星尘粒子是唯一一个时长写在内联变量里、不受 --animd 控制的装饰动画，
+   单独停掉它。其余动效全部走 --animd（含将来新增的），依然漏不掉。 */
+body.noanim .pkstar{animation-play-state:paused!important}
 button{font:inherit;color:inherit}
 svg{display:block}
 #win{height:100%;display:flex;flex-direction:column}
@@ -309,7 +303,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
      透明度反馈。（无障碍覆盖，仅此一处使用 !important。） */
   *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;filter:none !important}
 }
-.thb{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(var(--dur-fold) * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(var(--dur-fold) * var(--animd))}
+.thb{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(var(--dur-fold) * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(var(--dur-fold) * var(--animd-keep))}
 .th.open .thb{grid-template-rows:1fr;opacity:1}
 .thb>div{position:relative;overflow:hidden;border-left:2px solid var(--line);padding-left:12px;margin-left:4px;line-height:1.6}
 .thbody{max-height:calc(8 * 1.6em);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -345,7 +339,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .tgrp-h>svg{flex:none;width:14px;height:14px;color:var(--fg2);opacity:0;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.25s * var(--animd))}
 .tgrp-h:hover>svg,.tgrp.open .tgrp-h>svg{opacity:1}
 .tgrp.open .tgrp-h>svg{transform:rotate(180deg)}
-.tgrp-b{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.55s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.45s * var(--animd))}
+.tgrp-b{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.55s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.45s * var(--animd-keep))}
 .tgrp.open .tgrp-b{grid-template-rows:1fr;opacity:1}
 .tgrp-b>div{overflow:hidden}
 .tgrp-bin{position:relative;border-left:2px solid var(--line);padding:2px 0 2px 12px;margin-left:4px;display:flex;flex-direction:column;max-height:480px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -379,11 +373,11 @@ body.chat #chat{opacity:1;pointer-events:auto}
    缓动直接作用在可见位移上；高度过渡只负责把父容器撑开。 */
 /* 折叠展开统一走 --dur-fold（.45s），与 .thb / .tfold 保持一致的节奏 */
 .chg-list{display:grid;grid-template-rows:0fr;opacity:0;border-top:1px solid transparent;
-  transition:grid-template-rows calc(var(--dur-fold) * var(--animd)) var(--qeio),
-             opacity calc(var(--dur-fold) * var(--animd)) var(--qeio),
-             border-color calc(var(--dur-fold) * var(--animd)) var(--qeio)}
+  transition:grid-template-rows calc(var(--dur-fold) * var(--animd-keep)) var(--qeio),
+             opacity calc(var(--dur-fold) * var(--animd-keep)) var(--qeio),
+             border-color calc(var(--dur-fold) * var(--animd-keep)) var(--qeio)}
 .chg-list>.chg-in{overflow:hidden;min-height:0;transform:translateY(-6px);
-  transition:transform calc(var(--dur-fold) * var(--animd)) var(--qeio)}
+  transition:transform calc(var(--dur-fold) * var(--animd-keep)) var(--qeio)}
 .chgbar.open .chg-list{grid-template-rows:1fr;opacity:1;border-top-color:var(--line)}
 .chgbar.open .chg-list>.chg-in{transform:translateY(0)}
 .chg-r2{display:flex;align-items:center;gap:8px;padding:9px 12px;min-width:0;border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
@@ -485,7 +479,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
 /* 过程折叠壳（ZCode 式「已工作 x 秒」开合）：过程节点移进 .tfold，收起/展开
    用 0fr↔1fr 网格动画——与思考块 .thb、工具组 .tgrp-b 同一套机制，平滑无
    闪烁。收尾后的正文重渲染、改动摘要条留在壳外，天然可见。 */
-.tfold{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows calc(var(--dur-fold) * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(var(--dur-fold) * var(--animd))}
+.tfold{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows calc(var(--dur-fold) * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(var(--dur-fold) * var(--animd-keep))}
 .a.folded .tfold{grid-template-rows:0fr;opacity:0}
 .tfold>div{overflow:hidden}
 /* ---- 侧栏会话状态小球：完成蓝（--done）/ 失败红 / 待提问淡黄 / 运行中转圈 ---- */
@@ -510,7 +504,7 @@ textarea{display:block;width:100%;background:none;border:0;outline:0;resize:none
 textarea::placeholder{color:var(--fg2)}
 .tools{display:flex;align-items:center;gap:2px;margin-top:8px}.tools .fl{flex:1}
 /* 问答接管输入框：只纵向伸展，控件与问答内容在 0.5s 内交叉淡入淡出。 */
-#qsurf{position:absolute;left:14px;right:12px;top:12px;z-index:3;display:flex;flex-direction:column;gap:10px;max-height:calc(62vh - 24px);overflow:auto;padding-right:2px;opacity:0;pointer-events:none;transition:opacity .5s var(--qe)}
+#qsurf{position:absolute;left:14px;right:12px;top:12px;z-index:3;display:flex;flex-direction:column;gap:10px;max-height:calc(62vh - 24px);overflow:auto;padding-right:2px;opacity:0;pointer-events:none;transition:opacity calc(.5s * var(--animd)) var(--qe)}
 #qsurf.show{opacity:1;pointer-events:auto}
 /* 会话切换恢复问答时直接落到终态，避免旧动画的半透明层叠在输入框上。 */
 .box.qsnap,.box.qsnap #ta,.box.qsnap .tools,.box.qsnap #atts,.box.qsnap #sl,.box.qsnap #qsurf{transition:none!important}
@@ -521,8 +515,8 @@ textarea::placeholder{color:var(--fg2)}
 #qsf .qopts,.qopts{display:flex;flex-direction:column;gap:2px}
 .qsend{flex:none;border:0;background:var(--accent-strong);color:#fff;border-radius:9px;padding:8px 14px;font:13px var(--sans);cursor:pointer;transition:filter calc(.25s * var(--animd)),transform calc(.3s * var(--animd)) var(--qe)}
 .qsend:hover{transform:translateY(-1px);filter:brightness(1.05)}.qsend:active{transform:scale(.96)}.qsend:disabled{opacity:.45;cursor:default;transform:none}
-.box.qask{overflow:hidden;transition:height .5s var(--qe),box-shadow calc(.4s * var(--animd)),border-color calc(.4s * var(--animd)),background-color calc(.6s * var(--animd))}
-.box.qask #ta,.box.qask .tools,.box.qask #atts,.box.qask #sl{opacity:0;pointer-events:none;transition:opacity .5s var(--qe)}
+.box.qask{overflow:hidden;transition:height calc(.5s * var(--animd)) var(--qe),box-shadow calc(.4s * var(--animd)),border-color calc(.4s * var(--animd)),background-color calc(.6s * var(--animd))}
+.box.qask #ta,.box.qask .tools,.box.qask #atts,.box.qask #sl{opacity:0;pointer-events:none;transition:opacity calc(.5s * var(--animd)) var(--qe)}
 .box.qask.qrestore #ta,.box.qask.qrestore .tools,.box.qask.qrestore #atts,.box.qask.qrestore #sl{opacity:1;pointer-events:auto}
 .ms{display:flex;gap:4px;align-items:center;flex:0 1 auto;min-width:0;white-space:nowrap;border:0;background:none;color:var(--fg2);padding:6px 8px;border-radius:8px;cursor:pointer;transition:background-color calc(.2s * var(--animd)),color calc(.2s * var(--animd))}
 .ms:hover{background:var(--hov);color:var(--fg)}.ms svg{width:14px;height:14px}
@@ -628,7 +622,7 @@ textarea::placeholder{color:var(--fg2)}
    `calc(13px + p * (100% - 26px))`，与填充的右端同一条线。 */
 .pkknob{position:absolute;top:50%;width:28px;height:28px;border-radius:50%;background:#fff;
   box-shadow:0 2px 8px rgba(0,0,0,.32);transform:translate(-50%,-50%);pointer-events:none;
-  transition:left calc(.28s * var(--animd)) cubic-bezier(.2,.8,.3,1),box-shadow .18s}
+  transition:left calc(.28s * var(--animd)) cubic-bezier(.2,.8,.3,1),box-shadow calc(.18s * var(--animd))}
 /* 拖动中把**所有**跟手属性（旋钮 left、填充 width/left）的过渡都关掉。
    上一版只关了旋钮的 left，pkfill 的 width 仍在 0.28s 插值——表现就是
    「鼠标已经拖过去了，蓝条在后面慢慢追」。 */
@@ -1025,13 +1019,13 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   -webkit-background-clip:text;background-clip:text;
   -webkit-text-fill-color:transparent;color:transparent;
   /* 走光一个来回 2s：之前 1.05s 偏急促，扫得太频繁反而分散注意。 */
-  animation:ecmd-lsw calc(2s * var(--animd)) linear infinite}
+  animation:ecmd-lsw calc(2s * var(--animd-keep)) linear infinite}
 @keyframes ecmd-lsw{from{background-position:130% 0}to{background-position:-130% 0}}
 .ecmd .ecmd-st{display:inline-flex;align-items:center;gap:5px;flex:none;color:var(--fg2);font:11.5px var(--sans);padding-left:2px}
 .ecmd .ecmd-st i{width:4px;height:4px;border-radius:50%;background:var(--accent);opacity:.85;flex:none;
-  animation:ecmd-dot calc(1.2s * var(--animd)) ease-in-out infinite}
-.ecmd .ecmd-st i:nth-child(2){animation-delay:calc(.18s * var(--animd))}
-.ecmd .ecmd-st i:nth-child(3){animation-delay:calc(.36s * var(--animd))}
+  animation:ecmd-dot calc(1.2s * var(--animd-keep)) ease-in-out infinite}
+.ecmd .ecmd-st i:nth-child(2){animation-delay:calc(.18s * var(--animd-keep))}
+.ecmd .ecmd-st i:nth-child(3){animation-delay:calc(.36s * var(--animd-keep))}
 @keyframes ecmd-dot{0%,100%{opacity:.22;transform:translateY(0)}45%{opacity:1;transform:translateY(-2px)}}
 /* odometer 数字：::after 用 attr(data-v) 隐形撑宽，.rv 绝对定位做上下滚动 */
 .rolln{display:inline-block;position:relative;overflow:hidden;height:1.15em;min-width:1ch;vertical-align:baseline}
@@ -1057,7 +1051,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .eh:hover .ech{color:var(--fg)}
 .ech svg{width:16px;height:16px;transition:transform calc(.4s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .ech svg{transform:rotate(-90deg)}
-.ec .dc{display:grid;grid-template-rows:1fr;opacity:1;overflow:hidden;transition:grid-template-rows calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd)),margin calc(.4s * var(--animd));margin-top:6px;background:var(--code-bg);border-radius:10px;box-shadow:inset 0 0 0 .5px var(--line)}
+.ec .dc{display:grid;grid-template-rows:1fr;opacity:1;overflow:hidden;transition:grid-template-rows calc(.45s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd-keep)),margin calc(.4s * var(--animd-keep));margin-top:6px;background:var(--code-bg);border-radius:10px;box-shadow:inset 0 0 0 .5px var(--line)}
 .ec.collapsed .dc{grid-template-rows:0fr;opacity:0;margin-top:0;box-shadow:none}
 .dc>.df,.dc>.dc-in{min-height:0}
 .dc-in{overflow:hidden;min-height:0}
@@ -2788,7 +2782,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.4.3';
+const APP_VER = '0.4.4';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -3091,7 +3085,7 @@ const L = {
     codeSizeh:'代码块、diff、终端输出的字号',
     densityh:'消息之间的留白，不影响字号',
     side:'默认展开侧边栏', stream:'逐字模糊动画', speed:'出字间隔', cd:'单字动画时长',
-    blur:'模糊强度', sf:'初始放大倍数', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。开启后速率调节不生效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
+    blur:'模糊强度', sf:'初始放大倍数', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
     toast:'操作失败，请重试',
     export:'导出对话', exported:'已导出为 Markdown', export_none:'当前还没有对话',
     cm_pin:'置顶', cm_unpin:'取消置顶', cm_rename:'重命名', cm_cpid:'复制对话 ID', cm_delete:'删除', cm_renamed:'已重命名',
@@ -3447,7 +3441,7 @@ const L = {
     densityh:'Spacing between messages, not font size',
     accent:'Accent color', side:'Open sidebar by default', stream:'Blur-in text animation',
     speed:'Character interval', cd:'Per-character duration', blur:'Blur strength', sf:'Initial scale',
-    animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
+    animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
     toast:'Action failed, please try again',
     export:'Export conversation', exported:'Exported as Markdown', export_none:'No conversation yet',
     cm_pin:'Pin', cm_unpin:'Unpin', cm_rename:'Rename', cm_cpid:'Copy conversation ID', cm_delete:'Delete', cm_renamed:'Renamed',
@@ -3781,6 +3775,10 @@ function apply(pushToServer) {
   // 关闭动画时给 0：calc(.3s * 0) = 0s，过渡瞬间完成。
   // 不用 display:none 之类的做法——那会打断已经在跑的 transitionend 回调。
   st.setProperty('--animd', S.animOff ? 0 : 1 / S.anim);
+  // --animd-keep：「即使关掉所有动画也要保留」的那几类动效专用的乘数
+  // （命令行走光、工具调用/思考过程的展开）。它跟随速率但**不会**被
+  // animOff 归零 —— 用户明确要求这两类保留。见 PR_ANIM_KEEP 注释块。
+  st.setProperty('--animd-keep', 1 / S.anim);
   // 给 JS 侧的动效一个统一的判断位（逐字打字、粒子、滚动跟手）。
   document.body.classList.toggle('noanim', !!S.animOff);
   applyBg();
@@ -6571,10 +6569,10 @@ let shimTimer = 0;
 
 function shimTick() {
   const sec = (performance.now() - SHIM_T0) / 1000;
-  const d = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd'));
-  // 关闭动画时 --animd 是 0：除法会得到 Infinity、取模得到 NaN，
-  // 写进 backgroundPosition 是非法值（浏览器静默丢弃，光带会卡在上一帧）。
-  // 直接停在这里，让光带保持静止。
+  // 走光读的是 --animd-keep：它是「总开关关闭也保留」的家族乘数，
+  // 永不为 0（速率下限 0.25×），所以不存在除零。
+  // 曾读 --animd —— 总开关一开它就是 0，走光会跟着死，与需求相悖。
+  const d = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd-keep'));
   if (!(d > 0)) return 0;
   // 0 → 1 的线性相位；对应 ZCode 的 backgroundPosition 100% center → 0% center。
   const phase = (sec / (SHIM_P * d)) % 1;
