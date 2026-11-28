@@ -459,7 +459,7 @@ async fn index(
 
 /// GET /overlay — 接管指示器覆盖窗的页面（crates/app 的 "overlay" 窗口加载）。
 ///
-/// 纯展示：四边彩虹流光 + 顶部居中「parable正在接管你的电脑」胶囊 + 三点
+/// 纯展示：四边彩虹流光 + 顶部居中「Parable 正在接管你的电脑」胶囊 + 三点
 /// 弹跳动画。没有任何脚本与 API 调用（无 token 需求、无外联），显隐由桌面
 /// 壳订阅 `takeover.active` 事件控制窗口本身。style-src 'unsafe-inline' 已
 /// 在 apply_html_security_headers 放行，inline <style> 可用。
@@ -467,68 +467,239 @@ async fn overlay_page() -> Response {
     const HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>parable takeover</title>
+<title>Parable takeover</title>
 <style>
   html,body{margin:0;height:100%;background:transparent;overflow:hidden;
     font:600 13px/1 "Segoe UI",system-ui,sans-serif;user-select:none}
 
   /* ── 四边彩虹流光 ─────────────────────────────────────────────
-     全视口固定层 + conic-gradient 以注册自定义属性 --a 作角度动画
-     （Chromium @property，WebView2 evergreen 支持），mask 只露出一圈
-     边环（外沿全显、内沿挖空），模糊层在其下方制造光晕。
-     注意不能用「旋转巨型方块」的经典 border 技巧：环带在方块边缘，
-     方块一大环带就跑到视口外、一小旋转时又盖不住角 —— 角度动画没有
-     这两个问题。prefers-reduced-motion 时静止为静态彩虹边。 */
-  @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
-  .ring,.halo{position:fixed;inset:0;
-    background:conic-gradient(from var(--a) at 50% 50%,
-      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d)}
-  .ring{
-    -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-    -webkit-mask-composite:xor;
-            mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-            mask-composite:exclude;
-    padding:3.5vmin;box-sizing:border-box;
-    animation:spin 7s linear infinite}
-  .halo{
-    -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-    -webkit-mask-composite:xor;
-            mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-            mask-composite:exclude;
-    padding:7vmin;box-sizing:border-box;
-    filter:blur(18px) saturate(1.25);opacity:.55;
-    animation:spin 7s linear infinite reverse}
-  @keyframes spin{to{--a:360deg}}
+     每条边一根全宽/全高的条带：彩虹沿边「流动」（background-position
+     动画，size 200% + 首尾同色 → 平移一个 tile 无缝循环），向屏幕内
+     用 mask 做高斯式衰减 —— 越靠屏幕边缘不透明度越高，越靠内越透明
+     直到消失。filter:blur() 做高斯模糊柔化色带。
+     不透明度的 75% 上限由**组**承担（.glow 的 opacity），而不是各条带
+     自己：四条边在四个角必然重叠，若各自 .75 叠加会到 ~94%；放进同一个
+     opacity 分组后，重叠部分先在组内合成、再统一乘 0.75，因此竖条可以
+     铺满整高、四角完全填满，而不突破上限。
+     各条带向外溢出 2vmin（overscan）：blur 采样会从元素外框带入透明，
+     不外溢的话最贴屏幕边的一圈反而被模糊冲淡；外层 overflow:hidden
+     把溢出部分裁在视口内。
+     prefers-reduced-motion 时静止为静态彩虹边。 */
+  .glow{position:fixed;inset:0;opacity:.75;pointer-events:none;overflow:hidden}
+  .edge{position:absolute;filter:blur(1.1vmin);
+    will-change:background-position}
+  .et,.eb{left:0;right:0;height:calc(15vmin + 2vmin);
+    background:linear-gradient(90deg,
+      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d);
+    background-size:200% 100%;
+    animation:flowH 7s linear infinite}
+  .el,.er{top:-2vmin;bottom:-2vmin;width:calc(15vmin + 2vmin);
+    background:linear-gradient(180deg,
+      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d);
+    background-size:100% 200%;
+    animation:flowV 6s linear infinite}
+  .et{top:-2vmin;
+    -webkit-mask-image:linear-gradient(to bottom,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+            mask-image:linear-gradient(to bottom,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%)}
+  .eb{bottom:-2vmin;
+    -webkit-mask-image:linear-gradient(to top,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+            mask-image:linear-gradient(to top,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+    animation-direction:reverse}
+  .el{left:-2vmin;
+    -webkit-mask-image:linear-gradient(to right,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+            mask-image:linear-gradient(to right,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%)}
+  .er{right:-2vmin;
+    -webkit-mask-image:linear-gradient(to left,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+            mask-image:linear-gradient(to left,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
+    animation-direction:reverse}
+  /* size 200% 时位移一个 tile = 200% 百分比位（offset = 容器×pct），
+     首尾同色故循环无接缝。 */
+  @keyframes flowH{to{background-position:200% 0}}
+  @keyframes flowV{to{background-position:0 200%}}
   @media (prefers-reduced-motion: reduce){
-    .ring,.halo{animation:none}
+    .edge{animation:none}
   }
 
-  /* ── 顶部居中胶囊 ───────────────────────────────────────────── */
+  /* ── 顶部居中胶囊 ─────────────────────────────────────────────
+     接管中显示模型给的「这一步在干什么」（≤10 字）；每次 desktop 调用
+     都会推进一格，文字切换走 .txt 的进出动画：
+       - 旧字：模糊 0→100% + 向左移出，蒙版左羽化（贴左边缘淡出）
+       - 新字：模糊 100→0% + 从右侧移入
+     两段各 0.1s，合计 0.2s；动画期间容器宽度跟随文字宽度过渡（伸展）。
+     结束态显示「接管结束，5s 后退出」，5s 后窗口由壳层隐藏。
+     圆角收到 10px（比之前的胶囊更偏矩形），毛玻璃 + 顶部高光条。 */
   .pill{position:fixed;left:50%;top:12px;translate:-50%;
-    display:flex;align-items:center;gap:10px;
-    padding:8px 18px 8px 16px;border-radius:999px;
-    background:rgba(22,21,20,.92);
-    border:1px solid rgba(255,255,255,.14);
-    box-shadow:0 6px 24px rgba(0,0,0,.45),0 0 18px rgba(120,140,255,.18);
-    color:#f0ede8;letter-spacing:.4px;white-space:nowrap}
-  .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;
+    display:flex;align-items:center;gap:9px;
+    height:34px;padding:0 14px;border-radius:10px;
+    background:rgba(22,21,20,.62);
+    -webkit-backdrop-filter:blur(18px) saturate(1.5);
+            backdrop-filter:blur(18px) saturate(1.5);
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:0 8px 28px rgba(0,0,0,.42),
+               inset 0 1px 0 rgba(255,255,255,.20),
+               0 0 20px rgba(120,140,255,.16);
+    color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden;
+    transition:width calc(.2s * var(--o-anim, 1)) cubic-bezier(.2,.8,.2,1)}
+  /* 顶部高光：一条从左上到右上的白色渐隐细带，叠在边框内侧 */
+  .pill::before{content:'';position:absolute;left:0;right:0;top:0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.55) 22%,rgba(255,255,255,.75) 50%,rgba(255,255,255,.55) 78%,transparent);
+    pointer-events:none}
+  /* 文字窗口：固定行高、隐藏溢出；蒙版在两侧做羽化，进出时文字不会硬切。
+     flex:none 必须写：overflow:hidden 的 flex 子项默认 min-width:auto 会被
+     压缩，文字直接被裁掉（实测「Parable 正在接管你的电脑」只剩前半截）。 */
+  .txt{position:relative;display:block;flex:none;overflow:hidden;white-space:nowrap;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 2px,#000 calc(100% - 2px),transparent 100%);
+            mask-image:linear-gradient(90deg,transparent 0,#000 2px,#000 calc(100% - 2px),transparent 100%)}
+  .txt>span{display:block;will-change:transform,filter,opacity;
+    transition:transform .1s cubic-bezier(.4,0,.2,1),
+               filter .1s linear,
+               opacity .1s linear}
+  /* 旧的这一格：模糊 + 左移 */
+  .txt>span.out{transform:translateX(-46%);filter:blur(5px);opacity:0}
+  /* 新的这一格：起手在右侧、糊着，随即归位清晰 */
+  .txt>span.in{transform:translateX(46%);filter:blur(5px);opacity:0}
+  .txt>span.still{transform:none;filter:none;opacity:1}
+  /* 结束态：收成更暗的色调，提示「正在退出」 */
+  .pill.done{background:rgba(30,29,27,.60);border-color:rgba(255,255,255,.10)}
+  .pill.done::after{content:'';position:absolute;left:14px;right:14px;bottom:0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(140,255,190,.55),transparent)}
+  .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;flex:none;
     animation:bounce 1.2s ease-in-out infinite}
   .dot:nth-child(2){animation-delay:.15s;background:#b59bff}
   .dot:nth-child(3){animation-delay:.3s;background:#7fe0ff}
   @keyframes bounce{0%,100%{transform:translateY(0);opacity:.35}
-    40%{transform:translateY(-5px);opacity:1}}
+    40%{transform:translateY(-4px);opacity:1}}
   @media (prefers-reduced-motion: reduce){
     .dot{animation:none;opacity:.9}
+    .txt>span{transition:none}
   }
 </style></head>
 <body>
-  <div class="halo"></div>
-  <div class="ring"></div>
-  <div class="pill">parable正在接管你的电脑
-    <span style="display:inline-flex;gap:4px">
+  <div class="glow">
+    <div class="edge et"></div>
+    <div class="edge eb"></div>
+    <div class="edge el"></div>
+    <div class="edge er"></div>
+  </div>
+  <div class="pill" id="pill">
+    <span class="txt" id="txt"><span class="still" id="t1">Parable 正在接管你的电脑</span></span>
+    <span style="display:inline-flex;gap:3px" id="dots">
       <span class="dot"></span><span class="dot"></span><span class="dot"></span>
     </span>
   </div>
+<script>
+/* 指示器脚本：订阅 harness 的 SSE 事件流，把「正在接管」换成模型每步给的
+   短摘要；接管结束时切到「接管结束，5s 后退出」，5 秒后窗口由壳层隐藏。
+
+   这里刻意不引入主界面的 SSE 库：overlay 只需要三类事件（active / step /
+   ended），一个 30 行的 fetch + ReadableStream 解析足够，也避免把整个 UI
+   的单文件脚本拉进这个纯展示页。token 从 URL 拿（壳层创建窗口时拼好）。 */
+(() => {
+  const pill = document.getElementById('pill');
+  const txt = document.getElementById('txt');
+  const dots = document.getElementById('dots');
+  const qs = new URLSearchParams(location.search);
+  const token = qs.get('token') || '';
+  if (!token) return;
+
+  let cur = document.getElementById('t1');
+  let curText = cur.textContent;
+  let busy = false;      // 动画进行中：新的 step 直接覆盖目标文本，不排队
+  let doneTimer = 0;
+
+  /* 换字：旧的模糊左移出场，新的从右模糊进入，两段各 100ms（合计 0.2s）。
+     容器宽度同步过渡到新文字的宽度 —— 先量出文本自然宽度再设 width，
+     用 scrollWidth 读（span 在 overflow:hidden 的容器里也能量到）。 */
+  function setText(next) {
+    if (!next || next === curText) return;
+    curText = next;
+    // 上一轮若因快速连发还没清理干净，先兜底移除：残留节点叠在一起会
+    // 出现两行字（实测「点播放按钮」与「接管结束…」同屏）。
+    [...txt.querySelectorAll('span')].forEach(el => {
+      if (el !== cur) el.remove();
+    });
+
+    const oldEl = cur;
+    // 旧字转绝对定位，从文档流里退出，新字才能占位并撑开宽度。
+    oldEl.style.position = 'absolute';
+    oldEl.style.left = '0';
+    oldEl.style.top = '0';
+
+    const inn = document.createElement('span');
+    inn.className = 'in';
+    inn.textContent = next;
+    txt.appendChild(inn);
+
+    // 新字自然宽度：临时放开宽度量一次，再设成目标宽度让容器过渡伸展。
+    txt.style.width = 'auto';
+    const w1 = inn.getBoundingClientRect().width;
+    void inn.offsetWidth;               // 让 .in 初始态生效
+    txt.style.width = w1 + 'px';
+
+    requestAnimationFrame(() => {
+      oldEl.className = 'out';
+      inn.className = 'still';
+    });
+    // 出场（100ms）结束后移除旧节点。
+    setTimeout(() => { if (oldEl.parentNode) oldEl.remove(); }, 140);
+    cur = inn;
+  }
+
+  function showDone(graceMs) {
+    pill.classList.add('done');
+    dots.style.display = 'none';
+    setText('接管结束，' + Math.round((graceMs || 5000) / 1000) + 's 后退出');
+    clearTimeout(doneTimer);
+    // 兜底：即使壳层的隐藏事件没到，也把窗口内容淡掉（页面内自处理）。
+    doneTimer = setTimeout(() => {
+      document.body.style.transition = 'opacity .3s';
+      document.body.style.opacity = '0';
+    }, (graceMs || 5000) + 200);
+  }
+
+  function resetPill() {
+    clearTimeout(doneTimer);
+    document.body.style.opacity = '1';
+    pill.classList.remove('done');
+    dots.style.display = '';
+  }
+
+  async function connect() {
+    try {
+      const res = await fetch('/api/events', { headers: { 'X-Parable-Token': token }, cache: 'no-store' });
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        buf += dec.decode(r.value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\\n\\n')) >= 0) {
+          const frame = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const line = frame.split('\\n').find(l => l.startsWith('data:'));
+          if (!line) continue;
+          let ev;
+          try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+          if (ev.type === 'takeover.active' && ev.active) {
+            resetPill();
+            if (!busy) setText('Parable 正在接管你的电脑');
+          } else if (ev.type === 'takeover.step') {
+            resetPill();
+            setText(ev.step || '');
+          } else if (ev.type === 'takeover.ended') {
+            showDone(ev.graceMs);
+          }
+        }
+      }
+    } catch (e) { /* 断流：稍后重连 */ }
+    setTimeout(connect, 1200);
+  }
+  connect();
+})();
+</script>
 </body></html>"#;
     let mut resp = Html(HTML).into_response();
     resp.headers_mut().insert(
@@ -2531,7 +2702,7 @@ async fn export_sessions(State(state): State<SharedState>, headers: HeaderMap) -
         }
     }
     let body = serde_json::to_vec(&json!({
-        "app": "parable",
+        "app": "Parable",
         "exported_at": crate::event::now_ms(),
         "count": out.len(),
         "sessions": out,

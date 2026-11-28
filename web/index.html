@@ -11868,19 +11868,32 @@ async function openSession(id, focusMsg) {
         // 后续 text.delta / turn.end 收它。
         if (sh && (sh.text || '').trim()) {
           let need = sh.text;
-          // 该 turn 已经结束（在别的会话里收的尾）：这段文本多半已落库，
-          // 重复渲染会让回答出现两遍。按空白归一化后做后缀包含判断。
-          if (sh.ended) {
-            try {
-              const msgs2 = (await api('/sessions/' + id + '/messages')).messages || [];
-              if (my !== openTok || convGen !== gen + 1) return;
-              const flat = msgs2.filter(m => m.role === 'assistant')
-                .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))
-                .join('\n\n')
-                .replace(/\s+/g, ' ');
-              if (flat.includes(need.trim().replace(/\s+/g, ' '))) need = '';
-            } catch (e) { /* 存储读不到就照常补渲染，宁可多不可少 */ }
-          }
+          // 这段在途正文可能已经落库（step.persisted 到了但前端没收到、
+          // 本轮被打断时后端先折叠落库再收尾、或在别的会话里跑完）。
+          // 无论 sh.ended 与否都要问一次存储：只在 ended 时才查的旧实现
+          // 漏掉了「打断后切走再切回」——那时 ended 还是 false，存储里
+          // 已有同一段，重放一次就是「回答出现两份」。
+          try {
+            const msgs2 = (await api('/sessions/' + id + '/messages')).messages || [];
+            if (my !== openTok || convGen !== gen + 1) return;
+            const flat = msgs2.filter(m => m.role === 'assistant')
+              .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))
+              .join('\n\n')
+              .replace(/\s+/g, ' ');
+            const needNorm = need.trim().replace(/\s+/g, ' ');
+            if (needNorm && flat.includes(needNorm)) {
+              // 整段都在存储里：一个字都不补。
+              need = '';
+            } else if (needNorm) {
+              // 部分落库（例如走到工具步边界时落了前半段）：找存储末尾与
+              // need 开头的最长重叠，只补剩下的，别把已显示的前缀再来一遍。
+              let k = Math.min(flat.length, needNorm.length);
+              for (; k > 0; k--) {
+                if (flat.endsWith(needNorm.slice(0, k))) break;
+              }
+              if (k > 0) need = sliceAfterNormalizedPrefix(need, k);
+            }
+          } catch (e) { /* 存储读不到就照常补渲染，宁可多不可少 */ }
           if (need.trim()) {
             // await 之后 curA 可能已被 resetTurn() 清掉，别对 null 解引用。
             if (!curA || my !== openTok || convGen !== gen + 1) return;

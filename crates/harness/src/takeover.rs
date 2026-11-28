@@ -29,6 +29,10 @@ use tokio::sync::broadcast;
 /// 无人应答时悄悄接管。
 const ASK_TIMEOUT_SECS: u64 = 300;
 
+/// 接管结束后覆盖窗的显示宽限：前端先播「接管结束，5s 后退出」，
+/// 到点才让窗口消失。壳层按同一条事件里的 graceMs 延时隐藏。
+pub const END_GRACE_SECS: u64 = 5;
+
 #[derive(Default)]
 struct GateInner {
     /// 会话 → 已批准的 turn id。同轮内后续 desktop 调用不再询问；
@@ -160,7 +164,7 @@ impl TakeoverGate {
     /// 批准与挂起请求；全部会话都结束后收回指示器。挂起等待者的广播发送端
     /// 随条目 drop → recv 返回 Closed → 按拒绝收尾。
     pub fn end_turn(&self, session_id: &str) {
-        let wake_off = {
+        let (still_active, others_live) = {
             let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             g.granted.remove(session_id);
             let stale: Vec<String> = g
@@ -172,15 +176,11 @@ impl TakeoverGate {
             for k in stale {
                 g.pending.remove(&k);
             }
-            let off = g.active && g.granted.is_empty();
-            if off {
-                g.active = false;
-            }
-            off
+            (g.active, !g.granted.is_empty())
         };
-        if wake_off {
-            self.hub
-                .publish(session_id, "takeover.active", json!({"active": false}));
+        // 还有别的会话在接管：指示器不能熄（多会话并行时以任一会话为准）。
+        if still_active && !others_live {
+            self.announce_end(session_id, END_GRACE_SECS);
         }
     }
 
@@ -229,6 +229,89 @@ impl TakeoverGate {
                 .publish(session_id, "takeover.active", json!({"active": true}));
         }
     }
+
+    /// 一次 desktop 调用开始时通知指示器「本步在干什么」。
+    ///
+    /// 模型给 `summary`（≤10 字）就原样用；没给则退回工具的短中文名。
+    /// 前端 overlay 页收到 `takeover.step` 后做文字切换动画（旧字模糊左移、
+    /// 新字从右侧进入），所以这里只做长度截断，不在这里拼长句。
+    pub fn step(&self, session_id: &str, tool: &str, args: &serde_json::Value) {
+        // 只有接管真的亮着时才推（未批准/已结束的调用不该出现步骤横幅）。
+        if !self.is_active() {
+            return;
+        }
+        let given = args
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let label = if given.is_empty() {
+            short_tool_label(tool).to_string()
+        } else {
+            truncate_chars(&given, 10)
+        };
+        if label.is_empty() {
+            return;
+        }
+        self.hub.publish(
+            session_id,
+            "takeover.step",
+            json!({"step": label, "tool": tool}),
+        );
+    }
+
+    /// 接管收尾：发 `takeover.ended` 带上倒计时秒数，壳层据此延时隐藏覆盖窗
+    /// （前端先播「接管结束，5s 后退出」，5 秒后窗口才消失）。
+    pub fn announce_end(&self, session_id: &str, grace_secs: u64) {
+        let was_active = {
+            let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            let was = g.active;
+            g.active = false;
+            was
+        };
+        if !was_active {
+            return;
+        }
+        self.hub.publish(
+            session_id,
+            "takeover.ended",
+            json!({"graceMs": grace_secs * 1000}),
+        );
+        // 兼容旧前端：active=false 仍发一条（overlay 页以 ended 为准，二者
+        // 都幂等，重复收不会出事）。
+        self.hub
+            .publish(session_id, "takeover.active", json!({"active": false}));
+    }
+}
+
+/// 工具名 → 指示器上的短中文标签（模型没给 summary 时的兜底）。
+fn short_tool_label(tool: &str) -> &'static str {
+    match tool {
+        "desktop_snapshot" => "读取屏幕",
+        "desktop_screenshot" => "截屏",
+        "desktop_extract" => "读取内容",
+        "desktop_click" => "点击",
+        "desktop_type" => "输入文字",
+        "desktop_key" => "按键",
+        "desktop_scroll" => "滚动",
+        "desktop_drag" => "拖拽",
+        "desktop_window" => "操作窗口",
+        _ => "操作电脑",
+    }
+}
+
+/// 按「字符」截断（中文一个字算一个），超长补省略号。
+fn truncate_chars(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i >= max {
+            out.push('…');
+            break;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// remember 决策的配置落盘（server 的 answer handler 调用）：写
@@ -391,8 +474,68 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pending_list_roundtrips_session_scoping() {
-        let (gate, _events) = gate_with_events();
+    async fn step_publishes_summary_capped_to_ten_chars() {
+        let mut cfg = Config::default();
+        cfg.desktop_takeover_allowed = true;
+        let cfg = Arc::new(RwLock::new(cfg));
+        let (gate, mut rx) = gate_with_events();
+        gate.ensure(&test_ctx("c1", "t1", Some(cfg))).await.unwrap();
+        let _ = drain(&mut rx);
+
+        // 模型给的短摘要原样透传。
+        gate.step("sess-tk", "desktop_click", &json!({"summary": "点播放按钮"}));
+        // 超长摘要按字符截断到 10 + 省略号。
+        gate.step(
+            "sess-tk",
+            "desktop_type",
+            &json!({"summary": "在搜索框里输入一首很长很长的歌名"}),
+        );
+        // 没给摘要 → 工具名兜底。
+        gate.step("sess-tk", "desktop_snapshot", &json!({}));
+
+        let evs: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter(|(k, _)| k == "takeover.step")
+            .collect();
+        assert_eq!(evs.len(), 3, "three step events expected");
+        // 截断口径：前 10 个字符 + 省略号（中文按字计）。
+        assert_eq!(truncate_chars("在搜索框里输入一首很长很长的歌名", 10), "在搜索框里输入一首很…");
+        // 不超长时原样返回，不补省略号。
+        assert_eq!(truncate_chars("点播放按钮", 10), "点播放按钮");
+        assert_eq!(short_tool_label("desktop_snapshot"), "读取屏幕");
+    }
+
+    #[tokio::test]
+    async fn step_is_silent_before_takeover_is_active() {
+        let (gate, mut rx) = gate_with_events();
+        // 未接管（未批准/预允许）：不发 step，避免未授权时出现步骤横幅。
+        gate.step("sess-tk", "desktop_click", &json!({"summary": "点击"}));
+        let got = drain(&mut rx);
+        assert!(got.is_empty(), "step must be ignored when inactive: {got:?}");
+    }
+
+    #[tokio::test]
+    async fn announce_end_emits_ended_with_grace() {
+        let mut cfg = Config::default();
+        cfg.desktop_takeover_allowed = true;
+        let (gate, mut rx) = gate_with_events();
+        let cfg = Arc::new(RwLock::new(cfg));
+        gate.ensure(&test_ctx("c1", "t1", Some(cfg))).await.unwrap();
+        let _ = drain(&mut rx);
+        gate.announce_end("sess-tk", END_GRACE_SECS);
+        assert!(!gate.is_active());
+        let got = drain(&mut rx);
+        assert!(
+            got.iter().any(|(k, _)| k == "takeover.ended"),
+            "ended event expected, got {got:?}"
+        );
+        // 再次收尾不重复播（已经熄灭）。
+        gate.announce_end("sess-tk", END_GRACE_SECS);
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_list_roundtrips_session_scoping() {        let (gate, _events) = gate_with_events();
         let ctx = test_ctx("c1", "t1", None);
         let waiter = {
             let gate = Arc::clone(&gate);

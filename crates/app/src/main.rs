@@ -15,6 +15,11 @@ use std::sync::Arc;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::RwLock;
 
+/// 覆盖窗显隐的「代号」：每次接管状态变化 +1。延时隐藏任务在到点后先比对
+/// 代号，若期间又开始了新的接管就放弃隐藏——否则上一轮 5s 倒计时会把新
+/// 一轮刚亮起的指示器一起关掉。
+static OVERLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -278,26 +283,60 @@ fn main() {
                         {
                             let ov_handle = handle.clone();
                             let ov_state = Arc::clone(&state);
-                            let ov_url = format!("http://127.0.0.1:{port}/overlay");
+                            let ov_url = format!("http://127.0.0.1:{port}/overlay?token={token}");
                             tauri::async_runtime::spawn(async move {
                                 let mut rx = ov_state.hub.subscribe();
                                 loop {
                                     match rx.recv().await {
                                         Ok(ev) => {
-                                            if ev.kind != "takeover.active" {
-                                                continue;
-                                            }
-                                            let active = ev
-                                                .payload
-                                                .get("active")
-                                                .and_then(|v| v.as_bool())
-                                                .unwrap_or(false);
+                                            // active=true → 立刻显窗；
+                                            // ended → 前端先播「接管结束，5s 后退出」，
+                                            // 到点才真正隐藏（宽限由事件里的 graceMs 给，
+                                            // 与后端 END_GRACE_SECS 同一份定义）。
+                                            let (show, delay_ms) = match ev.kind.as_str() {
+                                                "takeover.active" => {
+                                                    let on = ev
+                                                        .payload
+                                                        .get("active")
+                                                        .and_then(|v| v.as_bool())
+                                                        .unwrap_or(false);
+                                                    (on, 0u64)
+                                                }
+                                                "takeover.ended" => {
+                                                    let g = ev
+                                                        .payload
+                                                        .get("graceMs")
+                                                        .and_then(|v| v.as_u64())
+                                                        .unwrap_or(5000);
+                                                    (false, g)
+                                                }
+                                                _ => continue,
+                                            };
                                             let h = ov_handle.clone();
                                             let url = ov_url.clone();
-                                            let hh = h.clone();
-                                            let _ = h.run_on_main_thread(move || {
-                                                overlay_set_visible(&hh, &url, active);
-                                            });
+                                            if delay_ms > 0 {
+                                                // 先把延时任务起好；期间若又有新的接管
+                                                // 开始（active=true），下面的窗口会比较
+                                                // 版本号放弃这次隐藏。
+                                                let ver = OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                                tauri::async_runtime::spawn(async move {
+                                                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                                                    if OVERLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) != ver {
+                                                        return;   // 期间又开始了新接管
+                                                    }
+                                                    let hh = h.clone();
+                                                    let _ = h.run_on_main_thread(move || {
+                                                        overlay_set_visible(&hh, &url, false);
+                                                    });
+                                                });
+                                            } else {
+                                                // 亮起时打断任何挂起的隐藏倒计时。
+                                                OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                                let hh = h.clone();
+                                                let _ = h.run_on_main_thread(move || {
+                                                    overlay_set_visible(&hh, &url, show);
+                                                });
+                                            }
                                         }
                                         // Lagged：指示器只关心最新状态，丢掉中间
                                         // 事件没关系——下一次事件会纠正显隐。
@@ -375,7 +414,7 @@ fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
                         --js-flags=--max-old-space-size=64"
                 .to_string();
             match WebviewWindowBuilder::new(handle, "overlay", WebviewUrl::External(parsed))
-                .title("parable takeover")
+                .title("Parable takeover")
                 .decorations(false)
                 .transparent(true)
                 .always_on_top(true)

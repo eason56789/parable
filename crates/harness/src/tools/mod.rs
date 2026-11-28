@@ -1264,6 +1264,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 description: "PRIMARY desktop observation: the foreground window's UIA accessibility tree (interactive elements carry stable [rN] refs + physical screen coordinates, edit values, focused/disabled marks) AND a full-screen screenshot in ONE call. The screenshot is shown to the user automatically. Coordinates align with screenshot pixels unless a scale note is present. Re-snapshot whenever the screen changed.".into(),
                 input_schema: obj(json!({
                     "scope": str_prop("focused (default) | all — all walks every visible window"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             ToolSpec {
@@ -1274,6 +1276,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "y": int_prop("Region top"),
                     "width": int_prop("Region width"),
                     "height": int_prop("Region height"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             ToolSpec {
@@ -1281,6 +1285,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 description: "Read the focused window's textual content (document/edit/text nodes + input values) as plain text — cheapest way to read what an app shows.".into(),
                 input_schema: obj(json!({
                     "hwnd": int_prop("Optional window handle (default: foreground window)"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             ToolSpec {
@@ -1292,6 +1298,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "y": int_prop("Physical screen Y"),
                     "button": str_prop("left | right | middle (default left)"),
                     "clicks": int_prop("1 = single, 2 = double, 3 = triple (default 1)"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             ToolSpec {
@@ -1299,6 +1307,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 description: "Type text with the REAL keyboard into whatever has focus (unicode-safe incl. Chinese; newline = Enter). desktop_click the field first.".into(),
                 input_schema: obj(json!({
                     "text": str_prop("Text to type"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &["text"]),
             },
             ToolSpec {
@@ -1306,6 +1316,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 description: "Press a real key or combo: Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, arrows, F1-F24, letters/digits, or combos like Control+c, Alt+Tab, Meta (Win key).".into(),
                 input_schema: obj(json!({
                     "key": str_prop("Key name or modifier combo"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &["key"]),
             },
             ToolSpec {
@@ -1317,6 +1329,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "ref": int_prop("Scroll at this element's position"),
                     "x": int_prop("Physical screen X"),
                     "y": int_prop("Physical screen Y"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &["direction"]),
             },
             ToolSpec {
@@ -1325,6 +1339,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 input_schema: obj(json!({
                     "from": json!({"type":"object","description":"Start: {ref} or {x,y}"}),
                     "to": json!({"type":"object","description":"End: {ref} or {x,y}"}),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             // ---- 文档能力（读/写/编辑常用办公与文档格式）----
@@ -1367,6 +1383,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 input_schema: obj(json!({
                     "action": str_prop("list | focus | minimize | maximize | close"),
                     "hwnd": int_prop("Window handle (from action=list)"),
+                
+                    "summary": str_prop("One-line (<=10 chars) Chinese summary of what this step does, shown in the takeover indicator. e.g. \"点播放按钮\", \"读取窗口\""),
                 }), &[]),
             },
             // ---- plugin management & authoring (the agent maintains its own plugins) ----
@@ -1544,6 +1562,10 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     HarnessError::Tool("desktop 未挂载".into())
                 })?;
                 bridge.ensure_takeover(ctx).await?;
+                // 接管指示器上的「本步在干什么」：模型给的 summary（≤10 字）
+                // 优先，没有就用工具名兜底。前端 overlay 页订阅它做文字切换
+                // 动画（见 server.rs 的 /overlay）。
+                bridge.takeover.step(&ctx.session_id, d, &args);
                 match d {
                     "desktop_snapshot" => crate::desktop::snapshot(args, ctx).await,
                     "desktop_screenshot" => crate::desktop::screenshot(args, ctx).await,
