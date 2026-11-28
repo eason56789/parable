@@ -231,6 +231,14 @@ pub struct Config {
     /// ModeInjection）。整表替换式持久化（同 `profiles`/`hooks`）。
     #[serde(default)]
     pub injections: Vec<InjectionConfig>,
+    /// 用户编辑过的**内置提示词**。空 = 使用编译期常量
+    /// `agent::BUILTIN_PROMPT_TEMPLATE`。
+    ///
+    /// 存整份文本而不是只存「改动片段」：用户可能在任意位置增删段落，diff 式
+    /// 存储要处理冲突与顺序，收益不抵复杂度。代价是升级时不会自动拿到新版
+    /// 模板——设置页提供「恢复默认」按钮，点了就回到常量并提示会丢失修改。
+    #[serde(default)]
+    pub builtin_template: String,
     /// 用户昵称：`{{user}}` / `{{nickname}}` 的取值。空则回退到 `user`。
     #[serde(default)]
     pub user_nickname: String,
@@ -618,6 +626,7 @@ impl Default for Config {
             system_prompt: String::new(),
             system_prompt_raw: String::new(),
             injections: Vec::new(),
+            builtin_template: String::new(),
             user_nickname: String::new(),
             assistant_name: String::new(),
             locale: String::new(),

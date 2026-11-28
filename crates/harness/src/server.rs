@@ -252,6 +252,8 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/permission", post(permission))
         .route("/answer", post(answer))
         .route("/config", get(get_config).patch(patch_config))
+        // 内置提示词的默认模板：设置页「恢复默认」与首次打开编辑器都要它
+        .route("/config/builtin-prompt", get(get_builtin_prompt))
         .route("/providers", get(get_providers))
         .route("/providers/test", post(test_provider))
         // 从上游拉模型目录（OpenAI/Anthropic/Ollama 各自的清单端点）
@@ -1236,6 +1238,21 @@ fn is_image_name(name: &str) -> bool {
 
 // ------------------------------------------------------------------ config
 
+/// GET /api/config/builtin-prompt —— 内置提示词的**默认模板**。
+///
+/// 返回的是编译期常量（含 `{{变量}}` 占位符），不是渲染后的结果：设置页的
+/// 编辑器要显示「可编辑的模板」而不是一次快照。前端「恢复默认」也用它。
+async fn get_builtin_prompt(headers: HeaderMap, State(state): State<SharedState>) -> Response {
+    if !check_auth(&headers, None, &state) {
+        return unauthorized();
+    }
+    Json(json!({
+        "template": crate::agent::BUILTIN_PROMPT_TEMPLATE,
+        "customized": !state.config.read().await.builtin_template.trim().is_empty(),
+    }))
+    .into_response()
+}
+
 async fn get_config(State(state): State<SharedState>, headers: HeaderMap) -> Response {
     if !check_auth(&headers, None, &state) {
         return unauthorized();
@@ -1535,6 +1552,9 @@ fn merge_config(cfg: &mut Config, v: &Value) {
                     ) {
                         cfg.injections = list;
                     }
+                }
+                "builtinTemplate" | "builtin_template" => {
+                    cfg.builtin_template = val.as_str().unwrap_or("").to_string()
                 }
                 "userNickname" | "user_nickname" => {
                     cfg.user_nickname = val.as_str().unwrap_or("").to_string()

@@ -1973,6 +1973,12 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
   color:var(--fg);font:13.5px/1.65 var(--mono);outline:none;
   transition:border-color .16s}
 .prta:focus{border-color:var(--accent-focus)}
+/* 内置提示词是整份文本（约 9KB），编辑框给够高度 */
+.prta-lg{min-height:420px}
+/* 「已自定义」徽标：暗示这份内容与出厂默认不同 */
+.prbadge{flex:none;font:11px var(--sans);color:color-mix(in srgb,var(--accent) 70%,var(--fg));
+  background:color-mix(in srgb,var(--accent) 14%,transparent);border-radius:999px;padding:2px 9px}
+.prbadge[hidden]{display:none}
 .prta::placeholder{color:var(--fg2);opacity:.65}
 /* 变量胶囊 */
 .prvars{margin-top:14px}
@@ -2758,7 +2764,7 @@ const IC = {
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.3.2';
+const APP_VER = '0.4.0';
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -3023,6 +3029,9 @@ const L = {
     pr_nickname:'用户昵称', pr_nickname_h:'{{user}} 与 {{nickname}} 的取值，留空用 "user"',
     pr_assistant:'助手名称', pr_assistant_h:'{{char}} 的取值，留空用 "Parable"',
     pr_locale:'语言环境', pr_locale_h:'{{locale}} 的取值，如 zh-CN；留空按系统推断',
+    pr_builtin:'内置系统提示词', pr_builtin_h:'这是每轮发给模型的主提示词，可以直接改。所有 {{变量}} 发送前会被替换成实时值。',
+    pr_builtin_ph:'正在加载内置提示词…', pr_reset:'恢复默认', pr_reset_ask:'恢复默认会把内置提示词重置为当前版本的默认内容，你在这里的修改会丢失。继续？',
+    pr_reset_done:'已恢复默认', pr_customized:'已自定义', pr_builtin_load_fail:'加载内置提示词失败',
     pr_raw:'原文级覆盖（高级）', pr_raw_h:'非空时整条替换发给模型的 system 原文，上面的系统提示词与变量提示词都不再生效。变量同样可用。',
     pr_raw_ph:'留空表示使用内置提示词 + 上面的系统提示词',
     pr_raw_on:'原文覆盖已启用', pr_raw_off:'原文覆盖已关闭', pr_raw_clear:'清除覆盖',
@@ -3374,6 +3383,9 @@ const L = {
     pr_nickname:'Your nickname', pr_nickname_h:'Value of {{user}} and {{nickname}}. Empty means "user".',
     pr_assistant:'Assistant name', pr_assistant_h:'Value of {{char}}. Empty means "Parable".',
     pr_locale:'Locale', pr_locale_h:'Value of {{locale}}, e.g. zh-CN. Empty = detect from the system.',
+    pr_builtin:'Built-in system prompt', pr_builtin_h:'The main prompt sent to the model every turn — edit it directly. All {{variables}} are replaced with live values before sending.',
+    pr_builtin_ph:'Loading the built-in prompt…', pr_reset:'Reset to default', pr_reset_ask:'Resetting replaces the built-in prompt with the shipped default. Your edits here will be lost. Continue?',
+    pr_reset_done:'Reset to default', pr_customized:'Customized', pr_builtin_load_fail:'Could not load the built-in prompt',
     pr_raw:'Raw override (advanced)', pr_raw_h:'When non-empty this fully replaces the system text sent to the model — the prompt above and the variable prompt stop applying. Variables still work.',
     pr_raw_ph:'Empty means: built-in prompt + the system prompt above',
     pr_raw_on:'Raw override is on', pr_raw_off:'Raw override is off', pr_raw_clear:'Clear override',
@@ -3583,7 +3595,7 @@ const DEF = {
   bgImg:'', bgOn:true, bgOpacity:55, bgBlur:0, bgBright:100, bgZoom:100, bgX:50, bgY:50, bgFixed:true,
   speed:22, cd:650, blur:8, sf:1.5, anim:1, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
-  injections:[], userNickname:'', assistantName:'', locale:'', independentPrompt:false,
+  injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
   // 精装修新增：Agent 行为 / 通知 / 会话管理 / 代码块 / 网络与隐私 / 输入
   compactionEnabled:true, compactionPct:85, maxSteps:100, askAutoResolve:false, keepAwake:false, ctxWarnPct:80,
@@ -3768,21 +3780,39 @@ function apply(pushToServer) {
   saveTimer = setTimeout(() => {
     try { localStorage.setItem('cd-s', JSON.stringify(sanitizeSettings(S))); } catch (e) {}
     if (pushToServer !== false) {
-      api('/config', { method: 'PATCH', body: {
+      api('/config', { method: 'PATCH', body: settingsPatch() }).catch(() => {});
+    }
+  }, 300);
+}
+
+/**
+ * 立即把当前设置写盘 + PATCH，不等 300ms 防抖。
+ *
+ * 用在「改完马上就要读回」的场景：提示词页点预览时，若还在防抖窗口里，
+ * 后端拿到的仍是旧配置，预览会显示上一次的内容 —— 用户会以为编辑没生效。
+ */
+function flushSettings() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try { localStorage.setItem('cd-s', JSON.stringify(sanitizeSettings(S))); } catch (e) {}
+  return api('/config', { method: 'PATCH', body: settingsPatch() }).catch(() => {});
+}
+
+/** PATCH /api/config 的请求体。抽出来给 apply 的防抖与 flushSettings 共用。 */
+function settingsPatch() {
+  return {
         lang: S.lang, name: S.name, theme: S.theme, font: S.font, size: S.size,
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
         sf: S.sf, anim: S.anim, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
-        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
+        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
         compactionEnabled: S.compactionEnabled, compactionPct: S.compactionPct, maxSteps: S.maxSteps,
         askAutoResolve: S.askAutoResolve, keepAwake: S.keepAwake, ctxWarnPct: S.ctxWarnPct,
         notify: S.notify, notifySound: S.notifySound, autoArchiveDays: S.autoArchiveDays,
         codeLineNumbers: S.codeLineNumbers, codeWrap: S.codeWrap,
         httpProxy: S.httpProxy, httpNoProxy: S.httpNoProxy, modelIoLog: S.modelIoLog, enterMode: S.enterMode, browserHeadless: S.browserHeadless, linkTarget: S.linkTarget,
         sessionRetentionDays: S.sessionRetentionDays, hooks: S.hooks, profiles: S.profiles, activeProfile: S.activeProfile
-      }}).catch(() => {});
-    }
-  }, 300);
+  };
 }
 
 let gAnim = false, gk = 0;
@@ -14930,20 +14960,25 @@ function skEdit(id) {
    ================================================================== */
 
 /** 可用变量。后端 PLACEHOLDER_KEYS 是权威列表，这里只补展示名。 */
+// 只列「取值互不相同」的变量。model_id/model_name 与 user/nickname 目前取值
+// 相同（引擎里是同一个来源），重复列出来只会让用户纠结该选哪个 —— 保留一个
+// 即可，另一个仍可手写。
+// os / datetime / link_target 是内置模板专用的，用户写提示词时也用得上。
 const PR_VARS = [
   ['cur_date', '日期'],
-  ['model_id', '模型 ID'],
-  ['model_name', '模型名称'],
+  ['datetime', '日期时间'],
+  ['model_name', '模型'],
+  ['os', '操作系统'],
   ['locale', '语言环境'],
   ['timezone', '时区'],
   ['system_version', '系统版本'],
   ['device_info', '设备信息'],
-  ['nickname', '用户昵称'],
   ['user', '用户'],
-  ['char', '助手名称'],
+  ['char', '助手'],
   ['workspace', '工作区'],
   ['permission_mode', '权限模式'],
   ['mode', '对话模式'],
+  ['link_target', '链接方式'],
   ['session_id', '会话 ID'],
 ];
 
@@ -14968,16 +15003,23 @@ function renderPromptPage(host) {
   host.innerHTML =
     '<div class="prpg" style="' + SP_PAD + '">' +
       spHead(t('s_sp'), '', '') +
+      // 第一张卡就是内置提示词本身：用户直接编辑的主文本。
+      // 默认内容从 /config/builtin-prompt 拉（模板而非渲染结果），
+      // 用户改过则读 S.builtinTemplate。
       '<div class="prcard">' +
-        '<div class="prhd"><h3>' + esc(t('pr_sys')) + '</h3><span class="sp"></span>' +
+        '<div class="prhd"><h3>' + esc(t('pr_builtin')) + '</h3>' +
+          '<span class="prbadge" id="pr-cust" hidden>' + esc(t('pr_customized')) + '</span>' +
+          '<span class="sp"></span>' +
+          '<button type="button" class="prbtn" id="pr-reset" title="' + esc(t('pr_reset')) + '">' + ic('refresh') + '</button>' +
           '<button type="button" class="prbtn" id="pr-full" title="' + esc(t('pr_full')) + '">' + ic('expand') + '</button>' +
           '<button type="button" class="prbtn" id="pr-import" title="' + esc(t('pr_import')) + '">' + ic('dl') + '</button>' +
         '</div>' +
-        '<textarea class="prta" id="pr-ta" spellcheck="false" placeholder="' +
-          esc(t('pr_sys_ph')) + '">' + esc(S.systemPrompt || '') + '</textarea>' +
-        '<div class="prvars"><b>' + esc(t('pr_vars')) +
+        '<textarea class="prta prta-lg" id="pr-ta" spellcheck="false" placeholder="' +
+          esc(t('pr_builtin_ph')) + '">' + esc(S.builtinTemplate || '') + '</textarea>' +
+        '<div class="prvars"><b>' + esc(t('pr_builtin_h')) + '</b>' +
+          '<div class="prvars"><b>' + esc(t('pr_vars')) +
           ' <span style="font-weight:400;opacity:.7">· ' + esc(t('pr_vars_hint')) + '</span></b>' +
-          '<div class="prchips">' + vars + '</div>' +
+          '<div class="prchips">' + vars + '</div></div>' +
         '</div>' +
       '</div>' +
       '<div class="prcard">' +
@@ -14990,6 +15032,12 @@ function renderPromptPage(host) {
         '<div class="prrow"><span class="lb">' + esc(t('pr_locale')) + '</span>' +
           '<input id="pr-loc" type="text" value="' + esc(S.locale || '') + '" placeholder="zh-CN">' +
           '<span class="hp">' + esc(t('pr_locale_h')) + '</span></div>' +
+      '</div>' +
+      // 附加说明：追加在内置提示词之后（保留原有的 systemPrompt 字段语义）
+      '<div class="prcard">' +
+        '<div class="prhd"><h3>' + esc(t('sysprompt')) + '</h3><span class="sp"></span></div>' +
+        '<textarea class="prta" id="pr-extra" spellcheck="false" style="min-height:120px" placeholder="' +
+          esc(t('sysprompth')) + '">' + esc(S.systemPrompt || '') + '</textarea>' +
       '</div>' +
       // 原文级覆盖：非空时整条替换，优先级高于上面的系统提示词
       '<div class="prcard">' +
@@ -15015,8 +15063,46 @@ function renderPromptPage(host) {
       '<input type="file" id="pr-file" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden>' +
     '</div>';
 
+  // 内置提示词编辑器
   const ta = host.querySelector('#pr-ta');
-  ta.oninput = () => { S.systemPrompt = ta.value; apply(); };
+  const custBadge = host.querySelector('#pr-cust');
+  const markCustom = () => {
+    if (custBadge) custBadge.hidden = !S.builtinTemplate.trim();
+  };
+  ta.oninput = () => { S.builtinTemplate = ta.value; apply(); markCustom(); };
+
+  // 首次进入：未自定义时拉默认模板填进编辑框。
+  //
+  // 关键：拉的是**模板**（含 {{变量}}），不是渲染后的结果 —— 否则用户一保存
+  // 就把日期、模型名固化在那一刻了。
+  if (!S.builtinTemplate) {
+    api('/config/builtin-prompt').then(r => {
+      if (!ta.isConnected) return;
+      // 加载期间用户可能已经开始打字，别覆盖
+      if (S.builtinTemplate) return;
+      ta.value = (r && r.template) || '';
+      markCustom();
+    }).catch(() => { /* 失败时留空，placeholder 会提示 */ });
+  } else {
+    markCustom();
+  }
+
+  // 恢复默认
+  host.querySelector('#pr-reset').onclick = async () => {
+    if (!(await confirmBox(t('pr_reset_ask'), { danger: true }))) return;
+    try {
+      const r = await api('/config/builtin-prompt');
+      ta.value = (r && r.template) || '';
+      S.builtinTemplate = '';
+      apply();
+      markCustom();
+      toast(t('pr_reset_done'));
+    } catch (e) { toast(t('pr_builtin_load_fail')); }
+  };
+
+  // 附加说明
+  const extra = host.querySelector('#pr-extra');
+  extra.oninput = () => { S.systemPrompt = extra.value; apply(); };
 
   // 变量胶囊
   host.querySelectorAll('[data-prvar]').forEach(b => {
@@ -15095,6 +15181,9 @@ function renderPromptPage(host) {
   prevBtn.onclick = async () => {
     prevBtn.disabled = true;
     try {
+      // 先 flush：apply() 有 300ms 防抖，改完立刻点预览会让后端读到旧配置，
+      // 预览显示的还是上一次的内容 —— 用户会以为编辑没生效。
+      await flushSettings();
       // 复用已有的预览端点：它走的是同一条 compose_system 路径，
       // 变量替换与注入合并都由后端完成。有当前会话时带上它，
       // 这样会话级覆盖也会体现出来。
@@ -19674,6 +19763,7 @@ async function boot() {
       systemPrompt: c.system_prompt ?? S.systemPrompt,
       systemPromptRaw: c.system_prompt_raw ?? S.systemPromptRaw,
       injections: Array.isArray(c.injections) ? c.injections : S.injections,
+      builtinTemplate: c.builtin_template ?? S.builtinTemplate,
       userNickname: c.user_nickname ?? S.userNickname,
       assistantName: c.assistant_name ?? S.assistantName,
       locale: c.locale ?? S.locale,
