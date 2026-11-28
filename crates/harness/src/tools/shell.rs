@@ -87,8 +87,11 @@ fn shell_pair() -> (String, Vec<String>) {
                 return (candidate.to_string(), vec!["-lc".into()]);
             }
         }
-        let from_path = std::process::Command::new("where")
-            .arg("bash")
+        let mut where_cmd = std::process::Command::new("where");
+        where_cmd.arg("bash");
+        // 桌面壳是 GUI 程序，不隐藏会闪窗。
+        crate::no_window(&mut where_cmd);
+        let from_path = where_cmd
             .output()
             .ok()
             .and_then(|o| {

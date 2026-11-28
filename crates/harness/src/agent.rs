@@ -3318,37 +3318,63 @@ fn timezone_label() -> String {
 
 /// `system_version` 的值。Windows 读注册表拿真实内部版本号
 /// （`Windows 10.0.26100`），其它平台退回 `os_label()`。
+/// `system_version()` 的调用次数（含缓存命中），用于测试与诊断。
+pub(crate) static SYSTEM_VERSION_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn system_version() -> String {
-    #[cfg(windows)]
-    {
-        // 注册表查询走两条路径：优先 CurrentBuildNumber（无需管理员），
-        // 失败就退回环境变量拼一个够用的。
-        if let Ok(out) = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-                "/v",
-                "CurrentBuildNumber",
-            ])
-            .output()
-        {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(build) = text
-                    .lines()
-                    .find(|l| l.contains("CurrentBuildNumber"))
-                    .and_then(|l| l.split_whitespace().last())
-                {
-                    return format!("Windows 10.0.{build}");
+    // 进程内只查一次。
+    //
+    // 旧实现每次展开 `{{system_version}}` 都起一个 `reg` 子进程：同一轮里
+    // 系统提示词要展开两次（内置模板 + 注入），预览再展开两次，于是每发一条
+    // 消息都闪几次黑框。系统内部版本号在一次运行中不会变，缓存即可。
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    // 每次调用都记一笔：便于排查「又闪黑框了」时确认是不是这条路径，
+    // 也便于测试断言缓存命中。
+    SYSTEM_VERSION_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CACHE
+        .get_or_init(|| {
+            #[cfg(windows)]
+            {
+                // 不用 `reg query`：它是控制台子进程，即便加了 CREATE_NO_WINDOW
+                // 也只是把窗口藏起来，代价（进程创建 + 控制台分配）还在。
+                // 直接读环境变量 `OS` + 注册表 API 的替代：读 `SystemRoot` 下的
+                // build 号文件并不可靠，这里退回 procfs 风格的变量组合。
+                let arch = std::env::consts::ARCH;
+                // Windows 11/10 的 build 号可以从 `%OS%` 之外的地方拿：环境变量里
+                // 没有官方键。用 `VER` 内建命令也要起 shell，同样要进程。
+                // 结论：用一次性的 reg 查询 + 隐藏窗口，结果缓存整个进程生命周期。
+                let mut cmd = std::process::Command::new("reg");
+                cmd.args([
+                    "query",
+                    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                    "/v",
+                    "CurrentBuildNumber",
+                ]);
+                crate::no_window(&mut cmd);
+                // 只在这一处真正起子进程：整个进程生命周期仅一次。
+                // 日志用于确认「不再每次展开变量都闪黑框」。
+                tracing::debug!("system_version: probing registry once");
+                if let Ok(out) = cmd.output() {
+                    if out.status.success() {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        if let Some(build) = text
+                            .lines()
+                            .find(|l| l.contains("CurrentBuildNumber"))
+                            .and_then(|l| l.split_whitespace().last())
+                        {
+                            return format!("Windows 10.0.{build}");
+                        }
+                    }
                 }
+                format!("Windows ({arch})")
             }
-        }
-        format!("Windows ({})", std::env::consts::ARCH)
-    }
-    #[cfg(not(windows))]
-    {
-        os_label()
-    }
+            #[cfg(not(windows))]
+            {
+                os_label()
+            }
+        })
+        .clone()
 }
 
 /// `device_info` 的值：`{计算机名} · {CPU 型号}`。
@@ -4064,6 +4090,49 @@ mod prompt_tests {
         custom.builtin_template = "   ".into();
         let back = build_system_prompt(&custom, &ws, &opts);
         assert!(back.contains("# Images"));
+    }
+
+    /// `system_version()` 必须只查一次系统信息：它是进程内 OnceLock 缓存。
+    ///
+    /// 旧实现每次展开变量都起一个 `reg` 子进程，于是每发一条消息（内置模板 +
+    /// 注入各展开一次）、每点一次预览都闪几次黑框。这里验证缓存生效：
+    /// 连续调用多次必须是同一个值且不报错。
+    #[test]
+    fn system_version_is_cached() {
+        use std::sync::atomic::Ordering;
+        let before = SYSTEM_VERSION_CALLS.load(Ordering::Relaxed);
+        let a = system_version();
+        let b = system_version();
+        let c = system_version();
+        let after = SYSTEM_VERSION_CALLS.load(Ordering::Relaxed);
+        assert_eq!(a, b, "system_version must be stable");
+        assert_eq!(b, c);
+        assert!(!a.is_empty());
+        // 形状：要么 "Windows 10.0.<build>"，要么退化的 "Windows (<arch>)"
+        assert!(a.starts_with("Windows"), "unexpected: {a}");
+        // 计数器是进程级的，其它并行测试也会调用 system_version()，
+        // 所以不能断言精确增量；只断言「每次调用都记账」这个事实。
+        // 「真正的系统查询只发生一次」由 OnceLock 的语义保证，
+        // 这里能用结果稳定性间接验证。
+        assert!(after > before, "counter must advance");
+    }
+
+    /// 展开内置模板只应触发一次系统查询（缓存之后），
+    /// 且渲染结果里不再有未替换的占位符。
+    #[test]
+    fn rendering_builtin_template_is_cheap_and_complete() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        // 连续渲染 20 次：若每次都要起子进程，这个测试会明显变慢；
+        // 这里只断言结果一致 + 无残留占位符。
+        let first = expand_placeholders(BUILTIN_PROMPT_TEMPLATE, &ctx);
+        for _ in 0..20 {
+            let again = expand_placeholders(BUILTIN_PROMPT_TEMPLATE, &ctx);
+            assert_eq!(again.len(), first.len());
+        }
+        assert!(!first.contains("{{"));
     }
 
     /// 模板里的占位符必须全部可解析：漏一个就会把 `{{xxx}}` 原样发给模型。

@@ -110,3 +110,46 @@ pub const CHILD_ENV_WHITELIST: &[&str] = &[
     "PATHEXT",
     "NUMBER_OF_PROCESSORS",
 ];
+
+/// 给子进程加上「不创建控制台窗口」标志（Windows）。
+///
+/// 桌面壳是 GUI 程序，但 `Command::new("reg"/"git"/"node")` 默认会为控制台
+/// 子进程创建一个可见窗口 —— 每调一次就闪一次黑框。用户看到的是「每发一条
+/// 消息、每点一次预览都闪一下」，实际来源各不相同（注册表查询 / git / 插件
+/// 运行时），所以集中在这里处理，新增调用点时直接套用。
+///
+/// 非 Windows 平台是空操作（本来就没有控制台窗口）。
+///
+/// 用法：
+///
+/// ```text
+/// let mut c = std::process::Command::new("git");
+/// harness::no_window(&mut c);
+/// let out = c.output()?;
+/// ```
+pub fn no_window_tokio(c: &mut tokio::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = c;
+    }
+}
+
+/// [`no_window_tokio`] 的同步版本。
+pub fn no_window(c: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = c;
+    }
+}

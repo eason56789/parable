@@ -2034,6 +2034,8 @@ async fn soffice_convert(src: &Path, to: &str) -> Result<PathBuf, HarnessError> 
     let profile_url = format!("file:///{}", profile.to_string_lossy().replace('\\', "/"));
     let outdir = src.parent().unwrap_or_else(|| Path::new("."));
     let mut cmd = tokio::process::Command::new(&soffice);
+    // LibreOffice 是控制台程序，不加标志会闪窗。
+    crate::no_window_tokio(&mut cmd);
     cmd.args([
         "--headless",
         "--nologo",

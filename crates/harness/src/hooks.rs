@@ -215,6 +215,9 @@ fn make_command(command: &str) -> Command {
         cmd.raw_arg("/C");
         cmd.raw_arg(command);
         sanitize_env(&mut cmd);
+        // 桌面壳是 GUI 程序：hook 在每次工具调用前后都会跑，不隐藏窗口
+        // 就是每个工具调用闪一次黑框。
+        crate::no_window_tokio(&mut cmd);
         return cmd;
     }
     #[cfg(not(windows))]

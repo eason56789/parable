@@ -665,6 +665,9 @@ pub async fn run_plugin_tool(
         .env("PARABLE_TOOL_NAME", &t.name)
         .env("PARABLE_TOOL_WORKSPACE", &workspace)
         .kill_on_drop(true);
+    // 桌面壳是 GUI 程序：不隐藏窗口的话，插件工具（脚本 / node / cmd）每次
+    // 执行都闪一个黑框。
+    crate::no_window_tokio(&mut command);
     // P3：超时路径复用整树击杀——kill_on_drop 只杀直接孩子，npx/npm 起
     // 的孙进程会残留。手动 spawn + 管道读（与 output() 同语义：stdin=null、
     // stdout/stderr=piped），超时先 taskkill /T 再收尸。

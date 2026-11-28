@@ -95,7 +95,10 @@ fn git(workspace: &Path, args: &[&str]) -> Result<String, HarnessError> {
     let exe = git_exe().ok_or_else(|| {
         HarnessError::Tool("git executable not found; install Git for Windows".into())
     })?;
-    let out = Command::new(&exe)
+    let mut cmd = Command::new(&exe);
+    // 桌面壳是 GUI 程序：不隐藏窗口的话，每次 git 调用都闪一个黑框。
+    crate::no_window(&mut cmd);
+    let out = cmd
         // `-c` is a git-level option: it must come *before* the subcommand.
         .arg("-c")
         .arg("core.quotepath=false")

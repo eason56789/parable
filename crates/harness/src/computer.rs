@@ -1436,12 +1436,12 @@ async fn reap_stale_profile_users(dir: &std::path::Path) {
              ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
             dir_s.replace('\'', "''")
         );
-        let _ = tokio::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        let mut ps = tokio::process::Command::new("powershell");
+        ps.args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await;
+            .stderr(std::process::Stdio::null());
+        crate::no_window_tokio(&mut ps);
+        let _ = ps.status().await;
         // Stop-Process 是同步等待的，返回时进程已终止；锁文件句柄随之释放。
         // 残留的锁文件本身也要删：Chromium 看到它会认为已有实例在跑。
         for name in ["SingletonLock", "SingletonCookie", "lockfile"] {

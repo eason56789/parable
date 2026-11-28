@@ -779,6 +779,8 @@ async fn spawn_and_init(
             cmd.env(key, v);
         }
     }
+    // 桌面壳是 GUI 程序：不隐藏窗口的话，每次调用 MCP 工具都闪一个黑框。
+    crate::no_window_tokio(&mut cmd);
     cmd.args(&cfg.args)
         .envs(cfg.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(Stdio::piped())
