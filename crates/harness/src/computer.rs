@@ -850,9 +850,26 @@ impl ComputerBridge {
         *self.child.lock().await = Some(child);
         // 轮询调试端口就绪:必须等到 /json/version 报出一个 Chromium 系 Browser
         // 才算数,避免被同端口的其他进程糊弄过去。
+        // 轮询上界 45×250ms ≈ 11s：冷启动的 Edge/Chrome 通常 2-4s 就好，
+        // 再久基本是「起不来」（profile 被锁、杀毒拦、端口被占）。失败时
+        // 立刻报可诊断的错误，而不是让调用方干等到 45s 总时限。
         let client = reqwest::Client::new();
-        for _ in 0..40 {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        for attempt in 0..45 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            // 进程提前退出就别再等了：杀毒拦截、profile 锁死、参数非法都会
+            // 让浏览器秒退，空等 11s 只是白拖时间。
+            {
+                let mut guard = self.child.lock().await;
+                if let Some(c) = guard.as_mut() {
+                    if let Ok(Some(status)) = c.try_wait() {
+                        *guard = None;
+                        return Err(HarnessError::Tool(format!(
+                            "内置浏览器进程启动后立即退出（code {:?}）；                             通常是 profile 被占用或被安全软件拦截。                             如需操作用户真实屏幕请改用 desktop_* 工具。",
+                            status.code()
+                        )));
+                    }
+                }
+            }
             if let Ok(resp) = client
                 .get(format!("http://127.0.0.1:{}/json/version", self.port))
                 .timeout(std::time::Duration::from_millis(800))
@@ -861,12 +878,16 @@ impl ComputerBridge {
             {
                 if let Ok(v) = resp.json::<Value>().await {
                     if browser_is_chromium(&v) {
+                        tracing::debug!("内置浏览器就绪，用时约 {}ms", attempt * 250);
                         return Ok(());
                     }
                 }
             }
         }
-        Err(HarnessError::Tool("浏览器调试端口未就绪".into()))
+        Err(HarnessError::Tool(format!(
+            "内置浏览器调试端口 {} 在 11s 内未就绪（Edge/Chrome 可能被杀毒拦截、             profile 被占用，或端口冲突）。如需操作用户真实屏幕请改用 desktop_* 工具。",
+            self.port
+        )))
     }
 
     async fn cmd(&self, method: &str, params: Value) -> Result<Value, HarnessError> {
@@ -899,7 +920,17 @@ impl ComputerBridge {
                 // 一次失败不等于命令非法：浏览器闲置后会掐掉 WS，僵死连接会
                 // 一直等到超时才报错。丢弃会话重连（优先回到原标签页），重试
                 // 一次；若真是命令本身的问题，重试会给出同样的错误。
-                let _ = e;
+                //
+                // 但「浏览器起不来」这类错误重试没有意义——ensure 会再等满
+                // 一轮端口轮询（12s），叠加上层 45s 总时限，一次调用就卡死
+                // 45 秒。这类错误直接返回，让模型立刻看到可行动的提示。
+                let msg = e.to_string();
+                if msg.contains("调试端口未就绪")
+                    || msg.contains("启动浏览器失败")
+                    || msg.contains("没有找到 Edge 或 Chrome")
+                {
+                    return Err(e);
+                }
             }
         }
         *self.cdp.lock().await = None;
