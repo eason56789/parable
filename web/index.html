@@ -1871,6 +1871,8 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .tn{display:flex;align-items:center;width:36px;height:10px;padding:0;border:0;background:none;cursor:pointer;outline:none}
 .tn i{display:block;width:12px;height:2px;border-radius:99px;background:var(--fg2);transform-origin:left center;transition:transform calc(.18s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.18s * var(--animd)),background-color calc(.18s * var(--animd))}
 .tn.on i{background:var(--fg)}
+/* 未悬停：等长 + 仅当前轮亮（.on）；悬停：山形（transform 由 JS 按距离写入） */
+.tn i{transition:transform calc(.18s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.18s * var(--animd)),background-color calc(.18s * var(--animd))}
 .tn:focus-visible i{background:var(--accent)}
 #tnav-card{position:fixed;z-index:75;width:320px;max-width:calc(100vw - 24px);padding:11px 13px;background:var(--input);border:.5px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.28);opacity:0;pointer-events:none;transform:translateX(-4px);transition:opacity calc(.14s * var(--animd)),transform calc(.16s * var(--animd))}
 #tnav-card.on{opacity:1;transform:none}
@@ -5487,11 +5489,21 @@ function tnavPaint() {
       rail.append(b);
     });
   }
-  const focus = TNAV.hover >= 0 ? TNAV.hover : TNAV.active;
+  // 两种形态：
+  // 1) 未悬停：所有条等长，只有「当前视口所在的那一轮」亮起（颜色不同）。
+  //    这样滚动时不会因为某根被放大而一跳一跳（此前恒按距离放大导致）。
+  // 2) 悬停：ZCode 那种「山形」——以鼠标所指为峰，相邻几根按距离放大。
+  const hovering = TNAV.hover >= 0;
   [...rail.children].forEach((b, i) => {
-    const d = focus < 0 ? 9 : Math.abs(i - focus);
-    b.firstElementChild.style.transform = 'scaleX(' + (d === 0 ? 2.6 : d === 1 ? 1.7 : d === 2 ? 1.25 : 1) + ')';
-    b.firstElementChild.style.opacity = String(d === 0 ? 1 : d === 1 ? .86 : d === 2 ? .72 : .58);
+    const i0 = b.firstElementChild;
+    if (hovering) {
+      const d = Math.abs(i - TNAV.hover);
+      i0.style.transform = 'scaleX(' + (d === 0 ? 2.6 : d === 1 ? 1.7 : d === 2 ? 1.25 : 1) + ')';
+      i0.style.opacity = String(d === 0 ? 1 : d === 1 ? .86 : d === 2 ? .72 : .58);
+    } else {
+      i0.style.transform = 'none';   // 等长
+      i0.style.opacity = i === TNAV.active ? '1' : '.42';
+    }
     b.classList.toggle('on', i === TNAV.active);
   });
 }
