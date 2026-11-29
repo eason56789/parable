@@ -386,7 +386,7 @@ impl ComputerBridge {
     }
 
     /// 侧栏特殊键穿透（Enter / Tab / Backspace / 方向键 / Ctrl+A 等）。
-    /// 复用 computer_key 的键名表和修饰键码，避免出现“工具能按、面板按不了”
+    /// 复用 browser_key 的键名表和修饰键码，避免出现“工具能按、面板按不了”
     /// 的两套语义。
     pub async fn press_key_combo(&self, combo: &str) -> Result<(), HarnessError> {
         let parts: Vec<&str> = combo.split('+').map(|s| s.trim()).collect();
@@ -1191,7 +1191,7 @@ impl ComputerBridge {
             .map(|n| (n.role.clone(), n.name.clone(), n.backend))
             .ok_or_else(|| {
                 HarnessError::Tool(format!(
-                    "ref r{r} 不在最近一次快照里——先调 computer_snapshot 再操作"
+                    "ref r{r} 不在最近一次快照里——先调 browser_snapshot 再操作"
                 ))
             })?;
         let Some(backend) = backend.2 else {
@@ -1202,7 +1202,7 @@ impl ComputerBridge {
         };
         self.backend_rect(backend).await?.ok_or_else(|| {
             HarnessError::Tool(format!(
-                "ref r{r} 已失效（元素不在文档里或不可见）——页面可能已变化，请重新 computer_snapshot"
+                "ref r{r} 已失效（元素不在文档里或不可见）——页面可能已变化，请重新 browser_snapshot"
             ))
         })
     }
@@ -1296,7 +1296,7 @@ impl ComputerBridge {
             .get(&r)
             .and_then(|n| n.backend)
             .ok_or_else(|| {
-                HarnessError::Tool(format!("ref r{r} 不在最近一次快照里——先 computer_snapshot"))
+                HarnessError::Tool(format!("ref r{r} 不在最近一次快照里——先 browser_snapshot"))
             })?;
         let node = self
             .cmd("DOM.resolveNode", json!({"backendNodeId": backend}))
@@ -1599,9 +1599,9 @@ fn bridge_of(ctx: &super::tools::ToolCtx) -> Result<Arc<ComputerBridge>, Harness
         .ok_or_else(|| HarnessError::Tool("computer use 未挂载".into()))
 }
 
-/// computer_snapshot：一次拿到无障碍树 + 截图 + 页面元信息（主力观察工具）。
+/// browser_snapshot：一次拿到无障碍树 + 截图 + 页面元信息（主力观察工具）。
 pub async fn snapshot(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
-    ctx.authorize("computer_snapshot", "screen", crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_snapshot", "screen", crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let full = a.get("full_page").and_then(|v| v.as_bool()).unwrap_or(false);
     let (tree, refs) = bridge.ax_tree().await?;
@@ -1616,9 +1616,9 @@ pub async fn snapshot(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::t
     })
 }
 
-/// computer_axtree：只取无障碍树（省 token 的观察路径）。
+/// browser_axtree：只取无障碍树（省 token 的观察路径）。
 pub async fn axtree(_a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
-    ctx.authorize("computer_axtree", "screen", crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_axtree", "screen", crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let (tree, refs) = bridge.ax_tree().await?;
     Ok(super::tools::ToolOutcome::text(
@@ -1628,10 +1628,10 @@ pub async fn axtree(_a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::to
     ))
 }
 
-/// computer_screenshot：只取截图（canvas / 视觉布局场景）。
+/// browser_screenshot：只取截图（canvas / 视觉布局场景）。
 /// 给 x/y/width/height 时按 2× 放大截取该区域（zoom，看清密集小目标）。
 pub async fn screenshot(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
-    ctx.authorize("computer_screenshot", "screen", crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_screenshot", "screen", crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let num = |k: &str| a.get(k).and_then(|v| v.as_f64());
     let clip = (num("x"), num("y"), num("width"), num("height"));
@@ -1658,9 +1658,9 @@ pub async fn screenshot(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super:
     })
 }
 
-/// computer_extract：URL + 标题 + 可见文本，读正文最省 token 的方式。
+/// browser_extract：URL + 标题 + 可见文本，读正文最省 token 的方式。
 pub async fn extract(_a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
-    ctx.authorize("computer_extract", "screen", crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_extract", "screen", crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let (url, title) = bridge.page_meta().await.unwrap_or_default();
     let mut text = bridge.page_text().await?;
@@ -1676,11 +1676,11 @@ pub async fn extract(_a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::t
     Ok(super::tools::ToolOutcome::text(
         true,
         format!("Extract · {title}"),
-        format!("url: {url}\ntitle: {title}\n\n{text}{}", if truncated { "\n\n…(文本过长已截断，可结合 computer_scroll 观察)" } else { "" }),
+        format!("url: {url}\ntitle: {title}\n\n{text}{}", if truncated { "\n\n…(文本过长已截断，可结合 browser_scroll 观察)" } else { "" }),
     ))
 }
 
-/// computer_click：按 ref（无障碍优先）或坐标（视觉兜底）点击。
+/// browser_click：按 ref（无障碍优先）或坐标（视觉兜底）点击。
 pub async fn click(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let bridge = bridge_of(ctx)?;
     let button = a.get("button").and_then(|v| v.as_str()).unwrap_or("left").to_string();
@@ -1693,13 +1693,13 @@ pub async fn click(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tool
         let y = a.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
         format!("click ({x:.0},{y:.0}) ×{clicks} {button}")
     };
-    ctx.authorize("computer_click", &desc, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_click", &desc, crate::permission::Risk::Shell).await?;
     let (x, y, acted) = bridge.target_point(a).await?;
     bridge.click_xy(x, y, &button, clicks).await?;
     post_action(&bridge, "Clicked", &acted).await
 }
 
-/// computer_hover：悬停（hover 菜单/tooltip）。
+/// browser_hover：悬停（hover 菜单/tooltip）。
 pub async fn hover(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let bridge = bridge_of(ctx)?;
     let desc = if let Some(r) = a.get("ref").and_then(|v| v.as_i64()) {
@@ -1709,7 +1709,7 @@ pub async fn hover(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tool
         let y = a.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
         format!("hover ({x:.0},{y:.0})")
     };
-    ctx.authorize("computer_hover", &desc, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_hover", &desc, crate::permission::Risk::Shell).await?;
     let (x, y, acted) = bridge.target_point(a).await?;
     bridge
         .cmd(
@@ -1720,7 +1720,7 @@ pub async fn hover(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tool
     post_action(&bridge, "Hovered", &acted).await
 }
 
-/// computer_drag：从起点按住拖到终点（滑块、画布、排序）。
+/// browser_drag：从起点按住拖到终点（滑块、画布、排序）。
 pub async fn drag(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let bridge = bridge_of(ctx)?;
     let desc = format!(
@@ -1728,7 +1728,7 @@ pub async fn drag(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools
         drag_point_desc(&point_arg(a, "from")?),
         drag_point_desc(&point_arg(a, "to")?)
     );
-    ctx.authorize("computer_drag", &desc, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_drag", &desc, crate::permission::Risk::Shell).await?;
     let (x1, y1, from) = bridge.target_point(&point_arg(a, "from")?).await?;
     let (x2, y2, to) = bridge.target_point(&point_arg(a, "to")?).await?;
     bridge
@@ -1794,7 +1794,7 @@ fn drag_point_desc(p: &Value) -> String {
     }
 }
 
-/// computer_type：文本输入。可先按 ref 点进输入框；clear=true 先清空。
+/// browser_type：文本输入。可先按 ref 点进输入框；clear=true 先清空。
 pub async fn type_text(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let text = need_str(a, "text")?;
     let head: String = text.chars().take(40).collect();
@@ -1805,7 +1805,7 @@ pub async fn type_text(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::
     } else {
         format!("type: {head}")
     };
-    ctx.authorize("computer_type", &desc, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_type", &desc, crate::permission::Risk::Shell).await?;
     // 可选：先把焦点放进指定输入框
     if let Some(r) = a.get("ref").and_then(|v| v.as_i64()) {
         let rect = bridge.resolve_ref(r).await?;
@@ -1847,10 +1847,10 @@ async fn clear_focused(bridge: &Arc<ComputerBridge>) -> Result<(), HarnessError>
     Ok(())
 }
 
-/// computer_key：单键或组合键（如 Enter、Control+a）。
+/// browser_key：单键或组合键（如 Enter、Control+a）。
 pub async fn key(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let key = need_str(a, "key")?;
-    ctx.authorize("computer_key", &key, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_key", &key, crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let parts: Vec<&str> = key.split('+').map(|s| s.trim()).collect();
     let (mods, main) = parts.split_at(parts.len().saturating_sub(1));
@@ -1906,11 +1906,11 @@ pub async fn key(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools:
     post_action(&bridge, "Pressed", &key).await
 }
 
-/// computer_scroll：滚轮。
+/// browser_scroll：滚轮。
 pub async fn scroll(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let dir = a.get("direction").and_then(|v| v.as_str()).unwrap_or("down").to_lowercase();
     let pages = a.get("pages").and_then(|v| v.as_f64()).unwrap_or(1.0).max(0.25);
-    ctx.authorize("computer_scroll", &dir, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_scroll", &dir, crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     // 默认滚视口中心；给 ref/x,y 就滚那个元素上
     let (x, y) = if a.get("ref").is_some() || a.get("x").is_some() {
@@ -1934,12 +1934,12 @@ pub async fn scroll(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::too
     post_action(&bridge, "Scrolled", &dir).await
 }
 
-/// computer_select：给 <select> 选选项（ref + 文本/值匹配）。
+/// browser_select：给 <select> 选选项（ref + 文本/值匹配）。
 pub async fn select_option(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let r = a.get("ref").and_then(|v| v.as_i64())
         .ok_or_else(|| HarnessError::Tool("`ref` is required（下拉选择按元素操作，不支持坐标）".into()))?;
     let wanted = need_str(a, "option")?;
-    ctx.authorize("computer_select", &format!("r{r}: {wanted}"), crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_select", &format!("r{r}: {wanted}"), crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let result = bridge.select_option(r, &wanted).await?;
     if result.starts_with("err:") {
@@ -1947,14 +1947,14 @@ pub async fn select_option(a: &Value, ctx: &super::tools::ToolCtx) -> Result<sup
         return Err(HarnessError::Tool(if let Some(list) = msg.strip_prefix("no-option:") {
             format!("没有匹配的选项 `{wanted}`。现有选项：{list}")
         } else {
-            format!("ref r{r} 不是 <select> 元素——下拉菜单（非原生 select）请用 computer_click + computer_click 逐项点选")
+            format!("ref r{r} 不是 <select> 元素——下拉菜单（非原生 select）请用 browser_click + browser_click 逐项点选")
         }));
     }
     let chosen = result.trim_start_matches("ok:").to_string();
     post_action(&bridge, "Selected", &format!("r{r} → {chosen}")).await
 }
 
-/// computer_navigate：打开网址 / 后退 / 前进 / 刷新，等加载稳定后观察。
+/// browser_navigate：打开网址 / 后退 / 前进 / 刷新，等加载稳定后观察。
 ///
 /// `target` 让模型选择页面去哪里：builtin（默认，内置浏览器的共用视图，
 /// 之后还能读/截图）、window（可见独立窗口，同样可读）、system（用户的
@@ -1983,7 +1983,7 @@ pub async fn navigate(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::t
     } else {
         format!("{desc} → {target}")
     };
-    ctx.authorize("computer_navigate", &desc, crate::permission::Risk::Network).await?;
+    ctx.authorize("browser_navigate", &desc, crate::permission::Risk::Network).await?;
 
     // target=system：页面交给系统浏览器，模型后续读不到它。历史动作与
     // system 无关（历史属于内置浏览器的会话），直接报参数错更清楚。
@@ -2065,13 +2065,13 @@ async fn history_key(bridge: &Arc<ComputerBridge>, mod_: &str, k: &str) -> Resul
     Ok(())
 }
 
-/// computer_tabs：多标签页管理（list/new/switch/close）。
+/// browser_tabs：多标签页管理（list/new/switch/close）。
 pub async fn tabs(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let bridge = bridge_of(ctx)?;
     let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
     match action {
         "list" => {
-            ctx.authorize("computer_tabs", "list", crate::permission::Risk::Shell).await?;
+            ctx.authorize("browser_tabs", "list", crate::permission::Risk::Shell).await?;
             let tabs = bridge.list_tabs().await?;
             let mut out = String::from("标签页（* = 当前）:\n");
             for (id, i, title, url, cur) in &tabs {
@@ -2086,7 +2086,7 @@ pub async fn tabs(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools
         }
         "new" => {
             let url = a.get("url").and_then(|v| v.as_str()).unwrap_or("about:blank");
-            ctx.authorize("computer_tabs", &format!("new: {url}"), crate::permission::Risk::Network).await?;
+            ctx.authorize("browser_tabs", &format!("new: {url}"), crate::permission::Risk::Network).await?;
             let id = bridge.new_tab(url).await?;
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
             post_action(&bridge, "Opened tab", &id[..id.len().min(8)]).await
@@ -2101,9 +2101,9 @@ pub async fn tabs(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools
                 _ => None,
             };
             let Some((id, _, title, url, _)) = hit else {
-                return Err(HarnessError::Tool("找不到目标标签页——先 computer_tabs action=list 看看有哪些".into()));
+                return Err(HarnessError::Tool("找不到目标标签页——先 browser_tabs action=list 看看有哪些".into()));
             };
-            ctx.authorize("computer_tabs", &format!("switch: {title}"), crate::permission::Risk::Shell).await?;
+            ctx.authorize("browser_tabs", &format!("switch: {title}"), crate::permission::Risk::Shell).await?;
             bridge.switch_tab(id).await?;
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             post_action(&bridge, "Switched to", &format!("[{title}] {url}")).await
@@ -2118,12 +2118,12 @@ pub async fn tabs(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools
                 _ => None,
             };
             let Some((id, _, title, _, _)) = hit else {
-                return Err(HarnessError::Tool("找不到目标标签页——先 computer_tabs action=list".into()));
+                return Err(HarnessError::Tool("找不到目标标签页——先 browser_tabs action=list".into()));
             };
             if tabs.len() <= 1 {
                 return Err(HarnessError::Tool("只剩最后一个标签页，不能关闭".into()));
             }
-            ctx.authorize("computer_tabs", &format!("close: {title}"), crate::permission::Risk::Shell).await?;
+            ctx.authorize("browser_tabs", &format!("close: {title}"), crate::permission::Risk::Shell).await?;
             let msg = bridge.close_tab(id).await?;
             post_action(&bridge, "Closed tab", &msg).await
         }
@@ -2133,7 +2133,7 @@ pub async fn tabs(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools
     }
 }
 
-/// computer_wait：等页面稳定（动画/懒加载/跳转）后再观察。
+/// browser_wait：等页面稳定（动画/懒加载/跳转）后再观察。
 /// `until_text` 出现可提前结束；文本没等到也不报错（截图反映现状）。
 pub async fn wait_ms(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let secs = a.get("seconds").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.1, 10.0);
@@ -2142,7 +2142,7 @@ pub async fn wait_ms(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::to
         Some(t) => format!("{secs}s until \"{t}\""),
         None => format!("{secs}s"),
     };
-    ctx.authorize("computer_wait", &label, crate::permission::Risk::Shell).await?;
+    ctx.authorize("browser_wait", &label, crate::permission::Risk::Shell).await?;
     let bridge = bridge_of(ctx)?;
     let step = std::time::Duration::from_millis(300);
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis((secs * 1000.0) as u64);
@@ -2310,7 +2310,7 @@ mod tests {
         assert_eq!(t2["ref"], json!(9));
     }
 
-    /// computer_navigate 的 target 分流：system 真的交给系统浏览器（不碰
+    /// browser_navigate 的 target 分流：system 真的交给系统浏览器（不碰
     /// CDP），非法 target / system+历史动作被拒绝。用 full 权限模式免掉
     /// 确认面板，EventHub 无订阅者，事件落空即可。
     #[tokio::test]

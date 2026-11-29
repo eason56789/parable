@@ -1422,7 +1422,7 @@ struct OpenUrlReq {
     url: String,
 }
 
-// spawn_system_browser 在 crate::computer 里（computer_navigate 的
+// spawn_system_browser 在 crate::computer 里（browser_navigate 的
 // target=system 也用它），这里直接引用。
 
 /// POST /api/service/open —— 用系统默认浏览器打开本服务的页面。

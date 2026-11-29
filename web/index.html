@@ -7293,9 +7293,9 @@ const TOOL_ICON = {
   read_file:'file', write_file:'edit', edit_file:'edit', list_dir:'folder',
   glob:'search', grep:'search', bash:'terminal', todo_write:'plan',
   ask_user:'ask', web_fetch:'globe', web_search:'search',
-  computer_screenshot:'globe', computer_axtree:'search', computer_click:'globe',
-  computer_type:'edit', computer_key:'terminal', computer_scroll:'globe',
-  computer_navigate:'globe',
+  browser_screenshot:'globe', browser_axtree:'search', browser_click:'globe',
+  browser_type:'edit', browser_key:'terminal', browser_scroll:'globe',
+  browser_navigate:'globe',
   // 智能体团队
   spawn_agent:'user', agent_list:'user', agent_wait:'clock', agent_interrupt:'stop',
   team_task_create:'plan', team_task_list:'plan', team_task_get:'plan', team_task_update:'plan'
@@ -12494,13 +12494,21 @@ function toolDesc(name, args) {
   if (name === 'team_task_list') return '查看任务列表';
   if (name === 'team_task_get') return '读取任务详情';
   if (name === 'team_task_update') return '更新任务状态';
-  if (name === 'computer_screenshot') return '截取桌面屏幕';
-  if (name === 'computer_axtree') return '读取界面结构';
-  if (name === 'computer_click') return '点击界面元素';
-  if (name === 'computer_type') return '输入界面文本';
-  if (name === 'computer_key') return '发送快捷键';
-  if (name === 'computer_scroll') return '滚动界面内容';
-  if (name === 'computer_navigate') return '打开网页地址';
+  // 注意措辞必须带「浏览器」：旧文案把 browser_screenshot 写成
+  // 「截取桌面屏幕」，是模型误以为该工具能截真实屏幕的直接原因之一。
+  if (name === 'browser_snapshot') return '读取浏览器页面';
+  if (name === 'browser_screenshot') return '截取浏览器画面';
+  if (name === 'browser_axtree') return '读取浏览器结构';
+  if (name === 'browser_extract') return '读取网页正文';
+  if (name === 'browser_click') return '点击网页元素';
+  if (name === 'browser_type') return '在网页输入';
+  if (name === 'browser_key') return '向网页发按键';
+  if (name === 'browser_scroll') return '滚动网页';
+  if (name === 'browser_navigate') return '打开网页地址';
+  if (name === 'browser_tabs') return '管理浏览器标签';
+  if (name === 'browser_wait') return '等待页面加载';
+  if (name === 'desktop_snapshot') return '截取电脑屏幕';
+  if (name === 'desktop_screenshot') return '截取电脑画面';
   return '调用 ' + (name || '工具') + ' 工具';
 }
 

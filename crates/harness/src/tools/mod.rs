@@ -608,7 +608,7 @@ fn base64_encode(data: &[u8]) -> String {
 }
 
 /// 读取一张图片：base64 后以图像块回传，视觉模型直接看图。
-/// 前端工具卡与视觉管线（与 computer_screenshot 相同）都已就绪。
+/// 前端工具卡与视觉管线（与 browser_screenshot 相同）都已就绪。
 fn read_image(path: &Path, mime: &str) -> Result<ToolOutcome, HarnessError> {
     const MAX_IMAGE: u64 = 5 * 1024 * 1024;
     let meta = std::fs::metadata(path)
@@ -1132,22 +1132,22 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &["task_id","expected_revision","action"]),
             },
             // ---- computer use (reference: ZCode CUA / Anthropic computer tool / Playwright ariaSnapshot) ----
-            // 观察主流：computer_snapshot 一次返回 a11y 树（带稳定 ref + 视口坐标）
+            // 观察主流：browser_snapshot 一次返回 a11y 树（带稳定 ref + 视口坐标）
             // + 截图；动作优先按 ref（动作期实时解析，失效明确报错），坐标兜底。
             ToolSpec {
-                name: "computer_snapshot".into(),
+                name: "browser_snapshot".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] PRIMARY observation: one call returns the page's accessibility tree (interactive elements carry stable [rN] refs + viewport coordinates, textbox values, focused mark) AND a screenshot AND url/title. ref coordinates align with screenshot pixels (DPR=1). Re-snapshot whenever the page changed (refs are only guaranteed against the latest snapshot).".into(),
                 input_schema: obj(json!({
                     "full_page": json!({"type":"boolean","description":"Capture beyond the viewport too (default false)"})
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_axtree".into(),
-                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Read ONLY the accessibility tree (no screenshot — cheaper). Elements carry [rN] refs + viewport coordinates. Prefer computer_snapshot which also attaches a screenshot; use this when you only need structure.".into(),
+                name: "browser_axtree".into(),
+                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Read ONLY the accessibility tree (no screenshot — cheaper). Elements carry [rN] refs + viewport coordinates. Prefer browser_snapshot which also attaches a screenshot; use this when you only need structure.".into(),
                 input_schema: obj(json!({}), &[]),
             },
             ToolSpec {
-                name: "computer_screenshot".into(),
+                name: "browser_screenshot".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Capture ONLY a screenshot (no tree). Use for canvas, visual layout, or verifying how something looks. The image is shown to the user automatically — no need to re-post it as markdown. Act by coordinates afterwards, or take a snapshot to get refs. With x/y/width/height, captures that region magnified 2x (zoom — read small dense UI, verify tiny targets).".into(),
                 input_schema: obj(json!({
                     "full_page": json!({"type":"boolean","description":"Capture beyond the viewport too (default false)"}),
@@ -1158,15 +1158,15 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_extract".into(),
+                name: "browser_extract".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Read the page's url + title + visible text as plain text (cheapest way to read article/content; no screenshot).".into(),
                 input_schema: obj(json!({}), &[]),
             },
             ToolSpec {
-                name: "computer_click".into(),
+                name: "browser_click".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Click an element by ref from the latest snapshot (preferred) or at viewport coordinates. mouseMoved is sent first so hover menus open.".into(),
                 input_schema: obj(json!({
-                    "ref": int_prop("Element ref rN from the latest computer_snapshot (preferred)"),
+                    "ref": int_prop("Element ref rN from the latest browser_snapshot (preferred)"),
                     "x": int_prop("X coordinate (fallback when no ref)"),
                     "y": int_prop("Y coordinate"),
                     "button": str_prop("left | right | middle (default left)"),
@@ -1174,7 +1174,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_type".into(),
+                name: "browser_type".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Type text into the focused element (unicode-safe, e.g. Chinese). Pass ref to click the field first; clear=true empties it before typing (Ctrl+A, Delete).".into(),
                 input_schema: obj(json!({
                     "text": str_prop("Text to type"),
@@ -1183,14 +1183,14 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &["text"]),
             },
             ToolSpec {
-                name: "computer_key".into(),
+                name: "browser_key".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Press a key or combo: Enter, Tab, Escape, ArrowDown, Home, End, PageUp, PageDown, or combos like Control+a, Control+Shift+Tab.".into(),
                 input_schema: obj(json!({
                     "key": str_prop("Key name or modifier combo"),
                 }), &["key"]),
             },
             ToolSpec {
-                name: "computer_scroll".into(),
+                name: "browser_scroll".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Scroll the page or an element. direction: up/down/left/right; pages: how many screens (default 1). Wheel at x/y or at an element's ref position.".into(),
                 input_schema: obj(json!({
                     "direction": str_prop("up | down | left | right"),
@@ -1201,7 +1201,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &["direction"]),
             },
             ToolSpec {
-                name: "computer_hover".into(),
+                name: "browser_hover".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Hover the mouse over an element (ref) or position — opens hover menus, shows tooltips.".into(),
                 input_schema: obj(json!({
                     "ref": int_prop("Element ref (preferred)"),
@@ -1210,7 +1210,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_drag".into(),
+                name: "browser_drag".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Press at one point, drag with interpolated mouse moves, release at the other (sliders, canvas drawing, sortable lists).".into(),
                 input_schema: obj(json!({
                     "from": json!({"type":"object","description":"Start: {ref} or {x,y}"}),
@@ -1224,15 +1224,15 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_select".into(),
-                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Select an option on a native <select> element by ref (matches option text or value, substring fallback). For custom dropdowns built with divs, use computer_click instead.".into(),
+                name: "browser_select".into(),
+                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Select an option on a native <select> element by ref (matches option text or value, substring fallback). For custom dropdowns built with divs, use browser_click instead.".into(),
                 input_schema: obj(json!({
                     "ref": int_prop("ref of the <select> element"),
                     "option": str_prop("Option text or value to select"),
                 }), &["ref", "option"]),
             },
             ToolSpec {
-                name: "computer_navigate".into(),
+                name: "browser_navigate".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Navigate the controlled browser: to a URL (waits for load to settle) or back/forward/reload in history. Returns url/title and a fresh screenshot. target picks WHERE the page opens: builtin (default, the shared sidebar view — you can read/screenshot it afterwards), window (a visible app window, still readable), or system (the user's default browser, e.g. Edge/Chrome — the page then lives outside Parable and CANNOT be read or screenshotted by you; only use it when the user explicitly asks to open a page in their own browser).".into(),
                 input_schema: obj(json!({
                     "url": str_prop("http(s) URL to open (action=open, the default)"),
@@ -1241,7 +1241,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_tabs".into(),
+                name: "browser_tabs".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Manage browser tabs: list (numbered, current marked), new (url), switch (index or target_id prefix), close (index or target_id prefix).".into(),
                 input_schema: obj(json!({
                     "action": str_prop("list | new | switch | close"),
@@ -1251,7 +1251,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &[]),
             },
             ToolSpec {
-                name: "computer_wait".into(),
+                name: "browser_wait".into(),
                 description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Wait for the page to settle (animations, lazy loading, redirects), optionally until `until_text` appears anywhere in the visible text, then observe.".into(),
                 input_schema: obj(json!({
                     "seconds": int_prop("Seconds to wait, 0.1-10 (default 1)"),
@@ -1261,7 +1261,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
             // ---- desktop use（OS 级：真实鼠标键盘 + UIA 无障碍树；仅 Windows）----
             ToolSpec {
                 name: "desktop_snapshot".into(),
-                description: "**USE THIS to see the user's actual screen** (the computer_* family only controls a bundled browser window). PRIMARY desktop observation: the foreground window's UIA accessibility tree (interactive elements carry stable [rN] refs + physical screen coordinates, edit values, focused/disabled marks) AND a full-screen screenshot in ONE call. The screenshot is shown to the user automatically. Coordinates align with screenshot pixels unless a scale note is present. Re-snapshot whenever the screen changed.".into(),
+                description: "**USE THIS to see the user's actual screen** (the browser_* family only controls a bundled browser window). PRIMARY desktop observation: the foreground window's UIA accessibility tree (interactive elements carry stable [rN] refs + physical screen coordinates, edit values, focused/disabled marks) AND a full-screen screenshot in ONE call. The screenshot is shown to the user automatically. Coordinates align with screenshot pixels unless a scale note is present. Re-snapshot whenever the screen changed.".into(),
                 input_schema: obj(json!({
                     "scope": str_prop("focused (default) | all — all walks every visible window"),
                 
@@ -1551,20 +1551,20 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "web_search" => web::multi_search(args, ctx).await,
             "deepseek_search" => web::deepseek_search(args, ctx).await,
             "anysearch_search" => web::anysearch_search(args, ctx).await,
-            "computer_snapshot" => crate::computer::snapshot(args, ctx).await,
-            "computer_screenshot" => crate::computer::screenshot(args, ctx).await,
-            "computer_axtree" => crate::computer::axtree(args, ctx).await,
-            "computer_extract" => crate::computer::extract(args, ctx).await,
-            "computer_click" => crate::computer::click(args, ctx).await,
-            "computer_type" => crate::computer::type_text(args, ctx).await,
-            "computer_key" => crate::computer::key(args, ctx).await,
-            "computer_scroll" => crate::computer::scroll(args, ctx).await,
-            "computer_hover" => crate::computer::hover(args, ctx).await,
-            "computer_drag" => crate::computer::drag(args, ctx).await,
-            "computer_select" => crate::computer::select_option(args, ctx).await,
-            "computer_navigate" => crate::computer::navigate(args, ctx).await,
-            "computer_tabs" => crate::computer::tabs(args, ctx).await,
-            "computer_wait" => crate::computer::wait_ms(args, ctx).await,
+            "browser_snapshot" => crate::computer::snapshot(args, ctx).await,
+            "browser_screenshot" => crate::computer::screenshot(args, ctx).await,
+            "browser_axtree" => crate::computer::axtree(args, ctx).await,
+            "browser_extract" => crate::computer::extract(args, ctx).await,
+            "browser_click" => crate::computer::click(args, ctx).await,
+            "browser_type" => crate::computer::type_text(args, ctx).await,
+            "browser_key" => crate::computer::key(args, ctx).await,
+            "browser_scroll" => crate::computer::scroll(args, ctx).await,
+            "browser_hover" => crate::computer::hover(args, ctx).await,
+            "browser_drag" => crate::computer::drag(args, ctx).await,
+            "browser_select" => crate::computer::select_option(args, ctx).await,
+            "browser_navigate" => crate::computer::navigate(args, ctx).await,
+            "browser_tabs" => crate::computer::tabs(args, ctx).await,
+            "browser_wait" => crate::computer::wait_ms(args, ctx).await,
             // OS 级桌面接管：这组工具动的是用户整台电脑（截屏/读屏/注入
             // 鼠标键盘/管理窗口），先过接管闸门（设置预允许 → 本轮已批准
             // → 「是否允许 Parable 接管你的电脑」确认框），再进各工具的
