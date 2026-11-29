@@ -44,6 +44,9 @@ struct GateInner {
     /// 覆盖窗当前是否显示（全局单实例）。由 granted 是否非空推导，
     /// 存一份布尔避免每次 end_turn 都发事件。
     active: bool,
+    /// 最近一次 step 的文字。供 /api/takeover/state 轮询兜底使用
+    ///（隐藏窗口期间 SSE 可能漏事件，轮询要能补回当前这一步）。
+    current_step: String,
 }
 
 struct PendingTakeover {
@@ -190,6 +193,15 @@ impl TakeoverGate {
         }
     }
 
+    /// 最近一次步骤文字（轮询兜底用）。
+    pub fn current_step(&self) -> String {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .current_step
+            .clone()
+    }
+
     /// `takeover.active` 当前状态（桌面壳恢复用）。
     pub fn is_active(&self) -> bool {
         self.inner
@@ -263,6 +275,10 @@ impl TakeoverGate {
         if label.is_empty() {
             return;
         }
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .current_step = label.clone();
         self.hub.publish(
             session_id,
             "takeover.step",

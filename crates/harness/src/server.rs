@@ -254,6 +254,9 @@ pub fn build_router(state: SharedState) -> Router {
         // OS 级桌面接管的确认框应答（takeover.rs）：allow=仅本轮，
         // remember=本轮 + 永久写入配置，deny=拒绝。
         .route("/takeover", post(takeover_answer))
+        // 接管状态查询：overlay 页的轮询兜底（隐藏窗口期间 SSE 可能被
+        // WebView2 节流挂起，光靠事件会漏，见 /overlay 的 pollState）。
+        .route("/takeover/state", get(takeover_state))
         .route("/config", get(get_config).patch(patch_config))
         // 内置提示词的默认模板：设置页「恢复默认」与首次打开编辑器都要它
         .route("/config/builtin-prompt", get(get_builtin_prompt))
@@ -754,6 +757,27 @@ async fn overlay_page() -> Response {
     })();
   }
   if (demoMode) { runDemo(); return; }
+
+  /* 轮询兜底：窗口在隐藏期间 WebView2 会节流后台页面的网络与定时器，
+     SSE 连接可能被挂起甚至断掉——那正是「第二次接管完全没有边缘光」的
+     高发场景。每 2 秒主动查一次服务端状态，与 SSE 互为补位（幂等，
+     重复收到同一状态不会产生副作用）。 */
+  async function pollState() {
+    try {
+      const r = await fetch('/api/takeover/state', {
+        headers: { 'X-Parable-Token': token }, cache: 'no-store'
+      });
+      if (!r.ok) return;
+      const st = await r.json();
+      if (st.active) {
+        if (!document.body.classList.contains('show-glow')) {
+          resetPill();
+        }
+        if (st.step) setText(st.step);
+      }
+    } catch (e) { /* 服务不可达：下轮再试 */ }
+  }
+  setInterval(pollState, 2000);
 
   async function connect() {
     try {
@@ -1276,6 +1300,29 @@ async fn takeover_answer(
     let gate = &state.agent.desktop.takeover;
     let ok = gate.answer(&r.call_id, &r.decision);
     Json(json!({"resolved": ok})).into_response()
+}
+
+/// GET /api/takeover/state — 当前接管状态（overlay 页轮询兜底用）。
+async fn takeover_state(State(state): State<SharedState>, headers: HeaderMap) -> Response {
+    if !check_auth(&headers, None, &state) {
+        return unauthorized();
+    }
+    let gate = &state.agent.desktop.takeover;
+    let active = gate.is_active();
+    // 轮询也算「在场证明」：窗口若被 hide() 掉了（上一轮收尾、WebView2
+    // 合成器失步），overlay 页自己是看不见的，页面内的类名再怎么设也没用。
+    // 这里把 active 重新发一遍 takeover.active，壳层收到就会 show()。
+    // 只在实际 active 时发，且是幂等的（壳层 show 一个已可见窗口无害）。
+    if active {
+        state
+            .hub
+            .publish("", "takeover.active", json!({"active": true}));
+    }
+    Json(json!({
+        "active": active,
+        "step": gate.current_step(),
+    }))
+    .into_response()
 }
 
 // ------------------------------------------------- attachments & pending

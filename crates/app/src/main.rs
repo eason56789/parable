@@ -418,10 +418,22 @@ fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
     match handle.get_webview_window("overlay") {
         Some(w) => {
             if active {
-                fit_overlay_to_monitor(&w);
+                // 先从屏幕外搬回主显示器（顺序：先 show 再定位，否则
+                // Windows 可能把窗口挪回可见区域前不重绘）。
                 let _ = w.show();
+                fit_overlay_to_monitor(&w);
+                let _ = w.set_always_on_top(true);
+                let _ = w.set_ignore_cursor_events(true);
+                let _ = w.set_focusable(false);
+                tracing::info!("overlay shown at {:?}", w.outer_position());
             } else {
-                let _ = w.hide();
+                // 不用 hide()：隐藏后的 WebView2 会被节流，页面里的轮询
+                // 定时器从 2s 掉到分钟级，下一轮接管恢复得极慢；而且
+                // hide→show 在部分显卡上不会重新触发合成，表现为「窗口
+                // 在但什么都不显示」。改成把窗口移到屏幕外 —— 对用户
+                // 不可见，但页面始终是「可见窗口」，不节流、合成正常。
+                let _ = w.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+                tracing::info!("overlay parked off-screen");
             }
         }
         None => {
@@ -464,8 +476,12 @@ fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
-        .visible(false)
         .shadow(false)
+        // 创建即为「可见」，但先停到屏幕外：visible(false) 的窗口在
+        // WebView2 里不会正常合成页面，show() 之后时常一片空白（这正是
+        // 「第二次接管没有边缘光」的根因）。停在屏幕外既能预热渲染管线，
+        // 又不会打扰用户。
+        .position(-32000.0, -32000.0)
         .data_directory(data_dir)
         .additional_browser_args(&args)
         .build()
@@ -476,8 +492,7 @@ fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
                 tracing::warn!("overlay set_ignore_cursor_events failed: {e}");
             }
             let _ = w.set_focusable(false);
-            fit_overlay_to_monitor(&w);
-            tracing::info!("takeover overlay window prebuilt (hidden)");
+            tracing::info!("takeover overlay window prebuilt off-screen");
         }
         Err(e) => tracing::error!("overlay window failed: {e}"),
     }
