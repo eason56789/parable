@@ -86,6 +86,12 @@ impl TakeoverGate {
             if g.granted.get(&ctx.session_id).map(|t| t == &ctx.turn_id)
                 == Some(true)
             {
+                drop(g);
+                // 已批准 ≠ 指示器一定亮着：`activate` 是幂等的「亮→暗」转变
+                // 才发事件，中途若因别的原因熄灭（上一轮 end_turn 收尾、
+                // 壳层窗口丢失），这里必须补亮一次 —— 硬要求是「任何一次
+                // desktop 操作期间都必须有边缘框」，不能因为走了快捷分支就跳过。
+                self.activate(&ctx.session_id);
                 return Ok(());
             }
         }
@@ -236,9 +242,12 @@ impl TakeoverGate {
     /// 前端 overlay 页收到 `takeover.step` 后做文字切换动画（旧字模糊左移、
     /// 新字从右侧进入），所以这里只做长度截断，不在这里拼长句。
     pub fn step(&self, session_id: &str, tool: &str, args: &serde_json::Value) {
-        // 只有接管真的亮着时才推（未批准/已结束的调用不该出现步骤横幅）。
+        // 兜底：step 是每次 desktop 调用的必经点（在 ensure 通过之后），
+        // 而「任何一次操作期间都必须有边缘框」是硬要求。若这里发现已熄，
+        // 补亮一次而不是静默跳过 —— 之前的实现直接 return，于是只要
+        // activate 因任何原因没走到，整个操作过程就完全没有指示器。
         if !self.is_active() {
-            return;
+            self.activate(session_id);
         }
         let given = args
             .get("summary")
@@ -505,13 +514,17 @@ mod tests {
         assert_eq!(short_tool_label("desktop_snapshot"), "读取屏幕");
     }
 
+    /// 语义已反转：step 不再「未激活就静默跳过」，而是**补亮后再推**。
+    /// 硬要求是「任何 desktop 操作期间都要有边缘框」，静默跳过会让
+    /// 指示器因任何意外熄灭而长期缺位。
     #[tokio::test]
-    async fn step_is_silent_before_takeover_is_active() {
+    async fn step_lights_indicator_and_pushes_label() {
         let (gate, mut rx) = gate_with_events();
-        // 未接管（未批准/预允许）：不发 step，避免未授权时出现步骤横幅。
         gate.step("sess-tk", "desktop_click", &json!({"summary": "点击"}));
+        assert!(gate.is_active(), "step must light the indicator");
         let got = drain(&mut rx);
-        assert!(got.is_empty(), "step must be ignored when inactive: {got:?}");
+        assert!(got.iter().any(|(k, _)| k == "takeover.active"), "got {got:?}");
+        assert!(got.iter().any(|(k, _)| k == "takeover.step"), "got {got:?}");
     }
 
     #[tokio::test]
@@ -532,6 +545,55 @@ mod tests {
         // 再次收尾不重复播（已经熄灭）。
         gate.announce_end("sess-tk", END_GRACE_SECS);
         assert!(drain(&mut rx).is_empty());
+    }
+
+    /// 硬要求：任何一次 desktop 操作期间都必须有边缘框。
+    /// 覆盖「走快捷分支时不点亮」的回归 —— 曾经 granted 命中就直接 return，
+    /// 指示器若是熄的就一直熄着。
+    #[tokio::test]
+    async fn granted_fast_path_still_lights_indicator() {
+        let mut cfg = Config::default();
+        cfg.desktop_takeover_allowed = true;
+        let (gate, mut rx) = gate_with_events();
+        let cfg = Arc::new(RwLock::new(cfg));
+        let ctx = test_ctx("c1", "t1", Some(cfg));
+        gate.ensure(&ctx).await.unwrap();
+        assert!(gate.is_active());
+        // 人为熄灭（模拟 end_turn 收尾后又来了同轮操作 / 壳层窗口丢失）
+        {
+            let mut g = gate.inner.lock().unwrap_or_else(|p| p.into_inner());
+            g.active = false;
+        }
+        let _ = drain(&mut rx);
+        // 同轮再次 ensure：命中「已批准」快捷分支，也必须重新点亮
+        gate.ensure(&ctx).await.unwrap();
+        assert!(gate.is_active(), "fast path must re-light the indicator");
+        let got = drain(&mut rx);
+        assert!(
+            got.iter().any(|(k, _)| k == "takeover.active"),
+            "re-activation must publish takeover.active: {got:?}"
+        );
+    }
+
+    /// step 是每次 desktop 调用的必经点：即使激活状态被意外清掉，
+    /// 也必须补亮而不是静默跳过。
+    #[tokio::test]
+    async fn step_relights_indicator_when_off() {
+        let mut cfg = Config::default();
+        cfg.desktop_takeover_allowed = true;
+        let (gate, mut rx) = gate_with_events();
+        let cfg = Arc::new(RwLock::new(cfg));
+        gate.ensure(&test_ctx("c1", "t1", Some(cfg))).await.unwrap();
+        {
+            let mut g = gate.inner.lock().unwrap_or_else(|p| p.into_inner());
+            g.active = false;
+        }
+        let _ = drain(&mut rx);
+        gate.step("sess-tk", "desktop_click", &json!({"summary": "点击"}));
+        assert!(gate.is_active(), "step must re-light the indicator");
+        let got = drain(&mut rx);
+        assert!(got.iter().any(|(k, _)| k == "takeover.active"), "got {got:?}");
+        assert!(got.iter().any(|(k, _)| k == "takeover.step"), "got {got:?}");
     }
 
     #[tokio::test]
