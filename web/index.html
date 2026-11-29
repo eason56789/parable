@@ -236,6 +236,10 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .ab p:empty{display:none}.ab ul{margin:0 0 .9em;padding-left:1.4em}.ab li{margin:.25em 0}
 .ab strong{font-weight:600}
 .ab code{font-family:var(--mono);font-size:.85em;background:var(--hov);border-radius:5px;padding:.1em .38em}
+/* 正文里的链接：淡化下划线，悬停加深 —— 与正文同色系，不跳出阅读节奏 */
+.ab a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 45%,transparent);
+  transition:border-color calc(.16s * var(--animd)),opacity calc(.16s * var(--animd))}
+.ab a:hover{border-bottom-color:var(--accent);opacity:.88}
 /* —— 块级 markdown —— */
 .ab h1,.ab h2,.ab h3,.ab h4{margin:.55em 0 .4em;font-weight:600;line-height:1.35}
 .ab h1{font-size:1.32em}.ab h2{font-size:1.18em}.ab h3{font-size:1.06em}.ab h4{font-size:1em}
@@ -5589,6 +5593,14 @@ async function inline(cur, text, sig, inst, sp0) {
   const an = S.stream && !inst;
   const wait = () => inst ? 0 : sleep(sp0 || S.speed);
   let word = null, inl = null, host = cur;
+  let linkLabel = null, linkUrl = null;
+  const mkA = (label, href) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = label;
+    a.rel = 'noopener';
+    return a;
+  };
   const mk = ch => {
     if (!an) {
       const l = cur.lastChild;
@@ -5601,6 +5613,40 @@ async function inline(cur, text, sig, inst, sp0) {
     return s;
   };
   for (let i = 0; i < text.length && !(sig && sig.stop); i++) {
+    // 链接：[文字](url)，三步收集；未闭合的在这里也当正文吐出。
+    if (linkLabel !== null) {
+      const ch = text[i];
+      if (ch === ']') { linkUrl = ''; continue; }
+      if (ch === '[' || ch === '\n') {
+        for (const c of '[' + linkLabel + ch) cur.append(mk(c));
+        linkLabel = null; linkUrl = null;
+        continue;
+      }
+      linkLabel += ch; continue;
+    }
+    if (linkUrl !== null) {
+      const ch = text[i];
+      if (linkUrl === '' && ch === '(') { continue; }
+      if (ch === ')') {
+        const href = (linkUrl || '').trim();
+        if (/^https?:\/\//i.test(href)) {
+          if (inl) { cur = host; inl = null; }
+          host.append(mkA(linkLabel || href, href));
+          cur = host;
+        } else {
+          for (const c of '[' + (linkLabel || '') + '](' + href + ')') cur.append(mk(c));
+        }
+        linkLabel = null; linkUrl = null;
+        continue;
+      }
+      if (ch === '\n') {
+        for (const c of '[' + (linkLabel || '') + '](' + linkUrl + '\n') cur.append(mk(c));
+        linkLabel = null; linkUrl = null;
+        continue;
+      }
+      linkUrl += ch; continue;
+    }
+    if (text[i] === '[') { linkLabel = ''; continue; }
     const tg = text.startsWith('**', i) ? 'strong' : text[i] === '`' ? 'code' : null;
     // Tolerate an unclosed marker: models often write `**标题` with no closing
     // `**`. Treat it as bold and let the newline (or end of text) close it,
@@ -5634,17 +5680,44 @@ async function inline(cur, text, sig, inst, sp0) {
     }
     if (ch.trim() && !inst) { await wait(); follow(); }
   }
+  // 收尾：仍未闭合的链接当正文吐出（避免正文缺一段）。
+  if (linkLabel !== null) {
+    for (const c of '[' + linkLabel + (linkUrl !== null ? '](' + linkUrl : '')) cur.append(mk(c));
+  }
 }
 
 /** Incremental *inline* writer: bold / code, carried across chunks. */
 function mkInline(host, ink, noanim) {
-  return { host, cur: host, ih: host, inl: null, word: null, pend: '', ink: ink || null, noanim: !!noanim };
+  return { host, cur: host, ih: host, inl: null, word: null, pend: '', ink: ink || null, noanim: !!noanim,
+           linkLabel: null, linkUrl: null };
 }
 function iwrite(st, text, sig) {
   // 界面统一性：流式正文里的 emoji 去掉
   let s = noEmoji(st.pend + text);
   st.pend = '';
   const an = S.stream && !S.animOff && !st.noanim && !PERF.slow;
+  // 链接状态机：Markdown `[文字](url)` 会被拆进多个 chunk，必须跨 chunk 记住
+  // 处于哪一段。linkState 用 'label' | 'url' | null 三态，避免用「可空字符串」
+  // 表达状态（undefined !== null 的坑会吞掉整段正文）。
+  if (st.linkState === undefined) st.linkState = null;
+  if (st.linkLabel === undefined) st.linkLabel = '';
+  if (st.linkUrl === undefined) st.linkUrl = '';
+  // 段落结束的清理由 iflush() 负责（那里会用 iwrite 自己把半截链接吐出来），
+  // 这里不要再碰 st.cur / mk —— 它们在本函数后半段才定义。
+  const mkA = (label, href) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = label;
+    a.rel = 'noopener';
+    // 点击由 document 上的委托统一处理（协议白名单 + linkTarget 路由）
+    return a;
+  };
+  const appendNode = node => {
+    if (st.inl) { st.cur = st.ih; st.inl = null; }
+    st.ih.append(node);
+    st.cur = st.ih;
+    st.word = null;
+  };
   const mk = ch => {
     // 动画预算用完（或已判慢）就直接拼文本节点：几千个带 blur 的 span
     // 同时播放会把渲染线程饿死，表现就是「整页定格、只有小球还在动」。
@@ -5663,6 +5736,50 @@ function iwrite(st, text, sig) {
     return e;
   };
   for (let i = 0; i < s.length && !(sig && sig.stop); i++) {
+    // ── 链接：[文字](url) ─────────────────────────────────────────
+    // linkState 三态跨 chunk 收集。未收全前一个字符都不输出，避免流式时
+    // 把半截 `[标题](https://…` 当正文显示。
+    if (st.linkState === 'label') {
+      const ch = s[i];
+      if (ch === ']') { st.linkState = 'url'; st.linkUrl = ''; continue; }
+      if (ch === '[' || ch === '\n') {
+        // 不是合法链接：已收集的内容当普通文字吐回去（含当前字符）。
+        for (const c of '[' + st.linkLabel + ch) st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
+      st.linkLabel += ch;
+      continue;
+    }
+    if (st.linkState === 'url') {
+      const ch = s[i];
+      // `]` 之后必须紧跟 `(` 才是 Markdown 链接；否则 `[xxx]` 只是普通方括号，
+      // 原样吐回去（含刚吃掉的 `]`，且不补 `(`）。
+      if (st.linkUrl === '') {
+        if (ch === '(') { st.linkUrl = '('; continue; }
+        for (const c of '[' + st.linkLabel + ']' + ch) st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
+      if (ch === ')') {
+        // url 以占位的 '(' 开头（见上），去掉它才是真正的地址。
+        const href = st.linkUrl.replace(/^\(/, '').trim();
+        const label = st.linkLabel || href;
+        if (/^https?:\/\//i.test(href)) appendNode(mkA(label, href));
+        else for (const c of '[' + label + '](' + href + ')') st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
+      if (ch === '\n') {
+        // url 里已含前导 '('，回退时不要重复拼接。
+        for (const c of '[' + st.linkLabel + ']' + st.linkUrl + '\n') st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
+      st.linkUrl += ch;
+      continue;
+    }
+    if (s[i] === '[') { st.linkState = 'label'; st.linkLabel = ''; continue; }
     const isBold = s.startsWith('**', i);
     const isCode = s[i] === '`';
     // A marker may straddle two chunks. Only a lone trailing `*` / `` ` `` is
@@ -5708,9 +5825,22 @@ function iwrite(st, text, sig) {
   }
 }
 function iflush(st) {
-  if (!st.pend) return;
+  // 段落收尾：先吐出没闭合的 pend 与半截链接，再做行尾空格修剪。
+  if (!st.pend && !st.linkState) return;
   const p = st.pend;
+  if (!p && !st.linkState) return;
   st.pend = '';
+  // 未闭合的链接（只收到 `[标题` 或 `[标题](http://…` 就断段）原样吐出，
+  // 否则这部分正文会永久丢失。直接写 DOM 而不是再调 iwrite —— 后者会重新
+  // 进入状态机，遇到 `[` 又当成新链接开头，死循环吞字。
+  if (st.linkState) {
+    const raw = '[' + st.linkLabel + (st.linkState === 'url' ? '](' + st.linkUrl : '');
+    st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+    if (st.inl) { st.cur = st.ih; st.inl = null; }
+    st.cur.append(document.createTextNode(raw));
+    st.word = null;
+  }
+  if (!p) return;
   iwrite(st, p + ' ', null);
   const n = st.cur.lastChild;
   if (n && n.nodeType === 3 && n.data.endsWith(' ')) n.data = n.data.slice(0, -1);
