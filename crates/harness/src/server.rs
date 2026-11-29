@@ -485,7 +485,15 @@ async fn overlay_page() -> Response {
      不外溢的话最贴屏幕边的一圈反而被模糊冲淡；外层 overflow:hidden
      把溢出部分裁在视口内。
      prefers-reduced-motion 时静止为静态彩虹边。 */
-  .glow{position:fixed;inset:0;opacity:.75;pointer-events:none;overflow:hidden}
+  /* 淡入淡出：.glow 的最终不透明度上限是 .75（四边叠加不突破），
+     显隐靠 body.show-glow 切换 —— 出现时 0→.75，消失时 .75→0。
+     用 opacity 而不是 display，才能真正看到渐变过程。 */
+  .glow{position:fixed;inset:0;opacity:0;pointer-events:none;overflow:hidden;
+    transition:opacity .45s ease}
+  body.show-glow .glow{opacity:.75}
+  /* 胶囊一起淡入淡出（进场稍慢一点点，先亮边再出字） */
+  .pill{opacity:0;transition:opacity .45s ease,width .5s cubic-bezier(.2,.8,.2,1)}
+  body.show-glow .pill{opacity:1}
   .edge{position:absolute;filter:blur(1.1vmin);
     will-change:background-position}
   .et,.eb{left:0;right:0;height:calc(15vmin + 2vmin);
@@ -541,8 +549,7 @@ async fn overlay_page() -> Response {
     box-shadow:0 8px 28px rgba(0,0,0,.42),
                inset 0 1px 0 rgba(255,255,255,.20),
                0 0 20px rgba(120,140,255,.16);
-    color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden;
-    transition:width .5s cubic-bezier(.2,.8,.2,1)}
+    color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden}
   /* 顶部高光：一条从左上到右上的白色渐隐细带，叠在边框内侧 */
   .pill::before{content:'';position:absolute;left:0;right:0;top:0;height:1px;
     background:linear-gradient(90deg,transparent,rgba(255,255,255,.55) 22%,rgba(255,255,255,.75) 50%,rgba(255,255,255,.55) 78%,transparent);
@@ -696,16 +703,21 @@ async fn overlay_page() -> Response {
     dots.style.display = 'none';
     setText('接管结束，' + Math.round((graceMs || 5000) / 1000) + 's 后退出');
     clearTimeout(doneTimer);
-    // 兜底：即使壳层的隐藏事件没到，也把窗口内容淡掉（页面内自处理）。
+    // 宽限期结束：先让边缘光与胶囊一起淡出，再把整页合成淡到 0（双保险：
+    // 即使壳层没来得及隐藏窗口，页面自己也会消失）。
     doneTimer = setTimeout(() => {
-      document.body.style.transition = 'opacity .3s';
-      document.body.style.opacity = '0';
-    }, (graceMs || 5000) + 200);
+      document.body.classList.remove('show-glow');   // 0.45s 淡出
+      setTimeout(() => {
+        document.body.style.transition = 'opacity .3s';
+        document.body.style.opacity = '0';
+      }, 450);
+    }, (graceMs || 5000));
   }
 
   function resetPill() {
     clearTimeout(doneTimer);
     document.body.style.opacity = '1';
+    document.body.classList.add('show-glow');   // 边缘光 + 胶囊淡入
     pill.classList.remove('done');
     dots.style.display = '';
   }
@@ -718,12 +730,14 @@ async fn overlay_page() -> Response {
     const tick = (fn, ms) => new Promise(r => setTimeout(() => { fn(); r(); }, ms));
     (async () => {
       for (;;) {
+        document.body.style.transition = '';
+        document.body.style.opacity = '1';
         resetPill();
         setText('Parable 正在接管你的电脑');
         await tick(() => {}, 1400);
         for (const s of steps) await tick(() => setText(s), 900);
         await tick(() => showDone(5000), 700);
-        await tick(() => {}, 5400);           // 等淡出走完
+        await tick(() => {}, 5600);           // 等倒计时 + 淡出走完
         document.body.style.opacity = '0';
         await tick(() => {                     // 清场，下一轮从零开始
           txt.style.width = '';
