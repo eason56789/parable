@@ -1580,13 +1580,13 @@ body.desktop #iv-close{top:calc(46px + 12px)}
   color:rgba(255,255,255,.8);font:13px/1.6 var(--sans);text-align:center}
 #iv.broken #iv-err{display:grid}
 /* markdown 正文里的图片：圆角、可点、加载时给骨架。
-   高度上限 420px：一张 827×1170 的截图按宽度铺满会把整屏占掉，聊天记录
-   被一张图截断得完全没法扫读；点开灯箱再看全尺寸。 */
-.mdimg{display:block;max-width:100%;max-height:420px;width:auto;height:auto;margin:0;
+   高度上限 300px（原 420）：一张 827×1170 的截图即使按比例收边也太占屏，
+   一段对话里夹两三张就完全没法扫读；点开灯箱再看全尺寸。 */
+.mdimg{display:block;max-width:100%;max-height:300px;width:auto;height:auto;margin:0;
   border-radius:10px;border:.5px solid var(--line);cursor:zoom-in;background:var(--hov)}
 .mdimg:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
 /* 包裹层用 inline-block（不是 inline-flex）：flex 容器会让子项的 max-height
-   在收缩计算里失效，420px 上限就白写了。inline-block 下子图按自身比例排布，
+   在收缩计算里失效，300px 上限就白写了。inline-block 下子图按自身比例排布，
    超宽时由 max-width:100% 收边，同行多图自然换行。 */
 .mdimgw{position:relative;display:inline-block;max-width:100%;margin:10px 8px 10px 0;
   vertical-align:top;line-height:0}
@@ -7036,13 +7036,42 @@ function compactToolRuns(ab) {
   const host = ab.closest ? ab.closest('.a') : null;
   if (host && host.classList.contains('folded')) return false;
   let changed = false;
+  // 先做一次「需要拆吗」的预检：只有当组里混进了边界节点（正文/思考块/问答卡）
+  // 才必须拆壳重排。此前无条件拆再装——即使结构本来正确，也会把卡片临时
+  // 移出文档树，导致 .ab 高度在一帧内塌陷又恢复，表现为「新增工具调用时
+  // 下方一片闪烁」。
+  const needSplit = [];
   for (const g of [...ab.children]) {
     if (!g.classList.contains('tgrp')) continue;
     const kids = [...g.querySelector('.tgrp-bin').children];
-    if (!kids.some(tgBoundary)) continue;
+    if (kids.some(tgBoundary)) needSplit.push(g);
+  }
+  for (const g of needSplit) {
+    const kids = [...g.querySelector('.tgrp-bin').children];
     for (const card of kids) ab.insertBefore(card, g);
     g.remove();
     changed = true;
+  }
+  // 拆过壳才需要重新分组。没拆壳时也可能有「裸卡片等待成组」（新插入的
+  // 工具卡还没被收进组），所以不能简单返回——只有确认结构已最优才跳过：
+  //   1) 不存在游离的非 boundary 卡片（全部已在组内或被边界隔开）
+  //   2) 所有 tgrp 都不为空
+  // 满足时直接返回，避免每次 MutationObserver 回调都重排 DOM（闪烁源）。
+  if (!changed) {
+    let needsWork = false;
+    for (const el of ab.children) {
+      if (el.classList.contains('tgrp')) {
+        const bin = el.querySelector('.tgrp-bin');
+        if (!bin || bin.children.length === 0) { needsWork = true; break; }
+        continue;
+      }
+      // 非组节点：如果它是工具卡（非 boundary），说明还没被收进组里
+      if (!tgBoundary(el)) { needsWork = true; break; }
+    }
+    if (!needsWork) {
+      for (const g of ab.children) if (g.classList.contains('tgrp')) tgPaint(g);
+      return false;
+    }
   }
   const runs = [];
   const pushCard = (card, g) => {
@@ -7862,7 +7891,7 @@ function fillToolCard(e, display, ok, title, animate) {
       const img = document.createElement('img');
       const dataUrl = 'data:' + safeMt + ';base64,' + b64;
       img.src = dataUrl;
-      img.style.cssText = 'display:block;width:100%;height:auto;max-height:420px;object-fit:contain;margin:0 auto;cursor:zoom-in';
+      img.style.cssText = 'display:block;width:100%;height:auto;max-height:300px;object-fit:contain;margin:0 auto;cursor:zoom-in';
       img.alt = 'screenshot';
       // 工具截图同样是图片，点开进灯箱（data URL 已是可直接加载的 URL，
       // 没有本地路径，所以菜单里只有「复制 / 下载 / 添加到聊天」）。
@@ -8173,6 +8202,9 @@ let thinkStart = 0;
 let curText = '';         // accumulated assistant text
 let toolEls = {};         // callId -> element
 let turnSawTool = false;  // 当前轮是否已经出现过工具调用：控制工具间思考是否显示
+// 当前轮是否已经出现过错误提示：turn.end 的空轮次兜底据此让位，
+// 不再追加「模型没有返回内容」把真实错误盖掉。
+let turnSawError = false;
 let turnT0 = 0;
 // run() 已经画好了用户气泡；定时任务 / 重试这些「非本端发起」的 turn 由
 // turn.start 事件补画。气泡只画一次。
@@ -8322,6 +8354,7 @@ function resetTurn() {
   // 回收上一会话挂起权限卡片的倒计时定时器（B-01）。
   clearPermTimers();
   curA = null;
+  turnSawError = false;
   curStream = null;
   curThinkEl = null;
   curText = '';
@@ -9033,10 +9066,15 @@ function dispatch(ev) {
             .then(() => attachChangeBar(a0, sid0, gen0, tid0))
             .catch(() => {});
         }
-        // 空轮次兜底：模型零产出且错误事件丢失（或还没带上后端修复）时，
-        // 气泡里什么都没有。补一行说明，别让用户对着一格空气猜。
+        // 空轮次兜底：模型零产出**且** error 事件也丢失时，气泡里什么都没有，
+        // 补一行说明，别让用户对着一格空气猜。
+        //
+        // 关键：只有真正「什么提示都没有」才补。此前只判断 textContent 为空，
+        // 而 error 事件已经把真实错误写进气泡（一条带 ⚠ 的红色段落）时，
+        // 这里仍会再追加一句「模型没有返回内容」——用户看到的是自相矛盾的
+        // 两句，且后一句把真正的错误原因盖住。所以额外排除已含错误提示的行。
         const abEmpty = curA.querySelector('.ab');
-        if (abEmpty && !abEmpty.textContent.trim() && !abEmpty.querySelector('.ec,.th')) {
+        if (abEmpty && !turnSawError && !abEmpty.textContent.trim() && !abEmpty.querySelector('.ec,.th')) {
           const p = document.createElement('p');
           p.style.opacity = '.55';
           p.textContent = S.lang === 'zh'
@@ -9078,6 +9116,7 @@ function dispatch(ev) {
       break;
 
     case 'error':
+      turnSawError = true;
       if (ev.message) {
         if (ev.fatal) {
           toast(ev.message);
