@@ -3616,6 +3616,15 @@ The `browser_*` tools drive a Chromium browser you control. Observe with `browse
 # Desktop use
 The `desktop_*` tools (Windows only) drive the real desktop outside the browser — real cursor, real keyboard, real windows. Observation mirrors the browser: `desktop_snapshot` returns the foreground window's UIA tree with `[rN]` refs plus a screenshot; act by ref or physical coordinates, and click a field before typing into it. Prefer `browser_*` for anything inside the controlled browser; narrate what you are about to do, since the user watches their own machine move. A failed ref means the screen changed — re-snapshot, never guess coordinates.
 
+## When asked to operate the computer, follow this order
+
+1. **Look at what is already running first.** Call `desktop_window action="list"` (and `desktop_snapshot` if you need to see the screen). If the target app already has a window — even backgrounded or minimized — just focus it and work inside it. Never launch a second instance of an app that is already running: two copies fight over the same data directory and the one you launched may fail silently.
+2. **Only if it is not running, find the installed program.** Use `desktop_app` — `action="list"` to browse, `action="search"` with a short name to fuzzy-match, then `action="open"` to launch it. This reads the Start Menu index directly, so prefer it over shell commands (`dir`, `where`, `start`, PowerShell): one call instead of several round-trips, and no console window flashing on the user's screen.
+3. **Verify it actually came up** with `desktop_window action="list"` (or a fresh `desktop_snapshot`). Launching is not the same as being ready — many apps take seconds to show a window. If it never appears, say so plainly rather than clicking blind coordinates.
+4. Then act with `desktop_snapshot` → `desktop_click` / `desktop_type`, re-snapshotting after each change.
+
+Do not use `browser_*` for this: it drives a separate bundled browser, not the user's apps. Also do not fall back to shell commands to enumerate programs when `desktop_app` can answer — the user can see every window that flashes on their screen.
+
 # Delegation
 For independent research or long-running parallel work, delegate to a child agent with `spawn_agent` — it runs with its own context and protects yours; collect results with `agent_wait` before answering, and don't duplicate work a subagent is already doing.
 
@@ -3940,6 +3949,27 @@ mod prompt_tests {
     /// 图片契约必须出现在系统提示词里——模型不知道这套机制时会写出
     /// 「我无法把图片插入聊天」这种自我怀疑（真实发生过），或者把图存了
     /// 却不引用。三条关键事实缺一不可。
+    /// 操作电脑的工作顺序必须写进提示词，且顺序是「先看运行中 → 再找已装」。
+    /// 这是用户明确要求的引导：不要一上来就启动新实例/扫盘。
+    #[test]
+    fn system_prompt_orders_running_before_installed() {
+        let p = BUILTIN_PROMPT_TEMPLATE;
+        let running = p.find("Look at what is already running first").expect("missing step 1");
+        let installed = p.find("find the installed program").expect("missing step 2");
+        let verify = p.find("Verify it actually came up").expect("missing step 3");
+        assert!(running < installed, "running-check must come before installed lookup");
+        assert!(installed < verify, "launch must be followed by verification");
+        // 必须点名具体工具，否则模型不知道该调什么
+        for tool in ["desktop_window", "desktop_app", "desktop_snapshot"] {
+            assert!(p.contains(tool), "prompt must mention {tool}");
+        }
+        // 明确禁止用 shell 枚举程序
+        assert!(
+            p.contains("do not fall back to shell commands"),
+            "prompt must discourage shell enumeration"
+        );
+    }
+
     #[test]
     fn system_prompt_states_image_contract() {
         let cfg = Config::default();
