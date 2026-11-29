@@ -20929,6 +20929,58 @@ if (window.__PARABLE_DESKTOP) {
   };
   addEventListener('resize', updMax);
   updMax();
+
+  /* ---- 触屏拖动窗口 ----
+     data-tauri-drag-region 由 wry 的原生监听实现，而它只处理鼠标按下
+     （Windows 上是 WM_LBUTTONDOWN）——触摸屏上手指按下根本不会触发，
+     所以「按住标题栏拖动」在触屏设备上完全没反应。
+
+     Tauri v2 暴露了 core:window:allow-start-dragging，可以在 JS 里主动
+     发起一次系统级拖动。这里补一层触摸/触控笔处理：
+       - 只认主指针（isPrimary）、且不是鼠标（pointerType === 'mouse'
+         交给原生拖拽，避免两套逻辑打架重复触发）；
+       - 命中 drag 区域（含 deep 子元素，但排除可交互控件）；
+       - 移动超过 6px 才判定为拖动，避免点按按钮时误触发；
+       - 一旦放行就调 startDragging()，由系统接管后续移动。 */
+  const DRAG_SEL = '[data-tauri-drag-region]';
+  const NO_DRAG = 'button,a,input,textarea,select,[role="button"],[contenteditable="true"]';
+  let touchDrag = null;
+
+  const inDragRegion = el => {
+    const region = el && el.closest && el.closest(DRAG_SEL);
+    if (!region) return null;
+    // 区域内的可交互控件不参与拖动（否则点不动工具栏按钮）
+    if (el.closest(NO_DRAG)) return null;
+    return region;
+  };
+
+  document.addEventListener('pointerdown', e => {
+    // 鼠标交给原生 drag-region；只接管触摸与触控笔
+    if (e.pointerType === 'mouse') return;
+    if (!e.isPrimary) return;
+    const region = inDragRegion(e.target);
+    if (!region) return;
+    touchDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+  }, { passive: true });
+
+  document.addEventListener('pointermove', e => {
+    if (!touchDrag || e.pointerId !== touchDrag.id) return;
+    if (touchDrag.moved) return;
+    const dx = e.clientX - touchDrag.x;
+    const dy = e.clientY - touchDrag.y;
+    if (Math.hypot(dx, dy) < 6) return;
+    touchDrag.moved = true;
+    // 由系统接管拖拽。调用后本次指针序列的后续事件不再需要。
+    try { window.__TAURI_INTERNALS__.invoke('plugin:window|start_dragging'); } catch (err) {}
+    touchDrag = null;
+  }, { passive: true });
+
+  const endTouchDrag = e => {
+    if (!touchDrag || (e && e.pointerId !== touchDrag.id)) return;
+    touchDrag = null;
+  };
+  document.addEventListener('pointerup', endTouchDrag, { passive: true });
+  document.addEventListener('pointercancel', endTouchDrag, { passive: true });
 }
 // 启动时静默检查更新（6 小时一次，只有前台标签页才发请求）。
 bootUpdateCheck();
