@@ -6737,11 +6737,15 @@ function setActs(a, on) {
 function fmtDur(ms) {
   const s = Math.max(1, Math.round(ms / 1000));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  if (h) {
-    // 超过一小时就不再报秒：服务运行时长会一直涨，秒位是噪音。
-    return t('dur_h').replace('{n}', h) + (m ? ' ' + t('dur_m').replace('{n}', m) : '');
-  }
-  return m ? t('dur_m').replace('{n}', m) + ' ' + t('dur_s').replace('{n}', r) : t('dur_s').replace('{n}', s);
+  // 一律输出到秒：「1 小时 5 分 3 秒」「5 分 3 秒」「3 秒」。
+  // 旧实现在满一小时后丢掉秒位（按「服务运行时长」的思路当噪音处理），
+  // 但轮次时长也走这个函数——用户会看到「已工作 1 小时 5 分」，无法判断
+  // 到底是 5 分 0 秒还是 5 分 59 秒。
+  const parts = [];
+  if (h) parts.push(t('dur_h').replace('{n}', h));
+  if (h || m) parts.push(t('dur_m').replace('{n}', m));
+  parts.push(t('dur_s').replace('{n}', h ? r : (m ? r : s)));
+  return parts.join(' ');
 }
 
 /** Byte size in a short human form (B / KB / MB). */
@@ -9108,8 +9112,16 @@ function fmtMs(ms) {
   if (ms < 1000) return ms + ' ' + t('u_ms');
   const s = ms / 1000;
   if (s < 60) return t('dur_s').replace('{n}', Math.round(s * 10) / 10);
-  const m = Math.floor(s / 60), r = Math.round(s % 60);
-  return t('dur_m').replace('{n}', m) + ' ' + t('dur_s').replace('{n}', r);
+  // 与 fmtDur 同一口径：时分秒都报，秒位永远不缺。
+  const total = Math.round(s);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const r = total % 60;
+  const parts = [];
+  if (h) parts.push(t('dur_h').replace('{n}', h));
+  if (h || m) parts.push(t('dur_m').replace('{n}', m));
+  parts.push(t('dur_s').replace('{n}', r));
+  return parts.join(' ');
 }
 
 function applyStatus(ev) {
