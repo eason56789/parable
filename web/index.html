@@ -230,7 +230,18 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .dens-airy .a{margin:20px 0 34px}
 .dens-compact .rc{padding-top:4px;padding-bottom:4px}
 .dens-airy .rc{padding-top:9px;padding-bottom:9px}
-.ab p{margin:0 0 .9em}
+.ab p{margin:0 0 .62em}
+/* 正文 ↔ 工具卡相邻处单独收紧：段落底部 .62em 叠上卡片自身留白后仍然发空，
+   这里把紧邻那一侧压到最小。只作用于相邻的一对，不改正文内部段落节奏。
+   - 段落后接卡片：卡片顶边距 → 1px
+   - 卡片后接段落：段落顶边距 → 0（段落下边距 .62em 保留，作为下一段的正常间隔） */
+/* 两侧都要压：只压卡片→段落一侧会得到「上看 8px、下看 1px」的不对称，
+   视觉上卡片明显偏下。段落底部在紧邻卡片时也必须收掉。 */
+@supports selector(p:has(+ *)){
+  .ab p:has(+ .ec),.ab p:has(+ .tgrp),.ab p:has(+ .th){margin-bottom:1px}
+}
+.ab p + .ec,.ab p + .tgrp,.ab p + .th{margin-top:1px}
+.ab .ec + p,.ab .tgrp + p,.ab .th + p{margin-top:1px}
 /* 正文最后一段/空段不要再往下顶，否则操作条离正文会空出一大块 */
 .ab>:last-child{margin-bottom:0}
 .ab p:empty{display:none}.ab ul{margin:0 0 .9em;padding-left:1.4em}.ab li{margin:.25em 0}
@@ -976,7 +987,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .rd{display:flex;align-items:center;gap:6px;font:13px var(--sans);color:var(--fg2);margin:0 0 8px}.rd svg{width:14px;height:14px;color:#5a8f5a;flex:none}.rd b{font-weight:500;color:var(--fg)}
 
 /* —— 文档轻量行 —— */
-.ec{display:flex;flex-direction:column;margin:2px 0;font:14px/1.5 var(--sans);width:100%}
+.ec{display:flex;flex-direction:column;margin:1px 0;font:14px/1.5 var(--sans);width:100%}
 /* 单卡组：组头已经写了「已运行命令 / 正在运行命令 + 意图」，卡片自己那行
    完全重复（用户原话：「删掉中间那一层，只要最外层和调用详情」）。
    这里把卡片头收掉，展开态直接露出调用详情。 */
