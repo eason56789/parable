@@ -6596,23 +6596,37 @@ function foldTurnProcess(a) {
     while (inner.firstChild) ab.insertBefore(inner.firstChild, old);
     old.remove();
   }
+  // 折叠**只在连续的「文字之前的前缀过程块」上做**，且不改变正文与
+  // 过程的相对顺序。
+  //
+  // 旧实现把所有 th/ec/tgrp 收集起来、整体挪到「最后一个过程节点之后
+  // 那个位置」，于是流式时看到的
+  //     文字A · 工具1 · 文字B · 工具2 · 文字C
+  // 被压成
+  //     工具1 工具2 · 文字A 文字B 文字C
+  // ——用户看到的就是「终止之后所有文字聚到一起、跑到工具调用后面」。
+  //
+  // 新做法：从头扫，只有「从第一个子节点起连续是过程节点」的这一段
+  // 才收进折叠壳；一遇到正文就停。后面的过程节点保持原位不动。
   const kids = [...ab.children];
-  let lastProc = -1;
-  kids.forEach((k, i) => {
-    const c = k.classList;
-    if (c.contains('th') || c.contains('ec') || c.contains('tgrp')) lastProc = i;
-  });
-  let hideTo = lastProc;
-  if (lastProc >= kids.length - 1) hideTo = lastProc - 1; // 尾部无消息：留最后一个过程节点
-  if (hideTo < 0) return 0;
+  let cut = 0;
+  while (cut < kids.length) {
+    const c = kids[cut].classList;
+    if (!(c.contains('th') || c.contains('ec') || c.contains('tgrp') || c.contains('chgbar'))) break;
+    cut++;
+  }
+  // 整段都是过程（末尾没有正文）：留最后一个节点在外面，避免折叠壳里
+  // 空无一物、或把最新一步也藏起来。
+  if (cut >= kids.length && cut > 0) cut = kids.length - 1;
+  if (cut <= 0) return 0;
   const wrap = document.createElement('div');
   wrap.className = 'tfold';
   wrap.append(document.createElement('div'));
   const inner = wrap.firstElementChild;
-  ab.insertBefore(wrap, kids[hideTo + 1] || null);
-  for (let i = 0; i <= hideTo; i++) inner.append(kids[i]);
+  ab.insertBefore(wrap, kids[0]);
+  for (let i = 0; i < cut; i++) inner.append(kids[i]);
   a.classList.add('folded');
-  return hideTo + 1;
+  return cut;
 }
 
 /** 停止计时并定格为最终用时；ms 缺省时用本地计时。顺手折叠过程。 */
