@@ -1024,13 +1024,13 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   -webkit-background-clip:text;background-clip:text;
   -webkit-text-fill-color:transparent;color:transparent;
   /* 走光一个来回 2s：之前 1.05s 偏急促，扫得太频繁反而分散注意。 */
-  animation:ecmd-lsw calc(2s * var(--animd-keep)) linear infinite}
+  animation:ecmd-lsw 2s linear infinite}
 @keyframes ecmd-lsw{from{background-position:130% 0}to{background-position:-130% 0}}
 .ecmd .ecmd-st{display:inline-flex;align-items:center;gap:5px;flex:none;color:var(--fg2);font:11.5px var(--sans);padding-left:2px}
 .ecmd .ecmd-st i{width:4px;height:4px;border-radius:50%;background:var(--accent);opacity:.85;flex:none;
-  animation:ecmd-dot calc(1.2s * var(--animd-keep)) ease-in-out infinite}
-.ecmd .ecmd-st i:nth-child(2){animation-delay:calc(.18s * var(--animd-keep))}
-.ecmd .ecmd-st i:nth-child(3){animation-delay:calc(.36s * var(--animd-keep))}
+  animation:ecmd-dot 1.2s ease-in-out infinite}
+.ecmd .ecmd-st i:nth-child(2){animation-delay:.18s}
+.ecmd .ecmd-st i:nth-child(3){animation-delay:.36s}
 @keyframes ecmd-dot{0%,100%{opacity:.22;transform:translateY(0)}45%{opacity:1;transform:translateY(-2px)}}
 /* odometer 数字：::after 用 attr(data-v) 隐形撑宽，.rv 绝对定位做上下滚动 */
 .rolln{display:inline-block;position:relative;overflow:hidden;height:1.15em;min-width:1ch;vertical-align:baseline}
@@ -1049,7 +1049,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   background:linear-gradient(90deg,var(--ag-strong) 0%,var(--ag-strong) 34%,var(--ag-soft) 50%,var(--ag-strong) 66%,var(--ag-strong) 100%);
   background-size:300% 100%;background-repeat:no-repeat;color:transparent;-webkit-text-fill-color:transparent;
   -webkit-background-clip:text;background-clip:text;
-  animation:ag-flow calc(4s * var(--animd)) linear infinite}
+  animation:ag-flow 4s linear infinite}
 .agtext-subtle{--ag-strong:var(--fg2);--ag-soft:color-mix(in srgb,var(--fg2) 18%,transparent)}
 @keyframes ag-flow{0%{background-position:100% 0}50%{background-position:0 0}to{background-position:100% 0}}
 .ech{margin-left:auto;color:var(--fg2);display:grid;place-items:center;transition:color calc(.25s * var(--animd));padding-right:2px}
@@ -6872,13 +6872,12 @@ let shimTimer = 0;
 
 function shimTick() {
   const sec = (performance.now() - SHIM_T0) / 1000;
-  // 走光读的是 --animd-keep：它是「总开关关闭也保留」的家族乘数，
-  // 永不为 0（速率下限 0.25×），所以不存在除零。
-  // 曾读 --animd —— 总开关一开它就是 0，走光会跟着死，与需求相悖。
-  const d = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd-keep'));
-  if (!(d > 0)) return 0;
+  // 走光周期恒定，**不乘 --animd / --animd-keep**：
+  // 那个设置调的是「过渡与逐字动画」的全局速率，用户明确要求走光不受影响
+  //（走光是「正在运行」的状态指示，节奏被调快/调慢都会让人误判进度）。
+  // 总开关关闭时也照常走光 —— 与 tool/thinking 展开动画同属保留项。
   // 0 → 1 的线性相位；对应 ZCode 的 backgroundPosition 100% center → 0% center。
-  const phase = (sec / (SHIM_P * d)) % 1;
+  const phase = (sec / SHIM_P) % 1;
   const pos = (100 - phase * 100).toFixed(2) + '% center, 0 0';
   const nodes = document.querySelectorAll('.shim');
   for (const el of nodes) {
