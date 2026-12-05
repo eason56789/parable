@@ -52,44 +52,24 @@ pub fn resolve_within(workspace: &Path, raw: &str) -> Result<PathBuf, HarnessErr
     // PATH-4 / PATH-5：ADS 冒号、尾点尾空格、Windows 保留名在入口分量上拒绝。
     validate_normalized(&normalized)?;
 
+    // PATH-10（fail-closed）：根目录真实路径必须可解析。旧实现把
+    // `workspace.canonicalize().ok()` 的结果当成「要不要做链接复核」的开关，
+    // 根在那一刻 canonicalize 失败（权限、路径被占用、网络盘抖动、根尚未
+    // 创建、根上有损坏重解析点）就整段跳过复核，只剩纯词汇判定——越界
+    // 符号链接 / junction 由此通过。现在根不可解析时明确拒绝，不再静默放行。
+    let ws_real = resolve_root_real(workspace, "工作区根目录")?;
     // 从完整路径向上找最长已存在前缀,canonicalize 后校验仍在工作区内。
     // 只检查最终路径会漏掉中间目录里的 symlink/junction——最终分量还不存在
     // 时 canonicalize 会失败,逃逸就藏在这个盲区里。逐级上探(用
     // symlink_metadata,不跟随链接)能拦住任何已存在中间分量的链接逃逸,
-    // 包括目标不可达的悬空链接。
-    let ws_real = workspace.canonicalize().ok();
-    if ws_real.is_some() {
-        let mut probe = normalized.clone();
-        loop {
-            match std::fs::symlink_metadata(&probe) {
-                Ok(_) => {
-                    match probe.canonicalize() {
-                        Ok(real) => {
-                            if let Some(ws_r) = &ws_real {
-                                if !real.starts_with(ws_r) {
-                                    return Err(HarnessError::Tool(format!(
-                                        "path {raw} escapes the workspace through a symlink or junction"
-                                    )));
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            // 已存在分量是链接且目标不可达:无法证明它在工作区内,拒绝
-                            return Err(HarnessError::Tool(format!(
-                                "path {raw} contains an unresolvable symlink escaping the workspace"
-                            )));
-                        }
-                    }
-                    break; // 最长已存在前缀检查完毕
-                }
-                Err(_) => {
-                    if !probe.pop() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    // 包括目标不可达的悬空链接。候选整条路径尚不存在(新建文件)时上探到
+    // 根仍无已存在分量,直接放行——「不存在」不按「不可解析」处理。
+    check_symlink_against_root(
+        &ws_real,
+        &normalized,
+        &format!("path {raw} escapes the workspace through a symlink or junction"),
+        &format!("path {raw} contains an unresolvable symlink escaping the workspace"),
+    )?;
     Ok(normalized)
 }
 
@@ -117,34 +97,15 @@ pub fn resolve_within_roots(
                 if !crate::permission::lexical_inside(&root_norm, &normalized) {
                     continue;
                 }
-                let root_real = root.canonicalize().ok();
-                if let Some(root_r) = &root_real {
-                    let mut probe = normalized.clone();
-                    loop {
-                        match std::fs::symlink_metadata(&probe) {
-                            Ok(_) => match probe.canonicalize() {
-                                Ok(real) => {
-                                    if !real.starts_with(root_r) {
-                                        return Err(HarnessError::Tool(format!(
-                                            "path {raw} escapes an added directory through a symlink or junction"
-                                        )));
-                                    }
-                                    break;
-                                }
-                                Err(_) => {
-                                    return Err(HarnessError::Tool(format!(
-                                        "path {raw} contains an unresolvable symlink escaping an added directory"
-                                    )));
-                                }
-                            },
-                            Err(_) => {
-                                if !probe.pop() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
+                // PATH-10（fail-closed）：追加目录同样必须可解析；解析失败
+                // 不再跳过链接复核直接放行。
+                let root_real = resolve_root_real(root, "追加目录")?;
+                check_symlink_against_root(
+                    &root_real,
+                    &normalized,
+                    &format!("path {raw} escapes an added directory through a symlink or junction"),
+                    &format!("path {raw} contains an unresolvable symlink escaping an added directory"),
+                )?;
                 return Ok(normalized);
             }
             Err(ws_err)
@@ -196,6 +157,69 @@ fn validate_normalized(p: &Path) -> Result<(), HarnessError> {
     for comp in p.components() {
         if let std::path::Component::Normal(c) = comp {
             validate_normal_component(c)?;
+        }
+    }
+    Ok(())
+}
+
+/// PATH-10：解析根目录的真实路径（fail-closed）。
+///
+/// 先对 `root` 本身做 `canonicalize`；失败时逐级上探最长已存在前缀。只有
+/// root 自身真实存在且可解析，才返回其 canonicalize 结果作为包含判定的
+/// 基准。root 尚未落盘、被移走、路径上有损坏重解析点，或因权限 / 占用 /
+/// 网络盘抖动无法解析时，按安全默认拒绝，不再静默跳过链接复核。
+fn resolve_root_real(root: &Path, label: &str) -> Result<PathBuf, HarnessError> {
+    let unresolvable = || {
+        HarnessError::Tool(format!(
+            "{label}无法解析，已按安全默认拒绝该路径"
+        ))
+    };
+    if let Ok(real) = root.canonicalize() {
+        return Ok(real);
+    }
+    let mut probe = root.to_path_buf();
+    while std::fs::symlink_metadata(&probe).is_err() {
+        if !probe.pop() {
+            return Err(unresolvable());
+        }
+    }
+    // 最长已存在前缀严格高于 root：root 本身不存在（尚未创建 / 已被移走）。
+    if probe != root {
+        return Err(unresolvable());
+    }
+    probe.canonicalize().map_err(|_| unresolvable())
+}
+
+/// PATH-10：以 `root_real` 为基准，对候选路径逐级上探最长已存在前缀做
+/// 符号链接 / junction 复核（与 `git.rs::check_within` 同一口径）。
+///
+/// - 候选整条路径都不存在（新建文件）→ 放行；不把「不存在」当成「不可解析」；
+/// - 已存在前缀 canonicalize 后落在 `root_real` 内 → 放行；
+/// - 已存在分量是无法跟随的链接（悬空 / 损坏重解析点）→ 拒绝；
+/// - 真实落点越出 `root_real` → 拒绝。
+fn check_symlink_against_root(
+    root_real: &Path,
+    normalized: &Path,
+    escape_msg: &str,
+    dangling_msg: &str,
+) -> Result<(), HarnessError> {
+    let mut probe = normalized.to_path_buf();
+    loop {
+        match std::fs::symlink_metadata(&probe) {
+            Ok(_) => {
+                let real = probe
+                    .canonicalize()
+                    .map_err(|_| HarnessError::Tool(dangling_msg.into()))?;
+                if !real.starts_with(root_real) {
+                    return Err(HarnessError::Tool(escape_msg.into()));
+                }
+                break; // 最长已存在前缀检查完毕
+            }
+            Err(_) => {
+                if !probe.pop() {
+                    break;
+                }
+            }
         }
     }
     Ok(())
@@ -717,6 +741,44 @@ mod tests {
         assert!(resolve_within_roots(&ws, &roots, &in_other.to_string_lossy()).is_err());
         // 相对路径仍锚定工作区，不能借追加目录逃逸。
         assert!(resolve_within_roots(&ws, &roots, "../escape.txt").is_err());
+    }
+
+    #[test]
+    fn rejects_when_root_unresolvable_fail_closed() {
+        // PATH-10：根目录不存在 / 无法解析时必须 fail-closed 返回 Err，
+        // 不能因根 canonicalize 失败而整段跳过链接复核、按纯词汇判定放行。
+        let missing = std::env::temp_dir().join(format!(
+            "parable-test-missing-root-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&missing);
+        assert!(resolve_within(&missing, "new-file.txt").is_err());
+        assert!(resolve_within_roots(&missing, &[], "new-file.txt").is_err());
+    }
+
+    #[test]
+    fn new_file_allowed_and_outside_rejected_regression() {
+        // 回归：正常根下，根内尚不存在的新文件仍放行（不存在 ≠ 不可解析），
+        // 词汇越界路径仍被拒。
+        let ws = std::env::temp_dir().join(format!(
+            "parable-test-regression-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "parable-test-regression-outside-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(resolve_within(&ws, "ok.txt").is_ok());
+        assert!(resolve_within(&ws, "brand-new/nested/file.txt").is_ok());
+        assert!(resolve_within(&ws, "../outside.txt").is_err());
+        let in_other = outside.join("f.txt");
+        assert!(resolve_within_roots(&ws, &[], &in_other.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]
