@@ -146,7 +146,12 @@ impl CookieJar {
 
     pub fn save(&self) -> std::io::Result<()> {
         let body = serde_json::to_vec_pretty(self).unwrap_or_default();
-        crate::atomic_write(&jar_path(), &body)
+        let p = jar_path();
+        crate::atomic_write(&p, &body)?;
+        // jar 里是明文 cookie 登录态，机密等级等同 config.toml 的 key：
+        // 落盘后套用同一套 ACL 收紧（Unix 0o600 / Windows icacls 仅当前用户）。
+        crate::config::restrict_config_acl(&p);
+        Ok(())
     }
 
     /// Merge `incoming` over the jar (same domain+path+name wins), then prune

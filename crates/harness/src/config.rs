@@ -867,7 +867,7 @@ pub fn read_credentials_for(path: &Path) -> Option<String> {
 /// 收紧 config 文件的访问权限（内含 API key / search key）。
 /// Unix：0o600；Windows：尽力 `icacls /inheritance:r /grant:r` 仅保留当前用户。
 /// 失败只告警，不阻塞保存。
-fn restrict_config_acl(p: &Path) {
+pub(crate) fn restrict_config_acl(p: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
