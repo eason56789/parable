@@ -542,6 +542,7 @@ impl SessionStore {
         let s = cache
             .get_mut(id)
             .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        let prev_updated_at = s.meta.updated_at;
         s.messages.push(msg);
         s.meta.updated_at = crate::event::now_ms();
         // 持锁落盘：不提前 drop(cache)，把「读-改-写-落盘」整段放进同一把
@@ -551,7 +552,13 @@ impl SessionStore {
         // insert_pending 一致；调用方 agent.rs 按 saved.is_ok() 决定是否
         // 发 step.persisted，落盘失败不发事件。
         let snapshot = s.clone();
-        self.persist(&snapshot).await?;
+        if let Err(e) = self.persist(&snapshot).await {
+            // 落盘失败：回滚刚 push 进缓存的条目与 updated_at，避免脏缓存
+            // 在下次写盘时把这条孤儿消息带回磁盘（CONC-3）。
+            s.messages.pop();
+            s.meta.updated_at = prev_updated_at;
+            return Err(e);
+        }
         Ok(())
     }
 
@@ -1647,6 +1654,45 @@ mod tests {
         };
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CONC-3 回归：`append_message` 落盘失败时，刚 push 进缓存的条目必须回滚，
+    /// 不能留下脏缓存——否则下次写盘会把这条孤儿消息带回磁盘。
+    #[tokio::test]
+    async fn append_message_persist_failure_rolls_back_cache() {
+        let dir = std::env::temp_dir().join("parable-test-append-rollback");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 用一个普通文件充当 store 根：persist 内 `create_dir_all` 必然失败，
+        // 以此跨平台确定性注入落盘错误（不依赖只读权限位）。
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let store = SessionStore::with_root(blocker);
+
+        let created = store.create(".", "rollback-stub").await;
+        let sid = created.meta.id.clone();
+        // 注入失败前缓存里没有消息。
+        assert_eq!(store.load(&sid).await.unwrap().messages.len(), 0);
+
+        let msg = StoredMessage {
+            role: "user".into(),
+            parts: serde_json::json!({"User": [{"Text": "rollback me"}]}),
+            displays: Vec::new(),
+            turn: String::new(),
+            hidden: false,
+            created_at: 1,
+        };
+        let err = store.append_message(&sid, msg).await;
+        assert!(err.is_err(), "persist 失败必须返回 Err");
+
+        // 回滚后缓存条数不得增长。
+        let back = store.load(&sid).await.unwrap();
+        assert_eq!(
+            back.messages.len(),
+            0,
+            "落盘失败后刚 push 的缓存条目必须回滚"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

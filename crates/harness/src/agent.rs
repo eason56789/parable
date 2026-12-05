@@ -641,7 +641,8 @@ impl AgentRuntime {
             }
             let parts = vec![UserPart::Text(item.text.clone())];
             history.push(Msg::User(parts.clone()));
-            self.store
+            if let Err(e) = self
+                .store
                 .append_message(
                     session_id,
                     StoredMessage {
@@ -654,7 +655,16 @@ impl AgentRuntime {
                     },
                 )
                 .await
-                .ok();
+            {
+                // 落盘失败不中断本轮（继续跑），但记日志并上抛 persist.error，
+                // 前端可据此提示历史未持久化（CONC-3）。
+                tracing::warn!("session {session_id}: steer 消息落盘失败: {e}");
+                self.hub.publish(
+                    session_id,
+                    "persist.error",
+                    json!({"turnId": turn_id, "role": "user", "error": e.to_string()}),
+                );
+            }
             self.hub.publish(
                 session_id,
                 "steer.drained",
@@ -1020,7 +1030,9 @@ impl AgentRuntime {
                 g.status = "paused".into();
                 g.last_reason = "用户中断了上一轮".into();
                 g.updated_at = crate::event::now_ms();
-                let _ = self.store.set_goal(session_id, Some(g)).await;
+                if let Err(e) = self.store.set_goal(session_id, Some(g)).await {
+                    tracing::warn!("session {session_id}: goal 中断暂停落盘失败: {e}");
+                }
                 self.hub.publish(
                     session_id,
                     "goal",
@@ -1056,7 +1068,9 @@ impl AgentRuntime {
         g.updated_at = crate::event::now_ms();
         if g.stalls >= 3 {
             g.status = "paused".into();
-            let _ = self.store.set_goal(session_id, Some(g)).await;
+            if let Err(e) = self.store.set_goal(session_id, Some(g)).await {
+                tracing::warn!("session {session_id}: goal 停滞暂停落盘失败: {e}");
+            }
             self.hub.publish(
                 session_id,
                 "goal",
@@ -1068,7 +1082,9 @@ impl AgentRuntime {
         let max = g.max_rounds;
         let objective = g.objective.clone();
         let g_snapshot = g.clone();
-        let _ = self.store.set_goal(session_id, Some(g)).await;
+        if let Err(e) = self.store.set_goal(session_id, Some(g)).await {
+            tracing::warn!("session {session_id}: goal 续跑状态落盘失败: {e}");
+        }
         self.hub.publish(
             session_id,
             "goal",
@@ -1110,7 +1126,9 @@ impl AgentRuntime {
         g.status = status.into();
         g.last_reason = reason.into();
         g.updated_at = crate::event::now_ms();
-        let _ = self.store.set_goal(session_id, Some(g)).await;
+        if let Err(e) = self.store.set_goal(session_id, Some(g)).await {
+            tracing::warn!("session {session_id}: goal 状态落盘失败: {e}");
+        }
         self.hub.publish(
             session_id,
             "goal",
@@ -1541,7 +1559,8 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         if !user_parts.is_empty() {
             // Persist the user's own words too — without this a restored session
             // has tool results but no question that prompted them.
-            self.store
+            if let Err(e) = self
+                .store
                 .append_message(session_id, StoredMessage {
                     role: "user".into(),
                     parts: serde_json::to_value(&Msg::User(user_parts.clone()))
@@ -1552,7 +1571,14 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                     created_at: crate::event::now_ms(),
                 })
                 .await
-                .ok();
+            {
+                tracing::warn!("session {session_id}: 用户消息落盘失败: {e}");
+                self.hub.publish(
+                    session_id,
+                    "persist.error",
+                    json!({"turnId": turn_id, "role": "user", "error": e.to_string()}),
+                );
+            }
             history.push(Msg::User(user_parts));
         }
 
@@ -1717,11 +1743,20 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         created_at: crate::event::now_ms(),
                     })
                     .await;
-                if saved.is_ok() {
-                    self.hub.publish(session_id, "step.persisted",
-                        json!({"turnId": turn_id, "role": "assistant"}));
+                match saved {
+                    Ok(()) => {
+                        self.hub.publish(session_id, "step.persisted",
+                            json!({"turnId": turn_id, "role": "assistant"}));
+                    }
+                    Err(e) => {
+                        tracing::warn!("session {session_id}: 助手消息落盘失败: {e}");
+                        self.hub.publish(
+                            session_id,
+                            "persist.error",
+                            json!({"turnId": turn_id, "role": "assistant", "error": e.to_string()}),
+                        );
+                    }
                 }
-                saved.ok();
                 break 'turn Ok("max_steps".to_string());
             }
             // Steering is injected only at this boundary: the previous model
@@ -2162,14 +2197,23 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         created_at: crate::event::now_ms(),
                     })
                     .await;
-                if saved.is_ok() {
-                    // 这一步的 thinking / tool_use / text 已经落库：前端必须
-                    // 丢掉对应的流事件缓冲，否则切走再切回来会「存储重画一遍
-                    // + 影子事件再重放一遍」，同一张思考/工具卡出现两份。
-                    self.hub.publish(session_id, "step.persisted",
-                        json!({"turnId": turn_id, "role": "assistant"}));
+                match saved {
+                    Ok(()) => {
+                        // 这一步的 thinking / tool_use / text 已经落库：前端必须
+                        // 丢掉对应的流事件缓冲，否则切走再切回来会「存储重画一遍
+                        // + 影子事件再重放一遍」，同一张思考/工具卡出现两份。
+                        self.hub.publish(session_id, "step.persisted",
+                            json!({"turnId": turn_id, "role": "assistant"}));
+                    }
+                    Err(e) => {
+                        tracing::warn!("session {session_id}: 助手消息落盘失败: {e}");
+                        self.hub.publish(
+                            session_id,
+                            "persist.error",
+                            json!({"turnId": turn_id, "role": "assistant", "error": e.to_string()}),
+                        );
+                    }
                 }
-                saved.ok();
             } else if !cancelled && stream_err.is_none() {
                 // 模型整步零产出（上游偶发 200 + 空 SSE / 错误 baseURL 返回的
                 // 空壳响应）：文本/思考/工具调用全空。ZCode 同款语义——这不是
@@ -2276,11 +2320,20 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                             created_at: crate::event::now_ms(),
                         })
                         .await;
-                    if saved.is_ok() {
-                        self.hub.publish(session_id, "step.persisted",
-                            json!({"turnId": turn_id, "role": "user"}));
+                    match saved {
+                        Ok(()) => {
+                            self.hub.publish(session_id, "step.persisted",
+                                json!({"turnId": turn_id, "role": "user"}));
+                        }
+                        Err(e) => {
+                            tracing::warn!("session {session_id}: 工具结果落盘失败: {e}");
+                            self.hub.publish(
+                                session_id,
+                                "persist.error",
+                                json!({"turnId": turn_id, "role": "user", "error": e.to_string()}),
+                            );
+                        }
                     }
-                    saved.ok();
                 }
                 break 'turn Ok("cancelled".to_string());
             }
@@ -2499,11 +2552,20 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         created_at: crate::event::now_ms(),
                     })
                     .await;
-                if saved.is_ok() {
-                    self.hub.publish(session_id, "step.persisted",
-                        json!({"turnId": turn_id, "role": "user"}));
+                match saved {
+                    Ok(()) => {
+                        self.hub.publish(session_id, "step.persisted",
+                            json!({"turnId": turn_id, "role": "user"}));
+                    }
+                    Err(e) => {
+                        tracing::warn!("session {session_id}: 工具结果落盘失败: {e}");
+                        self.hub.publish(
+                            session_id,
+                            "persist.error",
+                            json!({"turnId": turn_id, "role": "user", "error": e.to_string()}),
+                        );
+                    }
                 }
-                saved.ok();
             }
             }
         }; // 'turn
@@ -2620,14 +2682,17 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         // 侧栏会话状态小球按最近一轮结局上色：失败红 / 完成蓝。
         {
             let outcome = if stop_reason == "error" { "failed" } else { "ok" };
-            let _ = self
+            if let Err(e) = self
                 .store
                 .update_meta(session_id, |m| {
                     m.outcome = outcome.to_string();
                     // 状态变化置起「未读」小球；进会话时由前端 PATCH 消费。
                     m.dot = true;
                 })
-                .await;
+                .await
+            {
+                tracing::warn!("session {session_id}: 会话结局元数据落盘失败: {e}");
+            }
         }
         // 用量日志：一轮一条记录，供「使用统计」页按天/按模型聚合。
         if let Some(j) = &self.usage {

@@ -501,7 +501,7 @@ impl SubagentService {
                     crate::provider::Msg::Assistant(_) => "assistant",
                     crate::provider::Msg::User(_) => "user",
                 };
-                store
+                if let Err(e) = store
                     .append_message(
                         &child_session,
                         crate::session::StoredMessage {
@@ -514,7 +514,15 @@ impl SubagentService {
                         },
                     )
                     .await
-                    .ok();
+                {
+                    // 种子历史落盘失败：不中断子代理启动，记日志并上抛事件（CONC-3）。
+                    tracing::warn!("session {child_session}: 种子历史落盘失败: {e}");
+                    self.hub.publish(
+                        &child_session,
+                        "persist.error",
+                        json!({"role": role, "error": e.to_string()}),
+                    );
+                }
             }
         }
 

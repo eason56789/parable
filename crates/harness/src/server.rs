@@ -2645,7 +2645,9 @@ async fn post_goal(
     match act {
         "show" => {}
         "clear" => {
-            let _ = state.store.set_goal(&id, None).await;
+            if let Err(e) = state.store.set_goal(&id, None).await {
+                tracing::warn!("session {id}: goal 清除落盘失败: {e}");
+            }
         }
         "pause" | "resume" => {
             match state.store.get_goal(&id).await {
@@ -2655,7 +2657,9 @@ async fn post_goal(
                         g.stalls = 0;
                     }
                     g.updated_at = crate::event::now_ms();
-                    let _ = state.store.set_goal(&id, Some(g)).await;
+                    if let Err(e) = state.store.set_goal(&id, Some(g)).await {
+                        tracing::warn!("session {id}: goal 暂停/续跑落盘失败: {e}");
+                    }
                 }
                 None => return bad_request("no goal set"),
             }
@@ -2668,10 +2672,13 @@ async fn post_goal(
             if obj.len() > 4000 {
                 return bad_request("objective too long (max 4000 chars)");
             }
-            let _ = state
+            if let Err(e) = state
                 .store
                 .set_goal(&id, Some(crate::session::GoalState::new(obj)))
-                .await;
+                .await
+            {
+                tracing::warn!("session {id}: goal 新建落盘失败: {e}");
+            }
         }
     }
     let goal = state.store.get_goal(&id).await;
@@ -3660,48 +3667,99 @@ async fn run_task_now(
 /// 轮询后台终端，等命令结束后回填运行历史的退出码与输出。
 ///
 /// 后台终端是异步的（`terms.start` 立即返回 job id），这里用一个轻量
-/// 轮询把它和运行历史对上；超时（10 分钟）还没结束就按"仍在运行"收尾。
+/// 轮询把它和运行历史对上；超时（10 分钟）仍未结束，或 watcher 自身
+/// panic，都会回填一条失败终态，避免运行记录永久停留"进行中"（CONC-10）。
 fn spawn_term_run_watch(
     state: SharedState,
     store: Arc<crate::schedule::ScheduleStore>,
     job_id: String,
     run_id: String,
 ) {
+    // panic / 超时回填分支需要这些句柄，先在外层留副本。
+    let store_p = store.clone();
+    let run_id_p = run_id.clone();
+    let job_id_p = job_id.clone();
     tokio::spawn(async move {
-        for _ in 0..600 {
-            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-            let jobs = state.terms.list().await;
-            let Some(j) = jobs.into_iter().find(|j| j.id == job_id) else {
-                // 终端记录已被清理：收尾为"未知结果"。
-                let _ = store
+        let body = async move {
+            for _ in 0..600 {
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                let jobs = state.terms.list().await;
+                let Some(j) = jobs.into_iter().find(|j| j.id == job_id) else {
+                    // 终端记录已被清理：收尾为"未知结果"。
+                    if !store
+                        .update_run(&run_id, |r| {
+                            r.finished_at = Some(now_iso());
+                            r.error = Some("terminal job record was pruned".into());
+                        })
+                        .await
+                    {
+                        tracing::warn!("运行记录 {run_id} 未找到，清理回填被跳过");
+                    }
+                    return;
+                };
+                if j.status == "running" {
+                    continue;
+                }
+                let exit = j.exit;
+                if !store
                     .update_run(&run_id, |r| {
                         r.finished_at = Some(now_iso());
-                        r.error = Some("terminal job record was pruned".into());
+                        r.exit_code = exit;
+                        r.ok = exit == Some(0);
+                        r.output = crate::schedule::tail_output(&j.output);
+                        if !r.ok {
+                            r.error = Some(match exit {
+                                Some(c) => format!("command exited with code {c}"),
+                                None => "command was killed".into(),
+                            });
+                        }
                     })
-                    .await;
+                    .await
+                {
+                    tracing::warn!("运行记录 {run_id} 未找到，结束回填被跳过");
+                }
                 return;
-            };
-            if j.status == "running" {
-                continue;
             }
-            let exit = j.exit;
-            let _ = store
+            // 10 分钟还没结束：回填失败终态（ok=false + 超时备注），不再保留
+            // "进行中"——否则这条记录在 /api/schedule/runs 里永久转圈。
+            if !store
                 .update_run(&run_id, |r| {
                     r.finished_at = Some(now_iso());
-                    r.exit_code = exit;
-                    r.ok = exit == Some(0);
-                    r.output = crate::schedule::tail_output(&j.output);
-                    if !r.ok {
-                        r.error = Some(match exit {
-                            Some(c) => format!("command exited with code {c}"),
-                            None => "command was killed".into(),
-                        });
-                    }
+                    r.ok = false;
+                    r.error = Some("background terminal timed out after 10 minutes".into());
                 })
-                .await;
-            return;
+                .await
+            {
+                tracing::warn!("运行记录 {run_id} 未找到，超时回填被跳过");
+            }
+        };
+        // CONC-10：watcher 体内任何轮询/回填 panic 都不再留下 started 记录——
+        // panic 分支同样回填失败终态。
+        match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(body)).await {
+            Ok(()) => {}
+            Err(panic) => {
+                let msg = match panic.downcast_ref::<&'static str>() {
+                    Some(s) => (*s).to_string(),
+                    None => match panic.downcast_ref::<String>() {
+                        Some(s) => s.clone(),
+                        None => "unknown panic".to_string(),
+                    },
+                };
+                tracing::error!(
+                    "term run watcher (job {job_id_p}, run {run_id_p}) panicked: {msg}"
+                );
+                if !store_p
+                    .update_run(&run_id_p, |r| {
+                        r.finished_at = Some(now_iso());
+                        r.ok = false;
+                        r.error = Some(format!("watcher panicked: {msg}"));
+                    })
+                    .await
+                {
+                    tracing::warn!("运行记录 {run_id_p} 未找到，panic 回填被跳过");
+                }
+            }
         }
-        // 10 分钟还没结束：保留"进行中"状态，不强行标失败。
     });
 }
 
@@ -5053,7 +5111,9 @@ async fn browser_cookie_import(
     }
     let mut jar = crate::cookies::CookieJar::load();
     let total = jar.merge(incoming);
-    let _ = jar.save();
+    if let Err(e) = jar.save() {
+        tracing::warn!("cookie jar 导入落盘失败: {e}");
+    }
     // 注入内置浏览器：只在真抽到东西时才动浏览器（全部来源失败时
     // jar 原样，浏览器保持现状）。浏览器起不来（机器上没有 Edge/Chrome）
     // 也不算导入失败——jar 已落盘，浏览器下次启动自动回放。
@@ -5087,7 +5147,9 @@ async fn browser_cookie_clear(State(state): State<SharedState>, headers: HeaderM
     }
     let mut jar = crate::cookies::CookieJar::load();
     jar.clear();
-    let _ = jar.save();
+    if let Err(e) = jar.save() {
+        tracing::warn!("cookie jar 清空落盘失败: {e}");
+    }
     // 浏览器没起时无需拉起——没有 cookie 可清。
     let _ = state.agent.computer.clear_cookies().await;
     Json(json!({"ok": true})).into_response()
@@ -5120,7 +5182,9 @@ async fn browser_cookie_paste(
     let n = entries.len();
     let mut jar = crate::cookies::CookieJar::load();
     let total = jar.merge(entries);
-    let _ = jar.save();
+    if let Err(e) = jar.save() {
+        tracing::warn!("cookie jar 粘贴落盘失败: {e}");
+    }
     let mut injected = 0usize;
     let mut inject_error = None;
     match state.agent.computer.import_cookies(&jar.cookies).await {
@@ -5957,7 +6021,7 @@ pub async fn serve_in(
                                         _ => (None, out.for_model.clone()),
                                     };
                                     let ok = out.ok && exit.map(|c| c == 0).unwrap_or(true);
-                                    let _ = store
+                                    if !store
                                         .update_run(&run_id, |r| {
                                             r.finished_at = Some(now_iso());
                                             r.exit_code = exit;
@@ -5970,7 +6034,10 @@ pub async fn serve_in(
                                                 });
                                             }
                                         })
-                                        .await;
+                                        .await
+                                    {
+                                        tracing::warn!("运行记录 {run_id} 未找到，成功回填被跳过");
+                                    }
                                 }
                                 Err(e) => {
                                     tracing::warn!(
@@ -5978,14 +6045,17 @@ pub async fn serve_in(
                                         task.id
                                     );
                                     let msg = e.to_string();
-                                    let _ = store
+                                    if !store
                                         .update_run(&run_id, |r| {
                                             r.finished_at = Some(now_iso());
                                             r.ok = false;
                                             r.exit_code = Some(-1);
                                             r.error = Some(msg.clone());
                                         })
-                                        .await;
+                                        .await
+                                    {
+                                        tracing::warn!("运行记录 {run_id} 未找到，失败回填被跳过");
+                                    }
                                 }
                             }
                         });
