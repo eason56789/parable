@@ -295,6 +295,18 @@ impl SessionStore {
         self.root.join(format!("{id}.json"))
     }
 
+    /// 外部传入 id 的入口（load/delete/exists/insert_full…）必须走这里：
+    /// id 过不了校验就返回 None，绝不拼路径——否则含 `/`、`\`、`..` 的
+    /// 恶意/异常 id 会借 `path_for` 拼出 store 根之外的路径，读写删都越界。
+    /// `path_for` 本身保留给内部自生成 id 的调用（persist 用 s.meta.id）。
+    fn checked_path_for(&self, id: &str) -> Option<PathBuf> {
+        if is_valid_session_id(id) {
+            Some(self.path_for(id))
+        } else {
+            None
+        }
+    }
+
     pub async fn create(&self, workspace: &str, title: &str) -> Session {
         let id = format!("s_{}", uuid::Uuid::new_v4().simple().to_string()[..12].to_string());
         let meta = SessionSummary {
@@ -357,7 +369,9 @@ impl SessionStore {
                 return Some(s.clone());
             }
         }
-        let p = self.path_for(id);
+        // 非法 id（含路径分隔符/点等）直接当「不存在」：不碰磁盘，也不会
+        // 走到下面的 .corrupt 备份逻辑去动 store 根之外的文件。
+        let p = self.checked_path_for(id)?;
         let text = std::fs::read_to_string(&p).ok()?;
         match serde_json::from_str::<Session>(&text) {
             Ok(s) => {
@@ -395,7 +409,9 @@ impl SessionStore {
         if self.cache.lock().await.contains_key(id) {
             return true;
         }
-        self.path_for(id).exists()
+        self.checked_path_for(id)
+            .map(|p| p.exists())
+            .unwrap_or(false)
     }
 
     /// dsh's archived-session gate: cheap check used by start_turn so an
@@ -679,6 +695,13 @@ impl SessionStore {
         if id.is_empty() {
             return Err(HarnessError::Other("session id is empty".into()));
         }
+        // 导入的 id 是外部输入：过不了路径校验（含分隔符/点等）一律拒绝，
+        // 否则 persist 会把整份会话写到 store 根之外。
+        if !is_valid_session_id(&id) {
+            return Err(HarnessError::Other(format!(
+                "session id {id:?} contains characters that are not allowed"
+            )));
+        }
         if self.path_for(&id).exists() {
             return Err(HarnessError::Other(format!(
                 "session {id} already exists; refusing to overwrite"
@@ -745,7 +768,11 @@ impl SessionStore {
 
     pub async fn delete(&self, id: &str) -> Result<(), HarnessError> {
         self.cache.lock().await.remove(id);
-        let p = self.path_for(id);
+        // 非法 id 不可能对应本 store 里的文件：按「删除不存在的会话」处理
+        // 返回 Ok（与现有语义一致），同时杜绝把路径拼到 store 根之外误删。
+        let Some(p) = self.checked_path_for(id) else {
+            return Ok(());
+        };
         if p.exists() {
             std::fs::remove_file(p)?;
         }
@@ -1211,10 +1238,11 @@ impl SessionStore {
     /// When the budget is exceeded the least-recently-used entries are
     /// dropped, so the hot sessions stay hot and the cold ones are re-read.
     async fn session_text_index(&self, id: &str) -> Vec<(usize, String, String)> {
+        // id 与 load 同一道校验闸：过不了的 id（异常文件名的 stem 等）
+        // 不做 stat、也不进索引。
         let stamp = self
-            .path_for(id)
-            .metadata()
-            .ok()
+            .checked_path_for(id)
+            .and_then(|p| p.metadata().ok())
             .and_then(|m| {
                 let t = m.modified().ok()?;
                 let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
@@ -1354,6 +1382,18 @@ pub(crate) fn excerpt(text: &str, query_lower: &str) -> Option<String> {
     Some(out)
 }
 
+/// 会话 id 合法性：`^[A-Za-z0-9_-]{1,80}$`。
+///
+/// 不含路径分隔符与点——把 `path_for` 的拼接面锁死在 store 根目录内的
+/// 一个普通文件名上，`../`、`..\`、URL 编码等穿越写法全都过不了这道闸。
+/// 全 ASCII 判定，多字节字符（中文 id 等）一律拒绝。
+pub(crate) fn is_valid_session_id(id: &str) -> bool {
+    (1..=80).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// Keep every non-Text part of a message part array, in order.
 /// `Text` parts (and bare strings, which the neutral format also allows) are
 /// the editable surface; thinking / tool_use / tool_result must survive an edit
@@ -1480,6 +1520,77 @@ mod tests {
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- id 路径校验 ----------
+
+    #[test]
+    fn valid_session_ids_follow_the_pattern() {
+        // 合法：字母/数字/下划线/连字符，1..=80 位。
+        for ok in ["s_abc", "A-b_9", "0"] {
+            assert!(is_valid_session_id(ok), "{ok} must be valid");
+        }
+        // 非法：空串、路径分隔符、点、URL 编码、多字节字符、超长。
+        let too_long = "x".repeat(81);
+        for bad in [
+            "",
+            "a.b",
+            "../../evil",
+            "..%2F..%2Fevil",
+            "a/b",
+            "a\\b",
+            "..",
+            "会话",
+            too_long.as_str(),
+        ] {
+            assert!(!is_valid_session_id(bad), "{bad} must be rejected");
+        }
+    }
+
+    /// 穿越防护：load/exists/delete 拿到恶意 id 时不得碰 store 根之外的
+    /// 文件——`../evil` 恰好指到根旁的 victim 文件，修复前 delete 会把它删掉。
+    #[tokio::test]
+    async fn traversal_ids_never_touch_files_outside_the_store() {
+        let base = std::env::temp_dir().join(format!(
+            "parable-pathcheck-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let store_root = base.join("store");
+        let _ = std::fs::create_dir_all(&store_root);
+        let victim = base.join("evil.json");
+        std::fs::write(&victim, b"{}").expect("plant victim file");
+
+        let store = SessionStore::with_root(store_root);
+        for bad in ["../evil", "../../evil", "..%2F..%2Fevil", "a.b", ""] {
+            assert!(store.load(bad).await.is_none(), "load({bad}) must be None");
+            assert!(!store.exists(bad).await, "exists({bad}) must be false");
+            store
+                .delete(bad)
+                .await
+                .unwrap_or_else(|e| panic!("delete({bad}) must stay a no-op: {e}"));
+        }
+        assert!(victim.exists(), "store 根旁的文件不得被穿越 id 触碰");
+
+        // 合法 id 的完整生命周期不受影响。
+        let s = store.create("w", "t").await;
+        assert!(store.load(&s.meta.id).await.is_some());
+        assert!(store.exists(&s.meta.id).await);
+        store.delete(&s.meta.id).await.unwrap();
+        assert!(!store.exists(&s.meta.id).await);
+
+        // 导入入口同样拒绝非法 id。
+        let mut evil = Session {
+            meta: SessionSummary { id: "../evil".into(), ..Default::default() },
+            messages: Vec::new(),
+            pending: Vec::new(),
+            usage: UsageTotals::default(),
+            goal: None,
+            team: None,
+        };
+        assert!(store.insert_full(evil.clone()).await.is_err());
+        evil.meta.id = "s_import_ok".into();
+        assert!(store.insert_full(evil).await.is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 思考时长必须随消息落盘：重启/重放后界面靠它显示「思考了 N 秒」。

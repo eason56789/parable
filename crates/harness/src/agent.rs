@@ -104,6 +104,20 @@ impl QuestionBroker {
     pub async fn cancel_all(&self) {
         self.pending.lock().await.clear();
     }
+
+    /// 只清理属于 `session_id` 的 pending questions。多会话并行时，
+    /// interrupt A 不能把 B 挂在 ask_user 上的等待者也一起唤醒（跨会话串扰）。
+    pub async fn cancel_for_session(&self, session_id: &str) {
+        let mut p = self.pending.lock().await;
+        let stale: Vec<String> = p
+            .iter()
+            .filter(|(_, (_, _, s))| s == session_id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in stale {
+            p.remove(&k);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- stats
@@ -414,10 +428,12 @@ impl AgentRuntime {
     pub async fn interrupt(&self, session_id: &str) -> bool {
         // 先唤醒可能挂在 ask_user 上的等待者（drop sender → 等待方立即收到
         // None 并收尾），否则取消后该 turn 仍卡在等答案上出不来。
-        self.questions.cancel_all().await;
+        // 只清本会话的表项：多会话并行时，interrupt A 误杀 B 的提问/授权
+        // 面板属于跨会话串扰（表项里存了 session_id，按它过滤）。
+        self.questions.cancel_for_session(session_id).await;
         // 工具权限面板同理：future 被 drop 后 pending 若还在，重连会弹出
         // 一个已经无效的“允许/拒绝”面板。
-        self.broker.cancel_all().await;
+        self.broker.cancel_for_session(session_id).await;
         match self.running.lock().await.get(session_id) {
             Some(c) => {
                 c.cancel.cancel();
@@ -3119,6 +3135,32 @@ mod tests {
         assert_eq!(waiter.await.unwrap().as_deref(), Some("项目"));
         // The same call_id cannot be answered twice.
         assert!(!b.answer("call-1", "again").await);
+    }
+
+    #[tokio::test]
+    async fn question_cancel_for_session_leaves_other_sessions_pending() {
+        let b = Arc::new(QuestionBroker::new());
+        let w1 = {
+            let b = b.clone();
+            tokio::spawn(async move { b.ask("q1", "s1").await })
+        };
+        let w2 = {
+            let b = b.clone();
+            tokio::spawn(async move { b.ask("q2", "s2").await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(b.has_pending_for("s1").await);
+        assert!(b.has_pending_for("s2").await);
+
+        // 只取消 s1：s2 挂起的提问面板必须保留。
+        b.cancel_for_session("s1").await;
+        assert!(!b.has_pending_for("s1").await);
+        assert!(b.has_pending_for("s2").await);
+
+        assert!(b.answer("q2", "ok").await);
+        assert_eq!(w2.await.unwrap().as_deref(), Some("ok"));
+        // s1 的等待者随 sender 被 drop 收到 None。
+        assert!(w1.await.unwrap().is_none());
     }
 
     /// Provider that replies with a canned summary and records the prompt it saw.

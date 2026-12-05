@@ -590,6 +590,20 @@ impl PermissionBroker {
         self.pending.lock().await.clear();
     }
 
+    /// 只取消属于 `session_id` 的挂起请求。两个会话并行时，interrupt A
+    /// 不能清掉 B 正在等待用户决策的权限面板（表项自带 session_id，按它过滤）。
+    pub async fn cancel_for_session(&self, session_id: &str) {
+        let mut p = self.pending.lock().await;
+        let stale: Vec<String> = p
+            .iter()
+            .filter(|(_, req)| req.session_id == session_id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in stale {
+            p.remove(&k);
+        }
+    }
+
     /// Decide whether `tool` acting on `path` may run without asking.
     ///
     /// - 规则表(deny 优先)永远先行;Always 决策落成 exact 规则(shell 类存
@@ -856,6 +870,68 @@ fn _assert_send_sync() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn broker_cancel_for_session_leaves_other_session_panel() {
+        let _home = crate::testutil::TestHome::new("broker-cancel");
+        let broker = Arc::new(PermissionBroker::new(EventHub::new()));
+
+        let w1 = {
+            let b = broker.clone();
+            tokio::spawn(async move {
+                b.request(
+                    "p1",
+                    "s1",
+                    "write_file",
+                    "a.txt",
+                    Risk::Write,
+                    "modify",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        let w2 = {
+            let b = broker.clone();
+            tokio::spawn(async move {
+                b.request(
+                    "p2",
+                    "s2",
+                    "write_file",
+                    "b.txt",
+                    Risk::Write,
+                    "modify",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        let list = broker.pending_list().await;
+        let sessions: Vec<&str> = list
+            .iter()
+            .filter_map(|v| v.get("sessionId").and_then(|s| s.as_str()))
+            .collect();
+        assert!(sessions.contains(&"s1"));
+        assert!(sessions.contains(&"s2"));
+
+        // 只取消 s1：s2 挂起的权限面板必须仍在 pending 表里。
+        broker.cancel_for_session("s1").await;
+        let list = broker.pending_list().await;
+        let sessions: Vec<&str> = list
+            .iter()
+            .filter_map(|v| v.get("sessionId").and_then(|s| s.as_str()))
+            .collect();
+        assert_eq!(sessions, vec!["s2"]);
+
+        assert!(broker.resolve("p2", Decision::Once).await);
+        assert!(matches!(w2.await.unwrap().unwrap(), Decision::Once));
+        // s1 的等待者随 sender 被 drop，按拒绝收尾。
+        let _ = w1.await.unwrap();
+    }
 
     #[test]
     fn rule_exact_command_match() {
