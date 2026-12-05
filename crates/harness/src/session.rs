@@ -1472,7 +1472,7 @@ fn keep_non_text(arr: Vec<Value>) -> Vec<Value> {
 /// 不含路径分隔符与点——把 `path_for` 的拼接面锁死在 store 根目录内的
 /// 一个普通文件名上，`../`、`..\`、URL 编码等穿越写法全都过不了这道闸。
 /// 全 ASCII 判定，多字节字符（中文 id 等）一律拒绝。
-fn is_valid_session_id(id: &str) -> bool {
+pub(crate) fn is_valid_session_id(id: &str) -> bool {
     (1..=80).contains(&id.len())
         && id
             .bytes()

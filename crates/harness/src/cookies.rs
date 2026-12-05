@@ -446,7 +446,7 @@ fn count_rows(db: &Path) -> Option<u64> {
 /// 浏览器控制台跑 `document.cookie`，或从 EditThisCookie 之类的扩展导出
 /// JSON，粘贴进来即可。`domain` 决定 cookie 归属（`host_only` 为 false 时
 /// 以点前缀的域 cookie 注入，使子域共享）。
-pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, HarnessError> {
+pub fn parse_pasted(text: &str, domain: &str) -> Result<(Vec<CookieEntry>, usize), HarnessError> {
     let dom = domain.trim();
     if dom.is_empty() {
         return Err(HarnessError::Config("domain 不能为空".into()));
@@ -464,6 +464,7 @@ pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, Harnes
             other => vec![other],
         };
         let mut out = Vec::new();
+        let mut skipped = 0usize;
         for item in arr {
             let name = item
                 .get("name")
@@ -477,8 +478,12 @@ pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, Harnes
             let host_only_dom = item
                 .get("domain")
                 .and_then(|x| x.as_str())
-                .map(String::from)
+                .map(|s| s.trim().to_string())
                 .unwrap_or_else(|| dom.to_string());
+            if !valid_cookie_domain(&host_only_dom) {
+                skipped += 1;
+                continue;
+            }
             let exp = item
                 .get("expirationDate")
                 .or_else(|| item.get("expires"))
@@ -519,10 +524,12 @@ pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, Harnes
         if out.is_empty() {
             return Err(HarnessError::Config("JSON 里没有解析出任何 cookie".into()));
         }
-        return Ok(out);
+        return Ok((out, skipped));
     }
     // `a=1; b=2` 形式（document.cookie 原文）。
     let mut out = Vec::new();
+    let mut skipped = 0usize;
+    let dom_valid = valid_cookie_domain(dom);
     for pair in t.split(';') {
         let pair = pair.trim();
         if pair.is_empty() {
@@ -533,6 +540,10 @@ pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, Harnes
         };
         let name = k.trim().to_string();
         if name.is_empty() {
+            continue;
+        }
+        if !dom_valid {
+            skipped += 1;
             continue;
         }
         out.push(CookieEntry {
@@ -552,7 +563,29 @@ pub fn parse_pasted(text: &str, domain: &str) -> Result<Vec<CookieEntry>, Harnes
             "没有解析出 cookie：请粘贴 `a=1; b=2` 或导出 JSON".into(),
         ));
     }
-    Ok(out)
+    Ok((out, skipped))
+}
+
+/// 粘贴导入 cookie 的域名合法性校验:
+/// - trim 后非空;
+/// - 不含路径/端口/用户信息/空白/控制字符(`/ \ :`、空格与 C0 控制符);
+/// - 含至少一个 `.`,或等于 `localhost`;
+/// - 末段长度 ≥ 2(拒绝裸 TLD 形态,如 `com`)。
+pub fn valid_cookie_domain(d: &str) -> bool {
+    let d = d.trim();
+    if d.is_empty() {
+        return false;
+    }
+    if d.chars().any(|c| {
+        c == '/' || c == '\\' || c == ':' || c.is_whitespace() || (c as u32) < 32
+    }) {
+        return false;
+    }
+    if d != "localhost" && !d.contains('.') {
+        return false;
+    }
+    let last = d.rsplit('.').next().unwrap_or(d);
+    last.chars().count() >= 2
 }
 
 // ---------------------------------------------------------------- extraction
@@ -1271,14 +1304,14 @@ mod tests {
     #[test]
     fn pasted_cookie_string_and_json() {
         // document.cookie 原文
-        let out = parse_pasted("SESSDATA=abc123; bili_jct=def456;;", ".bilibili.com").unwrap();
+        let (out, _) = parse_pasted("SESSDATA=abc123; bili_jct=def456;;", ".bilibili.com").unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].name, "SESSDATA");
         assert_eq!(out[0].value, "abc123");
         assert_eq!(out[0].domain, ".bilibili.com");
         assert!(!out[0].host_only, "leading dot = domain cookie");
         // 域名不带点时是 host-only
-        let h = parse_pasted("a=1", "example.com").unwrap();
+        let (h, _) = parse_pasted("a=1", "example.com").unwrap();
         assert!(h[0].host_only);
 
         // EditThisCookie JSON
@@ -1287,7 +1320,7 @@ mod tests {
            "expirationDate":1893456000,"secure":true,"httpOnly":true,"sameSite":"lax"},
           {"name":"uid","value":"42","domain":"chat.deepseek.com","path":"/"}
         ]"#;
-        let out = parse_pasted(json_text, ".ignored.com").unwrap();
+        let (out, _) = parse_pasted(json_text, ".ignored.com").unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].expires, Some(1893456000));
         assert!(out[0].http_only);
@@ -1299,6 +1332,33 @@ mod tests {
         assert!(parse_pasted("   ", ".x.com").is_err());
         assert!(parse_pasted("a=1", "  ").is_err());
         assert!(parse_pasted("[]", ".x.com").is_err());
+    }
+
+    #[test]
+    fn cookie_domain_validator_rejects_malformed() {
+        assert!(valid_cookie_domain("example.com"));
+        assert!(valid_cookie_domain(".example.com"));
+        assert!(valid_cookie_domain("localhost"));
+        assert!(!valid_cookie_domain(""));
+        assert!(!valid_cookie_domain("  "));
+        assert!(!valid_cookie_domain("com")); // 裸 TLD
+        assert!(!valid_cookie_domain("example.com/")); // 路径
+        assert!(!valid_cookie_domain("example.com:8080")); // 端口
+        assert!(!valid_cookie_domain("evil\\host")); // 反斜杠
+        assert!(!valid_cookie_domain("example com")); // 空白
+        assert!(!valid_cookie_domain("example.c")); // 末段过短
+    }
+
+    #[test]
+    fn pasted_cookies_drop_invalid_domain_and_count_skipped() {
+        let json_text = r#"[
+          {"name":"ok","value":"1","domain":"example.com"},
+          {"name":"bad","value":"2","domain":"com"},
+          {"name":"path","value":"3","domain":"example.com/x"}
+        ]"#;
+        let (out, skipped) = parse_pasted(json_text, ".fallback.com").unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(skipped, 2);
     }
 
     #[test]

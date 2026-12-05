@@ -151,6 +151,19 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+/// Windows 保留设备名（不区分大小写）：`CON PRN AUX NUL COM1..COM9 LPT1..LPT9`。
+/// 比较前取主名（扩展名之前的部分）。`server.rs` 的 `sanitize_filename` 与
+/// 路径入口校验共用这一份清单，避免两处各写一份。
+pub fn is_windows_reserved_name(name: &str) -> bool {
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    RESERVED.contains(&stem.to_ascii_uppercase().as_str())
+}
+
 /// Path resolution for the read-only tools (`read_file` / `list_dir` / `glob` /
 /// `grep`). The permission layer already whitelists those tools in every mode,
 /// so an explicitly absolute path may point outside the workspace — reading a
@@ -733,5 +746,19 @@ mod tests {
         let many_ctrl: Vec<u8> = (0u8..=255).filter(|b| *b < 9 || (14u8..=31).contains(b)).collect();
         assert!(looks_binary(&many_ctrl));
         assert!(!looks_binary(b""));
+    }
+
+    #[test]
+    fn reserved_device_names_recognized_case_insensitively() {
+        for n in ["CON", "con", "Prn", "AUX", "nul", "COM1", "com9", "LPT3", "lpt9"] {
+            assert!(is_windows_reserved_name(n), "{n} should be reserved");
+        }
+        // 带扩展名变体按主名判定
+        assert!(is_windows_reserved_name("CON.txt"));
+        assert!(is_windows_reserved_name("com1.log"));
+        // 普通名字不误伤
+        for n in ["console", "contact", "common", "readme", "COM10", "LPT20", "foo"] {
+            assert!(!is_windows_reserved_name(n), "{n} should not be reserved");
+        }
     }
 }

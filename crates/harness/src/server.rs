@@ -86,15 +86,6 @@ fn check_auth(headers: &HeaderMap, token: Option<&str>, state: &AppState) -> boo
     from_header || from_query
 }
 
-/// C-06：会话 id 字符白名单——只允许字母数字与 `-_`，≤64 字符，防路径穿越。
-fn valid_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-}
-
 // ------------------------------------------------------------------ local guards
 
 /// DNS rebinding 防护:Host 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
@@ -1651,6 +1642,10 @@ fn sanitize_filename(name: &str) -> String {
     let out = out.trim().trim_end_matches('.');
     if out.is_empty() {
         "upload".into()
+    } else if crate::tools::fs::is_windows_reserved_name(&out) {
+        // Windows 保留设备名(CON/PRN/AUX/NUL/COM1-9/LPT1-9)落盘会被文件
+        // 系统拒绝或重定向到设备:前缀 `_` 规避。
+        format!("_{out}")
     } else {
         out.into()
     }
@@ -2930,8 +2925,9 @@ async fn import_sessions(
 
         // ID 冲突或含路径穿越字符 → 重新生成一个，绝不覆盖本地会话。
         // C-06：id 只允许字母数字 `-_`，防 `../` 经 path_for 写出 sessions 根目录。
+        // 校验器与磁盘闸口(session.rs)共用同一份,长度上限 1..=80。
         let mut id = s.meta.id.trim().to_string();
-        if id.is_empty() || !valid_session_id(&id) || used.contains(&id) {
+        if id.is_empty() || !crate::session::is_valid_session_id(&id) || used.contains(&id) {
             let fresh = format!(
                 "s_{}",
                 &uuid::Uuid::new_v4().simple().to_string()[..12]
@@ -5100,7 +5096,7 @@ async fn browser_cookie_paste(
     if !check_auth(&headers, None, &state) {
         return unauthorized();
     }
-    let entries = match crate::cookies::parse_pasted(&r.text, &r.domain) {
+    let (entries, skipped) = match crate::cookies::parse_pasted(&r.text, &r.domain) {
         Ok(e) => e,
         Err(e) => return bad_request(&e.to_string()),
     };
@@ -5114,7 +5110,7 @@ async fn browser_cookie_paste(
         Ok((ok, _)) => injected = ok,
         Err(e) => inject_error = Some(e.to_string()),
     }
-    let mut body = json!({"ok": true, "parsed": n, "jarTotal": total, "injected": injected});
+    let mut body = json!({"ok": true, "parsed": n, "jarTotal": total, "injected": injected, "skipped": skipped});
     if let Some(e) = inject_error {
         body["injectError"] = json!(e);
     }

@@ -133,11 +133,21 @@ impl RuleSet {
             std::fs::create_dir_all(d)?;
         }
         let s = toml::to_string_pretty(self).map_err(|e| HarnessError::Config(e.to_string()))?;
-        std::fs::write(p, s)?;
+        crate::atomic_write(&p, s.as_bytes())?;
+        // 规则文件可能含 Always 放行记录,机密等级等同 config:落盘后收紧 ACL。
+        crate::config::restrict_config_acl(&p);
         Ok(())
     }
 
-    fn matches(rule: &Rule, tool: &str, path: &str, command: Option<&str>) -> bool {
+    /// `allow_table` 标识规则来自 allow 表：bash 的 cwd 短路只对 allow 生效；
+    /// deny/ask 表的 bash 规则继续按 path glob 匹配（用户就是要在该目录下拦/问）。
+    fn matches(
+        rule: &Rule,
+        tool: &str,
+        path: &str,
+        command: Option<&str>,
+        allow_table: bool,
+    ) -> bool {
         if rule.tool != "*" && rule.tool != tool {
             return false;
         }
@@ -159,8 +169,9 @@ impl RuleSet {
         }
         // 老式 glob 规则(用户在 permissions.toml 手写)。注意 bash 的 path 是
         // cwd:拿它做 glob 放行等于"该目录下任意命令永久免确认"——这正是要堵
-        // 掉的洞,所以非 exact 的 bash 规则一律不放行(保留 `*` 全局语义)。
-        if rule.tool == "bash" {
+        // 掉的洞,所以 allow 表里非 exact 的 bash 规则一律不放行(保留 `*` 全局
+        // 语义)。deny/ask 表相反:用户按 cwd 目录拦/问是预期语义,继续走 glob。
+        if rule.tool == "bash" && allow_table {
             return rule.path == "*";
         }
         rule.path == "*" || glob_match(&rule.path, path)
@@ -172,21 +183,21 @@ impl RuleSet {
         if self
             .deny
             .iter()
-            .any(|r| Self::matches(r, tool, path, command))
+            .any(|r| Self::matches(r, tool, path, command, false))
         {
             return Some(RuleOutcome::Deny);
         }
         if self
             .ask
             .iter()
-            .any(|r| Self::matches(r, tool, path, command))
+            .any(|r| Self::matches(r, tool, path, command, false))
         {
             return Some(RuleOutcome::Ask);
         }
         if self
             .allow
             .iter()
-            .any(|r| Self::matches(r, tool, path, command))
+            .any(|r| Self::matches(r, tool, path, command, true))
         {
             return Some(RuleOutcome::Allow);
         }
@@ -918,6 +929,29 @@ mod tests {
             ask: vec![],
         };
         assert_eq!(rs_star.decide("bash", "C:\\ws", Some("ls")), Some(RuleOutcome::Allow));
+    }
+
+    #[test]
+    fn deny_bash_path_glob_rule_takes_effect() {
+        // deny/ask 表的 bash 规则不走 allow 的 cwd 短路:带路径 glob 的拒绝规则
+        // 必须能命中对应目录下的命令,不再被短路成恒不匹配。
+        let rs = RuleSet {
+            allow: vec![],
+            deny: vec![Rule {
+                tool: "bash".into(),
+                path: "C:/ws/secret*".into(),
+                action: "deny".into(),
+                exact: false,
+                cmd: None,
+            }],
+            ask: vec![],
+        };
+        assert_eq!(
+            rs.decide("bash", "C:/ws/secret1", Some("rm -rf")),
+            Some(RuleOutcome::Deny)
+        );
+        // 目录外的命令不应被该 deny 规则命中。
+        assert_eq!(rs.decide("bash", "C:/ws/other", Some("ls")), None);
     }
 
     #[test]

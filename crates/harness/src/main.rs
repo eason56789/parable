@@ -105,15 +105,26 @@ async fn main() -> anyhow::Result<()> {
 
     let token = args.token.clone().filter(|t| !t.is_empty()).unwrap_or_else(generate_token);
     let (port, state, _handle) = server::serve(token.clone(), config.clone(), args.port).await?;
-    let url = format!("http://127.0.0.1:{port}/?token={token}");
 
     if let Some(pf) = &args.port_file {
+        // port_file 把端口与凭证写给桌面壳:落盘后按当前用户收紧 ACL,避免
+        // 同机其他进程从 umask 偏松的文件里读到存活到本次退出的 token。
         let _ = std::fs::write(pf, format!("{port}\n{token}\n"));
+        harness::config::restrict_config_acl(std::path::Path::new(pf));
     }
 
     // --json 模式下不打印人类可读的监听横幅，stdout 只留给 NDJSON 事件。
     if !args.json {
-        println!("Parable harness listening on {url}");
+        match &args.port_file {
+            Some(pf) => {
+                // 有 port_file 时凭证经受控文件传递,stdout 横幅不再回显 token。
+                println!("Parable harness listening on http://127.0.0.1:{port}/");
+                println!("token 已写入 {pf}");
+            }
+            // 没有 port_file 时,stdout 是用户拿到 token 的唯一途径,这里保留
+            // 完整带凭证 URL(取舍:换取可用性,不引入第二个下发通道)。
+            None => println!("Parable harness listening on http://127.0.0.1:{port}/?token={token}"),
+        }
     }
 
     if let Some(prompt) = args.prompt {
