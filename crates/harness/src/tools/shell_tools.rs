@@ -11,7 +11,9 @@ impl Registry {
             Some(c) if !c.is_empty() && c != "." => self.resolve(c)?,
             _ => self.workspace.clone(),
         };
-        let timeout = a["timeout_ms"].as_u64().unwrap_or(120_000);
+        // P3 资源上限：timeout 与后台终端的 TERM_TIMEOUT_MS（600s）对齐，
+        // 模型传任意大值也不能把前台命令变成无限期占位。
+        let timeout = a["timeout_ms"].as_u64().unwrap_or(120_000).min(600_000);
         // 模型写的调用意图（可选）：进工具卡标题与 hooks 载荷。
         let description = a["description"].as_str().unwrap_or_default();
 

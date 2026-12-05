@@ -212,7 +212,7 @@ impl Registry {
             .await?;
         let glob_filter = a["glob"].as_str();
         let icase = a["ignore_case"].as_bool().unwrap_or(false);
-        let max = a["max_results"].as_u64().unwrap_or(200) as usize;
+        let max = a["max_results"].as_u64().unwrap_or(200).min(2000) as usize;
         search_impl::grep(&root, pattern, glob_filter, icase, max)
     }
 }
