@@ -9,16 +9,14 @@
 <title>Parable</title>
 <style>
 :root{--bg:#faf9f5;--side:#f5f4ed;--fg:#141413;--fg2:#5f5e58;--line:rgba(31,30,29,.14);--input:#fff;--bubble:#f0eee6;--hov:rgba(31,30,29,.06);--accent:#d97757;
-/* 背景流光配色：主色暖橙 + 冷蓝/青做层次，浅色主题压得很淡，只留一点空气感 */
---au1:rgba(120,150,255,.07);--au2:rgba(80,190,175,.06);--au3:rgba(180,135,255,.06);--au4:rgba(217,119,87,.06);--b1:rgba(255,235,220,.18);--b2:rgba(255,247,238,.30);--b3:rgba(255,225,205,.18);--aum:normal;
 /* 语义色：焦点环 / 主操作实心底 / 危险文字 / 增删计数，深浅主题各一份维护 */
 --accent-focus:#c26644;--accent-strong:#b84a30;--danger-text:#c0392b;--diff-add:#15803d;--diff-del:#b91c1c;
 /* 4px 基准间距网格 */
 --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
 /* 字号阶梯（px）：caption / secondary / body / section / chat / page / stat / title */
 --fs-caption:10.5px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--au1:rgba(120,150,255,.26);--au2:rgba(60,205,190,.20);--au3:rgba(185,130,255,.18);--au4:rgba(255,130,80,.26);--b1:rgba(255,140,90,.20);--b2:rgba(255,205,175,.22);--b3:rgba(140,160,255,.20);--aum:screen;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}}
-:root[data-theme="dark"]{--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--au1:rgba(120,150,255,.26);--au2:rgba(60,205,190,.20);--au3:rgba(185,130,255,.18);--au4:rgba(255,130,80,.26);--b1:rgba(255,140,90,.20);--b2:rgba(255,205,175,.22);--b3:rgba(140,160,255,.20);--aum:screen;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}}
+:root[data-theme="dark"]{--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}
 *{box-sizing:border-box}
 /* 键盘焦点环：只覆盖按钮 / 链接 / 下拉 / 复选·单选·滑杆 / 自定义可聚焦控件；
    :focus-visible 保证鼠标点击不画环，只在 Tab 等键盘聚焦时出现。
@@ -1912,38 +1910,7 @@ body.r2-ws-drag #r2-ws{transition:none}
 @media(prefers-reduced-motion:reduce){
   #r2-ws,#r2-env,.r2-ws-tab,.r2-sw,.r2-tw svg{transition:none!important;animation:none!important}
 }
-/* ── 背景流光 ─────────────────────────────────────────────────────────
-   主区域的氛围层：两条柔光缎带（暖橙→紫→蓝）在背景上缓慢错向漂移，
-   再叠一条斜向高光循环掠过。画在 #main 背景之上、正文之下（#au z-index:-1，
-   #main 用 isolation 关住层级），因此不遮字、不挡点击（pointer-events:none）。
-   动画只做 transform，走合成层，不触发布局与重绘；速度跟随「动效强度」
-   设置（--animd），系统「减少动态效果」时完全静止。 */
-#main{isolation:isolate}
-#au{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden;mix-blend-mode:var(--aum,normal)}
-#au .rib{position:absolute;left:-28%;width:156%;height:44%;border-radius:50%;filter:blur(56px);pointer-events:none;will-change:transform}
-#au .r1{top:-8%;opacity:.85;
-  background:linear-gradient(96deg,transparent 2%,var(--au4) 20%,var(--au3) 44%,var(--au1) 70%,transparent 96%);
-  animation:au-rib1 calc(38s * var(--animd)) var(--qeio) infinite alternate}
-#au .r2{top:54%;opacity:.62;
-  background:linear-gradient(96deg,transparent 4%,var(--au2) 24%,var(--au1) 50%,var(--au4) 76%,transparent 96%);
-  animation:au-rib2 calc(46s * var(--animd)) var(--qeio) infinite alternate}
-#au::after{content:'';position:absolute;inset:-40% -30%;pointer-events:none;
-  background:linear-gradient(150deg,transparent 41%,var(--b1) 46%,var(--b2) 50%,var(--b3) 54%,transparent 59%);
-  filter:blur(18px);
-  animation:au-sweep calc(21s * var(--animd)) ease-in-out infinite alternate;
-  will-change:transform}
-@keyframes au-rib1{
-  0%{transform:translate3d(-5%,-3%,0) rotate(-9deg) scaleY(.92)}
-  100%{transform:translate3d(5%,4%,0) rotate(-4deg) scaleY(1.08)}}
-@keyframes au-rib2{
-  0%{transform:translate3d(4%,3%,0) rotate(6deg) scaleY(1.05)}
-  100%{transform:translate3d(-5%,-2%,0) rotate(2deg) scaleY(.9)}}
-@keyframes au-sweep{
-  0%{transform:translate3d(-36%,-5%,0)}
-  100%{transform:translate3d(36%,5%,0)}}
-@media(prefers-reduced-motion:reduce){
-  #au .rib,#au::after{animation:none!important}
-}</style>
+</style>
 </head>
 <body>
 <div id="win">
@@ -2011,7 +1978,6 @@ body.r2-ws-drag #r2-ws{transition:none}
       <div id="r2-ws-drag" role="separator" aria-orientation="vertical" aria-label="调整工作区面板宽度" tabindex="0" title="拖动调整宽度 · 双击复位 · ←/→ 微调"></div>
     </aside>
     <main id="main">
-    <div id="au" aria-hidden="true"><div class="rib r1"></div><div class="rib r2"></div></div>
     <div id="dock">
       <div class="dbar">
         <button class="dpill" data-dk="agents" title="后台智能体"><span data-ic="user"></span><b id="dk-ag">0</b></button>
