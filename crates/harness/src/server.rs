@@ -45,18 +45,11 @@ pub type SharedState = Arc<AppState>;
 
 // ------------------------------------------------------------------ auth
 
-#[derive(Debug, Deserialize)]
-struct TokenQuery {
-    token: Option<String>,
-}
-
 /// Query parameters that scope a request to one session.
 #[derive(Debug, Deserialize)]
 struct SessionQuery {
     #[serde(default)]
     session: Option<String>,
-    #[serde(default)]
-    token: Option<String>,
 }
 
 /// 常量时间比较:xor 折叠整个输入(长度差也折进结果),不逐字节提前返回,
@@ -72,13 +65,48 @@ fn ct_eq(a: &str, b: &str) -> bool {
 }
 
 fn check_auth(headers: &HeaderMap, token: Option<&str>, state: &AppState) -> bool {
-    let from_header = headers
+    header_authed(headers, state) || token.map(|t| ct_eq(t, &state.token)).unwrap_or(false)
+}
+
+/// `X-Parable-Token` 头校验。
+fn header_authed(headers: &HeaderMap, state: &AppState) -> bool {
+    headers
         .get("x-parable-token")
         .and_then(|v| v.to_str().ok())
         .map(|s| ct_eq(s, &state.token))
-        .unwrap_or(false);
-    let from_query = token.map(|t| ct_eq(t, &state.token)).unwrap_or(false);
-    from_header || from_query
+        .unwrap_or(false)
+}
+
+/// 从查询串里取 `token`。token 是十六进制，不存在需要百分号解码的字符，
+/// 所以这里只做最小解析，避免为一个参数引入 url 解码。
+fn query_token(query: Option<&str>) -> Option<&str> {
+    query?.split('&').find_map(|kv| kv.strip_prefix("token="))
+}
+
+/// 单次请求是否已带有效凭证：`X-Parable-Token` 头或 `?token=` 二者其一。
+/// SSE 走 EventSource，无法自定义请求头，所以查询参数这条路径必须保留。
+fn request_authed(headers: &HeaderMap, query: Option<&str>, state: &AppState) -> bool {
+    header_authed(headers, state)
+        || query_token(query)
+            .map(|t| ct_eq(t, &state.token))
+            .unwrap_or(false)
+}
+
+/// `/api/*` 的统一鉴权中间件。
+///
+/// 以前每个 handler 开头都要手写三行 `if !check_auth(..) { return unauthorized(); }`，
+/// 113 处重复之外，真正的风险是**新增端点时漏写一次就是越权**，而且没有任何
+/// 编译期提示。挂成路由层之后，`/api` 下的端点默认受保护，是结构性保证而不是
+/// 纪律问题。
+async fn auth_guard(
+    State(state): State<SharedState>,
+    req: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if request_authed(req.headers(), req.uri().query(), &state) {
+        return next.run(req).await;
+    }
+    unauthorized()
 }
 
 /// C-06：会话 id 字符白名单——只允许字母数字与 `-_`，≤64 字符，防路径穿越。
@@ -327,6 +355,12 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/term/kill", post(term_kill))
         .route("/term/clear", post(term_clear))
         .route("/health", get(health))
+        // 统一鉴权：`/api/*` 下的每条路由都由 auth_guard 校验 token，
+        // handler 里不再各自手写守卫。放在 nest 之前，404 也一并走鉴权。
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth_guard,
+        ))
         .with_state(state.clone());
 
     // Host / Origin 中间件覆盖全部路由(含 `/` 与 fallback 的静态页):token
@@ -414,7 +448,6 @@ fn load_index() -> std::io::Result<String> {
 
 #[derive(Debug, Deserialize)]
 struct EventsQuery {
-    token: Option<String>,
     /// 客户端已收到的最大 `seq`。带上它表示「断线重连」：先把缓冲里
     /// `seq > since` 的事件补发一遍，再进入实时流。缺省 = 首次连接，不回放。
     #[serde(default)]
@@ -426,12 +459,8 @@ struct EventsQuery {
 
 async fn sse_events(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<EventsQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     // 先订阅再取快照：两步之间发布的事件会同时躺在 backlog 和 channel 里，
     // 客户端按 seq 去重，宁可重复不可丢失。
     let sid = q.session.clone().unwrap_or_default();
@@ -552,12 +581,8 @@ struct ChatReq {
 
 async fn chat(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(req): Json<ChatReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if req.retry {
         if req.session_id.is_empty() {
             return bad_request("retry requires an existing session_id");
@@ -685,24 +710,16 @@ struct PendingEditReq {
 
 async fn list_pending(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     Json(json!({"pending": state.agent.pending_inputs(&id).await})).into_response()
 }
 
 async fn edit_pending(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path((id, pending_id)): Path<(String, String)>,
     Json(req): Json<PendingEditReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if req.text.trim().is_empty() {
         return bad_request("pending text is required");
     }
@@ -718,12 +735,8 @@ async fn edit_pending(
 
 async fn delete_pending(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path((id, pending_id)): Path<(String, String)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.remove_pending_input(&id, &pending_id).await {
         Some(item) => Json(json!({"ok": true, "pending": item})).into_response(),
         None => not_found("pending message"),
@@ -757,12 +770,8 @@ struct SessionRef {
 
 async fn interrupt(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<SessionRef>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ok = state.agent.interrupt(&r.session_id).await;
     Json(json!({"interrupted": ok})).into_response()
 }
@@ -775,12 +784,8 @@ struct PermReq {
 
 async fn permission(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<PermReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let Some(d) = Decision::from_str(&r.decision) else {
         return bad_request("decision must be once|always|deny");
     };
@@ -796,12 +801,8 @@ struct AnswerReq {
 
 async fn answer(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<AnswerReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ok = state.questions.answer(&r.call_id, &r.answer).await;
     Json(json!({"answered": ok})).into_response()
 }
@@ -810,10 +811,7 @@ async fn answer(
 
 /// GET /api/pending:当前挂起的权限请求。前端断线重连后用它恢复面板,
 /// 字段形状与 permission.request 事件一致(`id` 即事件里的 `callId`)。
-async fn pending_permissions(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn pending_permissions(State(state): State<SharedState>) -> Response {
     let list = state.broker.pending_list().await;
     Json(json!({"permissions": list})).into_response()
 }
@@ -823,14 +821,9 @@ async fn pending_permissions(State(state): State<SharedState>, headers: HeaderMa
 /// `~/.parable/uploads/`,返回的 `path` 直接可被 ChatReq.attachments
 /// (`Attachment{path,name,size}`)引用。
 async fn upload_attachment(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let Some(name) = q
         .get("name")
         .map(|s| s.trim().to_string())
@@ -907,13 +900,8 @@ fn is_loopback_url(url: &str) -> bool {
 }
 
 async fn service_open(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<OpenUrlReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let url = r.url.trim();
     // 只允许打开本机地址：这个接口是「打开发布页」，不是通用 URL 启动器。
     if !is_loopback_url(url) {
@@ -931,13 +919,8 @@ async fn service_open(
 /// 打不开新标签（没有 new-window handler）时的唯一出路。仍然只认
 /// http/https，避免这个接口被当成任意命令启动器使用。
 async fn open_external(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<OpenUrlReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let url = r.url.trim();
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -957,12 +940,7 @@ async fn open_external(
 ///
 /// 先回响应再退出：直接 `exit` 会让客户端拿到连接被重置而不是「已停止」。
 async fn shutdown_service(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     tracing::info!("shutdown requested from the UI");
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -973,12 +951,8 @@ async fn shutdown_service(
 
 async fn reveal_file(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<RevealReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let p = std::path::PathBuf::from(r.path.trim());
     if r.path.trim().is_empty() {
         return bad_request("path is required");
@@ -1060,10 +1034,7 @@ fn is_image_name(name: &str) -> bool {
 
 // ------------------------------------------------------------------ config
 
-async fn get_config(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn get_config(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     // 历史遗留值在回显侧也归一（让 UI 立即看到正确 context）
 
@@ -1096,12 +1067,8 @@ async fn get_config(State(state): State<SharedState>, headers: HeaderMap) -> Res
 
 async fn patch_config(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(v): Json<Value>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let mut cfg = state.config.write().await;
     // 别的进程可能刚改过配置（桌面壳 + 浏览器开发网关共用一份 config.toml）：
     // 先取盘上最新状态再合并本次 PATCH，否则旧快照落盘会把对方新增的
@@ -1440,10 +1407,7 @@ fn merge_provider(cfg: &mut Config, v: &Value) {
 
 // ------------------------------------------------------------------ providers
 
-async fn get_providers(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn get_providers(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     let list: Vec<Value> = cfg
         .providers
@@ -1469,12 +1433,8 @@ struct TestReq {
 /// GET /api/providers/{id}/models —— 从上游拉取该供应商的模型目录。
 async fn list_provider_models(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let cfg = state.config.read().await;
     let Some(p) = cfg.providers.iter().find(|p| p.id == id) else {
         return bad_request("unknown provider");
@@ -1488,12 +1448,8 @@ async fn list_provider_models(
 
 async fn test_provider(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<TestReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let (base, api, key, model_id, thinking) = {
         let cfg = state.config.read().await;
         let Some(p) = cfg.providers.iter().find(|p| p.id == r.provider_id) else {
@@ -1532,10 +1488,7 @@ async fn test_provider(
     }
 }
 
-async fn get_models(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn get_models(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     let mut out = Vec::new();
     for p in cfg.providers.iter().filter(|p| p.enabled) {
@@ -1557,12 +1510,8 @@ async fn get_models(State(state): State<SharedState>, headers: HeaderMap) -> Res
 
 async fn list_sessions(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, q.get("token").map(|s| s.as_str()), &state) {
-        return unauthorized();
-    }
     let query = q.get("q").cloned().unwrap_or_default();
     let mut list = state.store.list(&query).await;
     // The sidebar renders every entry it gets. With thousands of sessions
@@ -1598,12 +1547,8 @@ async fn list_sessions(
 /// GET /api/search/messages?q=… —— 全文搜索所有会话里的消息正文。
 async fn search_messages(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, q.get("token").map(|s| s.as_str()), &state) {
-        return unauthorized();
-    }
     let query = q.get("q").cloned().unwrap_or_default();
     if query.trim().is_empty() {
         return Json(json!({"hits": []})).into_response();
@@ -1625,12 +1570,8 @@ struct NewSessionReq {
 
 async fn new_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<NewSessionReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let fallback_ws = state.config.read().await.workspace.clone();
     let ws = if r.workspace.is_empty() {
         fallback_ws.clone()
@@ -1660,12 +1601,8 @@ struct ForkSessionReq {
 /// POST /session/fork —— 复制一个会话给侧聊用：历史全带走，主对话不受影响。
 async fn fork_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<ForkSessionReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = state.config.read().await.workspace.clone();
     let title = if r.title.is_empty() { "Side chat".to_string() } else { r.title };
     let (s, forked_at) = match state.store.fork(&r.session_id, &ws, &title).await {
@@ -1724,12 +1661,8 @@ struct RetryMessageReq {}
 /// 不会在会话末尾凭空多出一条。idx 为存储下标。
 async fn retry_message(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path((id, idx)): Path<(String, usize)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let msgs = state.store.messages(&id).await;
     let Some(m) = msgs.get(idx) else {
         return bad_request(&format!("message {idx} not found"));
@@ -1769,13 +1702,9 @@ async fn retry_message(
 
 async fn edit_message(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path((id, idx)): Path<(String, usize)>,
     Json(r): Json<EditMessageReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let res = match r.tools {
         None => {
             state
@@ -1809,12 +1738,8 @@ async fn edit_message(
 
 async fn delete_message(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path((id, idx)): Path<(String, usize)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.store.delete_message(&id, idx).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => bad_request(&e.to_string()),
@@ -1832,13 +1757,9 @@ struct TruncateReq {
 
 async fn truncate_messages(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<TruncateReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.store.delete_range(&id, r.from, r.to).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => bad_request(&e.to_string()),
@@ -1847,12 +1768,8 @@ async fn truncate_messages(
 
 async fn session_messages(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let msgs = state.store.neutral_messages(&id).await;
     // hidden 消息（子代理完成通报）随消息流下发：前端把它渲染成回答上方
     // 的细标识行，而不是普通气泡；模型历史照常包含。
@@ -1862,12 +1779,8 @@ async fn session_messages(
 
 async fn compact_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let model = state.config.read().await.model.clone();
     match state.agent.compact_now(&id, &model).await {
         Ok(v) => Json(v).into_response(),
@@ -1886,12 +1799,8 @@ struct GoalReq {
 
 async fn get_goal(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let goal = state.store.get_goal(&id).await;
     Json(json!({"goal": goal})).into_response()
 }
@@ -1900,12 +1809,8 @@ async fn get_goal(
 /// send to the provider (raw override / built-in + goal + plugin sections).
 async fn session_prompt(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let system = state.agent.system_preview(&id).await;
     let builtin = state
         .config
@@ -1919,13 +1824,9 @@ async fn session_prompt(
 
 async fn post_goal(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<GoalReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if state.store.load(&id).await.is_none() {
         return bad_request("session not found");
     }
@@ -1976,24 +1877,14 @@ async fn post_goal(
 }
 
 async fn list_plugins(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let store = crate::plugin::PluginStore::new();
     Json(json!({"plugins": store.scan()})).into_response()
 }
 
 async fn toggle_plugin(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let store = crate::plugin::PluginStore::new();
     match store.toggle(&id) {
         Ok(enabled) => Json(json!({"ok": true, "enabled": enabled})).into_response(),
@@ -2002,13 +1893,8 @@ async fn toggle_plugin(
 }
 
 async fn delete_plugin(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let store = crate::plugin::PluginStore::new();
     match store.delete(&id) {
         Ok(()) => Json(json!({"ok": true})).into_response(),
@@ -2033,13 +1919,9 @@ struct PatchSession {
 
 async fn patch_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<PatchSession>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let res = state
         .store
         .update_meta(&id, |m| {
@@ -2070,12 +1952,8 @@ async fn patch_session(
 
 async fn delete_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.store.delete(&id).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
@@ -2083,11 +1961,8 @@ async fn delete_session(
 }
 
 /// GET /api/sessions/export — 全部会话打包为单个 JSON（备份/迁移用）。
-async fn export_sessions(State(state): State<SharedState>, headers: HeaderMap) -> Response {
+async fn export_sessions(State(state): State<SharedState>) -> Response {
     use axum::http::header;
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let mut out: Vec<Value> = Vec::new();
     for s in state.store.list("").await {
         if let Some(full) = state.store.load(&s.id).await {
@@ -2133,12 +2008,8 @@ async fn export_sessions(State(state): State<SharedState>, headers: HeaderMap) -
 ///     进存储——它会一直卡在重放与模型历史里。
 async fn import_sessions(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // 三种可接受形状 → 统一的 Vec<Value>
     let raw_sessions: Vec<Value> = if let Some(arr) = body.get("sessions").and_then(|s| s.as_array()) {
         arr.clone()
@@ -2233,10 +2104,7 @@ async fn import_sessions(
 }
 
 /// POST /api/sessions/clear-all — 删除全部会话（危险区，前端二次确认）。
-async fn clear_all_sessions(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn clear_all_sessions(State(state): State<SharedState>) -> Response {
     let list = state.store.list("").await;
     let mut n = 0usize;
     for s in &list {
@@ -2256,12 +2124,8 @@ struct ApplyProfileReq {
 /// 套到当前配置并激活（前端模型菜单/设置页一键切换）。
 async fn apply_profile(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<ApplyProfileReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let mut cfg = state.config.write().await;
     cfg.refresh_from_disk();
     let Some(p) = cfg.profiles.iter().find(|p| p.id == r.id).cloned() else {
@@ -2288,12 +2152,8 @@ async fn apply_profile(
 /// 状态与增删统计；已回退的 turn 盘上内容等于快照，状态为 unchanged）。
 async fn list_checkpoints(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let list = state.agent.checkpoints.list_detail(&id).await;
     Json(json!({"checkpoints": list})).into_response()
 }
@@ -2302,13 +2162,9 @@ async fn list_checkpoints(
 /// （快照 vs 当前盘上内容，行级、长段未变更区已折叠）。
 async fn checkpoint_diff(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let Some(turn) = q.get("turn").cloned() else {
         return server_error("checkpoint-diff: missing turn");
     };
@@ -2334,13 +2190,9 @@ struct RewindReq {
 /// POST /api/sessions/{id}/rewind — 回退某 turn 的文件改动。
 async fn rewind_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<RewindReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.checkpoints.restore(&id, &r.turn).await {
         Ok(files) => Json(json!({"ok": true, "files": files})).into_response(),
         Err(e) => server_error(e),
@@ -2350,10 +2202,7 @@ async fn rewind_session(
 // ---------------------------------------------------------------- MCP
 
 /// GET /api/mcp — 配置 + 各服务器实时状态。
-async fn mcp_state(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn mcp_state(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     let servers = cfg.mcp_servers.clone();
     drop(cfg);
@@ -2369,12 +2218,8 @@ struct McpSaveReq {
 /// POST /api/mcp — 保存服务器清单并应用到管理器（移除的杀进程）。
 async fn mcp_save(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<McpSaveReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     {
         let mut cfg = state.config.write().await;
         cfg.refresh_from_disk();
@@ -2396,12 +2241,8 @@ struct McpConnectReq {
 /// POST /api/mcp/connect — 显式连接一台服务器并拉工具清单。
 async fn mcp_connect(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<McpConnectReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if let Err(e) = state.agent.mcp.connect(&r.id).await {
         return server_error(e);
     }
@@ -2420,13 +2261,9 @@ struct ArchiveReq {
 
 async fn archive_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<ArchiveReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.archive_session(&id, r.stop).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => server_error(e),
@@ -2435,12 +2272,8 @@ async fn archive_session(
 
 async fn unarchive_session(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.unarchive_session(&id).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => server_error(e),
@@ -2449,10 +2282,7 @@ async fn unarchive_session(
 
 // ---------------------------------------------------------------- schedule & agents
 
-async fn list_tasks(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn list_tasks(State(state): State<SharedState>) -> Response {
     let tasks = state.schedule.store().list().await;
     Json(json!({"tasks": tasks})).into_response()
 }
@@ -2534,12 +2364,8 @@ fn parse_target(v: Option<&Value>, fallback_session: &str) -> crate::schedule::T
 
 async fn create_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<CreateTaskReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let target = parse_target(r.target.as_ref(), &r.session_id);
     let action = parse_action(r.action.as_ref());
     match state
@@ -2554,12 +2380,8 @@ async fn create_task(
 
 async fn get_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.schedule.store().get(&id).await {
         Some(t) => Json(json!(t)).into_response(),
         None => bad_request("unknown task"),
@@ -2580,13 +2402,9 @@ struct EditTaskReq {
 
 async fn edit_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<EditTaskReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if r.action.as_deref() == Some("delete") {
         return match state.schedule.store().delete(&id).await {
             Ok(()) => Json(json!({"ok": true})).into_response(),
@@ -2629,12 +2447,8 @@ async fn edit_task(
 
 async fn delete_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.schedule.store().delete(&id).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
@@ -2644,12 +2458,8 @@ async fn delete_task(
 /// Run a task immediately, as the UI's "run now" affordance does.
 async fn run_task_now(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let Some(mut task) = state.schedule.store().get(&id).await else {
         return bad_request("unknown task");
     };
@@ -2712,12 +2522,8 @@ async fn run_task_now(
 /// `turn.end` 事件丢了（慢客户端被 broadcast 缓冲甩掉），UI 必须复位。
 async fn turn_running(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<SessionQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let sid = q.session.unwrap_or_default();
     let running = if sid.is_empty() {
         false
@@ -2734,24 +2540,14 @@ async fn turn_running(
 /// `exact: true` 表示 path 存的是字面量（shell 存命令原文），匹配按等值比较；
 /// 否则按 glob 语义。
 async fn get_permissions(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let rs = crate::permission::RuleSet::load();
     Json(json!({ "allow": rs.allow, "deny": rs.deny, "ask": rs.ask })).into_response()
 }
 
 async fn put_permissions(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // 整体反序列化：allow / deny / ask 三张表 + 每条规则的 cmd 命令模式
     let rs: crate::permission::RuleSet = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -2765,22 +2561,15 @@ async fn put_permissions(
 
 // ------------------------------------------------------------------ memory
 
-async fn list_memory(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn list_memory(State(state): State<SharedState>) -> Response {
     let items = state.memory.list().await;
     Json(json!({"memories": items})).into_response()
 }
 
 async fn save_memory(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(input): Json<crate::memory::MemoryInput>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.memory.upsert(input).await {
         Ok(m) => Json(json!({"ok": true, "memory": m})).into_response(),
         Err(e) => bad_request(&e.to_string()),
@@ -2789,13 +2578,9 @@ async fn save_memory(
 
 async fn update_memory(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<u64>,
     Json(mut input): Json<crate::memory::MemoryInput>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     input.id = Some(id);
     match state.memory.upsert(input).await {
         Ok(m) => Json(json!({"ok": true, "memory": m})).into_response(),
@@ -2805,22 +2590,15 @@ async fn update_memory(
 
 async fn delete_memory(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<u64>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.memory.remove(id).await {
         Ok(removed) => Json(json!({"ok": true, "removed": removed})).into_response(),
         Err(e) => server_error(e),
     }
 }
 
-async fn clear_memory(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn clear_memory(State(state): State<SharedState>) -> Response {
     match state.memory.clear().await {
         Ok(n) => Json(json!({"ok": true, "cleared": n})).into_response(),
         Err(e) => server_error(e),
@@ -2832,12 +2610,8 @@ async fn clear_memory(State(state): State<SharedState>, headers: HeaderMap) -> R
 /// `GET /api/skills?scope=user|project`
 async fn list_skills(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     let scope = q.get("scope").map(|s| s.as_str());
     let listing = crate::skills::list(&ws, scope);
@@ -2854,12 +2628,8 @@ async fn list_skills(
 
 async fn get_skill(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path((scope, id)): axum::extract::Path<(String, String)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     match crate::skills::read_body(&ws, &scope, &id) {
         Some(s) => Json(json!(s)).into_response(),
@@ -2869,12 +2639,8 @@ async fn get_skill(
 
 async fn save_skill(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(input): Json<crate::skills::SkillInput>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     match crate::skills::save(&ws, &input) {
         Ok(s) => Json(json!({"ok": true, "skill": s})).into_response(),
@@ -2884,12 +2650,8 @@ async fn save_skill(
 
 async fn delete_skill(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path((scope, id)): axum::extract::Path<(String, String)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     match crate::skills::remove(&ws, &scope, &id) {
         Ok(removed) => Json(json!({"ok": true, "removed": removed})).into_response(),
@@ -2899,13 +2661,9 @@ async fn delete_skill(
 
 async fn toggle_skill(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path((scope, id)): axum::extract::Path<(String, String)>,
     Json(v): Json<Value>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
     let ws = workspace_of(&state).await;
     match crate::skills::set_enabled(&ws, &scope, &id, enabled) {
@@ -2919,12 +2677,8 @@ async fn toggle_skill(
 
 async fn list_agent_defs(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     let scope = q.get("scope").map(|s| s.as_str());
     let listing = crate::agents::list(&ws, scope);
@@ -2941,12 +2695,8 @@ async fn list_agent_defs(
 
 async fn save_agent_def(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(input): Json<crate::agents::AgentInput>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     match crate::agents::save(&ws, &input) {
         Ok(d) => Json(json!({"ok": true, "agent": d})).into_response(),
@@ -2956,12 +2706,8 @@ async fn save_agent_def(
 
 async fn delete_agent_def(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path((scope, id)): axum::extract::Path<(String, String)>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_of(&state).await;
     match crate::agents::remove(&ws, &scope, &id) {
         Ok(removed) => Json(json!({"ok": true, "removed": removed})).into_response(),
@@ -2971,13 +2717,9 @@ async fn delete_agent_def(
 
 async fn toggle_agent_def(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     axum::extract::Path((scope, id)): axum::extract::Path<(String, String)>,
     Json(v): Json<Value>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
     let ws = workspace_of(&state).await;
     match crate::agents::set_enabled(&ws, &scope, &id, enabled) {
@@ -3000,12 +2742,8 @@ struct AgentRunReq {
 /// the given session's tree wearing the profile's name/persona/model/tools.
 async fn run_agent_def(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<AgentRunReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if r.task.trim().is_empty() {
         return bad_request("task must not be empty");
     }
@@ -3079,12 +2817,8 @@ fn resolve_requested_workspace(requested: &str, fallback: &str) -> String {
 /// other conversations' subagents into this one.
 async fn list_agents(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<SessionQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let kids = match q.session {
         Some(sid) if !sid.is_empty() => {
             let root = root_of(&state, &sid).await;
@@ -3105,12 +2839,8 @@ async fn root_of(state: &SharedState, session_id: &str) -> String {
 
 async fn interrupt_agent(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // 面板请求不带调用方会话：先查出子代理所属根，再在其子树内中断。
     let root = state
         .subagents
@@ -3143,13 +2873,9 @@ struct AgentSayReq {
 /// 则续开新轮（子会话历史完整保留）。
 async fn agent_say(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     Json(r): Json<AgentSayReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // C-11：与 /api/chat 同一套 permission_mode 白名单，非法值直接 400。
     if !r.permission_mode.is_empty()
         && !crate::config::PERMISSION_MODES.contains(&r.permission_mode.as_str())
@@ -3188,12 +2914,8 @@ async fn agent_say(
 /// The board and roster of one agent tree.
 async fn get_team(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<SessionQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let sid = match q.session {
         Some(s) if !s.is_empty() => s,
         _ => return bad_request("`session` query parameter is required"),
@@ -3222,12 +2944,8 @@ struct TeamModeReq {
 /// copy of the same decision.
 async fn set_team_mode(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<TeamModeReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let root = root_of(&state, &r.session_id).await;
     if root != r.session_id {
         return bad_request("team mode can only be changed from the root session");
@@ -3264,12 +2982,8 @@ struct TeamTaskReq {
 /// Create one task on the shared board.
 async fn create_team_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<TeamTaskReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let root = root_of(&state, &r.session_id).await;
     // T-01：整板读-改-写放在 per-root 锁内，并发 create/update 不互相覆盖。
     let board_lock = state.store.team_lock(&root).await;
@@ -3331,13 +3045,9 @@ struct TeamTaskUpdateReq {
 /// Apply one compare-and-set transition to a shared task.
 async fn update_team_task(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Path(task_id): Path<String>,
     Json(r): Json<TeamTaskUpdateReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let action = match crate::team::TaskAction::parse(&r.action) {
         Some(a) => a,
         None => return bad_request("unknown action; expected claim | release | edit | set_dependencies | complete | reopen | reassign | delete"),
@@ -3402,10 +3112,7 @@ async fn update_team_task(
     Json(json!({"task": view})).into_response()
 }
 
-async fn health(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn health(State(state): State<SharedState>) -> Response {
     Json(json!({"ok": true, "uptimeMs": crate::event::now_ms().saturating_sub(state.started_at)}))
         .into_response()
 }
@@ -3445,12 +3152,8 @@ fn ws_error(e: &crate::HarnessError) -> Response {
 /// GET /api/fs/tree — one directory level of the workspace.
 async fn fs_tree(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
     match crate::wsfs::tree(&ws, &path) {
@@ -3462,12 +3165,8 @@ async fn fs_tree(
 /// GET /api/fs/file — read a text file.
 async fn fs_file(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
     let offset = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(1);
@@ -3481,12 +3180,8 @@ async fn fs_file(
 /// GET /api/fs/search — find files by name.
 async fn fs_search(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_root(&state).await;
     let query = q.get("q").cloned().unwrap_or_default();
     match crate::wsfs::search(&ws, &query) {
@@ -3496,10 +3191,7 @@ async fn fs_search(
 }
 
 /// GET /api/git/status — working-tree status of the workspace.
-async fn git_status(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn git_status(State(state): State<SharedState>) -> Response {
     let ws = workspace_root(&state).await;
     match crate::git::status(&ws) {
         Ok(s) => Json(json!({"status": s})).into_response(),
@@ -3510,12 +3202,8 @@ async fn git_status(State(state): State<SharedState>, headers: HeaderMap) -> Res
 /// GET /api/git/diff — diff for one file.
 async fn git_diff(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
     match crate::git::diff(&ws, &path) {
@@ -3527,11 +3215,7 @@ async fn git_diff(
 /// GET /api/browser/state — the controlled browser's current page.
 async fn browser_history_go<const DELTA: i32>(
     State(state): State<SharedState>,
-    headers: HeaderMap,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.computer.history_go(DELTA).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
@@ -3548,12 +3232,8 @@ struct BrowserReloadQuery {
 
 async fn browser_reload(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<BrowserReloadQuery>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let hard = q
         .hard
         .as_deref()
@@ -3579,12 +3259,8 @@ struct BrowserClickReq {
 
 async fn browser_click(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserClickReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     match state.agent.computer.click_at(r.x, r.y).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
@@ -3603,12 +3279,8 @@ struct BrowserScrollReq {
 
 async fn browser_scroll(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserScrollReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // 页面坐标防越界：侧栏换算后可能因图片取整多出 0.5px。
     let x = r.x.clamp(0.0, 100_000.0);
     let y = r.y.clamp(0.0, 100_000.0);
@@ -3633,12 +3305,8 @@ struct BrowserInputReq {
 
 async fn browser_input(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserInputReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let bridge = state.agent.computer.clone();
     let res = if let Some(key) = r.key.as_deref().filter(|k| !k.is_empty()) {
         bridge.press_key_combo(key).await
@@ -3666,12 +3334,8 @@ struct BrowserViewportReq {
 
 async fn browser_viewport(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserViewportReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let bridge = state.agent.computer.clone();
     let (w, h) = match (r.width, r.height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
@@ -3692,10 +3356,7 @@ async fn browser_viewport(
     }
 }
 
-async fn browser_stop(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_stop(State(state): State<SharedState>) -> Response {
     match state.agent.computer.stop_loading().await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
@@ -3704,13 +3365,7 @@ async fn browser_stop(State(state): State<SharedState>, headers: HeaderMap) -> R
 /// about:blank 会被 Chromium 无视而回退普通窗口。页面本身是惰性占位。
 /// C-16：必须携带有效 token；此页禁止注入凭据/状态数据。
 async fn browser_boot(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<IndexQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     axum::response::Html(
         "<!doctype html><title>Parable Browser</title>         <body style=\"margin:0;display:grid;place-items:center;height:100vh;         background:#1f1e1d;color:#8a8a85;font:14px/1.6 system-ui\">         Parable Browser</body>",
     )
@@ -3731,19 +3386,13 @@ fn browser_meta_json(m: &crate::computer::BrowserUiMeta) -> Value {
 }
 
 /// GET /api/browser/meta — URL / 标题 / 加载状态 / 历史按钮 / 视口。
-async fn browser_meta(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_meta(State(state): State<SharedState>) -> Response {
     let bridge = state.agent.computer.clone();
     Json(browser_meta_json(&bridge.ui_meta().await)).into_response()
 }
 
 /// GET /api/browser/state — 元信息 + 当前画面。
-async fn browser_state(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_state(State(state): State<SharedState>) -> Response {
     let bridge = state.agent.computer.clone();
     let meta = bridge.ui_meta().await;
     // 截图失败（浏览器还没起来）不拖垮整个请求：侧栏仍能显示 URL 与标题。
@@ -3754,10 +3403,7 @@ async fn browser_state(State(state): State<SharedState>, headers: HeaderMap) -> 
 }
 
 /// GET /api/browser/text — 页面可见文本，只在用户展开「页面文本」时取。
-async fn browser_text(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_text(State(state): State<SharedState>) -> Response {
     match state.agent.computer.page_text().await {
         Ok(text) => Json(json!({"text": text})).into_response(),
         Err(e) => server_error(e),
@@ -3777,12 +3423,8 @@ struct BrowserNavigateReq {
 /// POST /api/browser/navigate — point the controlled browser at a URL.
 async fn browser_navigate(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserNavigateReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let bridge = state.agent.computer.clone();
     let res = if r.mode.as_deref() == Some("window") {
         bridge.navigate_in_window(&r.url).await
@@ -3798,10 +3440,7 @@ async fn browser_navigate(
 // ------------------------------------------------------------------ 浏览器 cookie 导入
 
 /// GET /api/browser/cookies/sources — 本机可导入的浏览器/配置清单。
-async fn browser_cookie_sources(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_cookie_sources() -> Response {
     let sources = crate::cookies::detect_sources();
     let jar = crate::cookies::CookieJar::load();
     Json(json!({
@@ -3826,12 +3465,8 @@ struct BrowserCookieImportReq {
 /// 持久 jar，再注入内置浏览器。单个来源失败不拖垮整批。
 async fn browser_cookie_import(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserCookieImportReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     if r.sources.is_empty() {
         return bad_request("没有选择导入来源");
     }
@@ -3882,10 +3517,7 @@ async fn browser_cookie_import(
 }
 
 /// POST /api/browser/cookies/clear — 清空持久 jar 与内置浏览器 cookie。
-async fn browser_cookie_clear(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn browser_cookie_clear(State(state): State<SharedState>) -> Response {
     let mut jar = crate::cookies::CookieJar::load();
     jar.clear();
     let _ = jar.save();
@@ -3908,12 +3540,8 @@ struct BrowserCookiePasteReq {
 /// 无法从其他浏览器还原，这条路径是用户的可靠兜底。
 async fn browser_cookie_paste(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<BrowserCookiePasteReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let entries = match crate::cookies::parse_pasted(&r.text, &r.domain) {
         Ok(e) => e,
         Err(e) => return bad_request(&e.to_string()),
@@ -3954,12 +3582,8 @@ struct TermExecReq {
 /// The command still runs with the workspace as its root.
 async fn term_exec(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Json(r): Json<TermExecReq>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let command = r.command.trim().to_string();
     if command.is_empty() {
         return bad_request("command is required");
@@ -4013,13 +3637,8 @@ struct TermStartReq {
 /// 「启动即可见、输出边跑边看、随时能杀」的常驻会话。
 async fn term_start(
     State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(r): Json<TermStartReq>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let command = r.command.trim().to_string();
     if command.is_empty() {
         return bad_request("command is required");
@@ -4044,12 +3663,7 @@ async fn term_start(
 /// GET /api/term/list — 列出全部后台终端（含已结束的尾部输出）。
 async fn term_list(
     State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let jobs = state.terms.list().await;
     Json(json!({ "jobs": jobs, "running": jobs.iter().filter(|j| j.status == "running").count() }))
         .into_response()
@@ -4063,13 +3677,8 @@ struct TermKillReq {
 /// POST /api/term/kill — 终止一个正在跑的后台终端。
 async fn term_kill(
     State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
     Json(r): Json<TermKillReq>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let killed = state.terms.kill(&state.hub, r.id.trim()).await;
     Json(json!({ "killed": killed })).into_response()
 }
@@ -4077,20 +3686,12 @@ async fn term_kill(
 /// POST /api/term/clear — 清掉已结束的后台终端，运行中的保留。
 async fn term_clear(
     State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     state.terms.clear().await;
     Json(json!({ "ok": true })).into_response()
 }
 
-async fn status(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
+async fn status(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     Json(json!({
         "uptimeMs": crate::event::now_ms().saturating_sub(state.started_at),
@@ -4138,12 +3739,7 @@ fn estimate_context_tokens(sess: &crate::session::Session) -> u64 {
 /// 占用（不是会话累计计费 token），无会话为 0 且 `estimated:false`。
 async fn environment(
     State(state): State<SharedState>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let (model_json, ctx_limit, workspace, permission_mode, sandbox_mode, auto_model, fallback_chain) = {
         let cfg = state.config.read().await;
         let (model_json, limit) = match cfg.active_model() {
@@ -4282,12 +3878,8 @@ async fn environment(
 /// （累计 > 0）时 `supported:true`，否则前端显示 `—`。
 async fn telemetry(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<SessionQuery>,
 ) -> Response {
-    if !check_auth(&headers, q.token.as_deref(), &state) {
-        return unauthorized();
-    }
     let sid = q.session.unwrap_or_default();
     let now = crate::event::now_ms();
 
@@ -4416,12 +4008,8 @@ async fn telemetry(
 /// strip and the heatmap are always all-time.
 async fn get_usage(
     State(state): State<SharedState>,
-    headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     let range = match q.get("range").map(|s| s.as_str()) {
         Some("7d") => "7d",
         Some("30d") => "30d",
@@ -4452,9 +4040,6 @@ async fn get_usage(
 }
 
 async fn tools(State(state): State<SharedState>, headers: HeaderMap) -> Response {
-    if !check_auth(&headers, None, &state) {
-        return unauthorized();
-    }
     // Same search-preference tailoring as a real turn, so the UI listing
     // matches what the model actually gets.
     let (pref, key, akey) = {
