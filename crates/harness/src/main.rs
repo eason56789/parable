@@ -155,6 +155,15 @@ async fn main() -> anyhow::Result<()> {
                     cfg_hosts.join(", ")
                 }
             );
+            // 0.0.0.0 意味着所有网卡（含公共 Wi-Fi、咖啡厅热点）都能连上，
+            // 只靠 token 挡着。绑到具体网卡 IP（哪怕是 Tailscale 的 100.x）
+            // 能把暴露面缩到那一张网卡上——这是更该推荐的用法。
+            if bind == "0.0.0.0" || bind == "::" {
+                println!(
+                    "  tip: bind to a specific interface address instead of 0.0.0.0 \
+(e.g. your Tailscale IP) to limit who can reach this port."
+                );
+            }
         }
     }
 
