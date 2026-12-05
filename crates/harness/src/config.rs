@@ -393,6 +393,21 @@ pub fn project_overlay(workspace: &std::path::Path) -> Option<Value> {
     out
 }
 
+/// 项目 overlay 的 permission_mode 是否只是「收紧」：full→ws/ask、ws→ask
+/// 允许，反向放宽拒绝。信任边界：项目 settings.json 属于仓库内容，克隆
+/// 仓库的作者不能借它给本机解锁更高权限；用户在 UI 里的显式选择不受限。
+pub fn overlay_mode_tightens(current: &str, project: &str) -> bool {
+    fn rank(m: &str) -> u8 {
+        match m {
+            "full" => 2,
+            "ws" => 1,
+            // ask 与未知值都按最严档处理（未知值在权限引擎里本来就走 ask 语义）。
+            _ => 0,
+        }
+    }
+    rank(project) <= rank(current)
+}
+
 /// 项目覆盖白名单键：只允许这些键生效（防项目文件越权改 provider/key）。
 pub const OVERLAY_KEYS: [&str; 8] = [
     "permission_mode",
@@ -1044,5 +1059,25 @@ mod tests {
         .unwrap();
         cfg.normalize();
         assert_eq!(cfg.extra_dirs, vec!["C:/data/a", "C:/data/b"]);
+    }
+
+    #[test]
+    fn overlay_mode_only_allows_tightening() {
+        // full > ws > ask；项目 overlay 只能同档或收紧，反向放宽拒绝。
+        assert!(overlay_mode_tightens("ask", "ask"));
+        assert!(overlay_mode_tightens("ws", "ask"));
+        assert!(overlay_mode_tightens("ws", "ws"));
+        assert!(overlay_mode_tightens("full", "ask"));
+        assert!(overlay_mode_tightens("full", "ws"));
+        assert!(overlay_mode_tightens("full", "full"));
+
+        assert!(!overlay_mode_tightens("ask", "ws"));
+        assert!(!overlay_mode_tightens("ask", "full"));
+        assert!(!overlay_mode_tightens("ws", "full"));
+
+        // 未知档位按最严档 ask 计：不能被项目文件放宽到 ws/full。
+        assert!(overlay_mode_tightens("bogus", "ask"));
+        assert!(!overlay_mode_tightens("bogus", "ws"));
+        assert!(!overlay_mode_tightens("bogus", "full"));
     }
 }

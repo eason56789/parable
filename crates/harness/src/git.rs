@@ -126,6 +126,15 @@ fn check_within(workspace: &Path, path: &str) -> Result<PathBuf, HarnessError> {
     if trimmed.is_empty() {
         return Err(HarnessError::Tool("path is required".into()));
     }
+    // P3：pathspec 魔法串（`:(top)`、`:/foo`、`:!x` …）。git 会把 `:` 开头的
+    // 参数当 pathspec 魔法解析，`:/` 直接锚定仓库根——越出 workspace 指向
+    // 仓库内任意文件。词法校验挡不住它（`:/x` 拼进 workspace 后仍是合法
+    // 相对路径），必须在进 git 之前显式拒绝。
+    if trimmed.starts_with(':') {
+        return Err(HarnessError::Tool(format!(
+            "拒绝 git pathspec 魔法串（以 `:` 开头，可越出工作区锚定仓库根）: {trimmed}"
+        )));
+    }
     if Path::new(trimmed).is_absolute() {
         return Err(HarnessError::Tool(format!("拒绝绝对路径: {trimmed}")));
     }
@@ -460,6 +469,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let s = status(&dir).unwrap();
         assert!(!s.is_repo);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_within_rejects_pathspec_magic() {
+        let dir = std::env::temp_dir().join(format!("parable-git-magic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for p in [":/", ":(top)", ":!foo", ":(icase)README.md", ":/etc/passwd"] {
+            let err = check_within(&dir, p).unwrap_err();
+            assert!(err.to_string().contains("pathspec"), "{p}: {err}");
+        }
+        // 普通相对路径不受影响。
+        assert!(check_within(&dir, "a.txt").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

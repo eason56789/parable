@@ -311,10 +311,37 @@ fn looks_binary(bytes: &[u8]) -> bool {
     ctrl * 10 > sample.len()
 }
 
+/// 写盘前 TOCTOU 复核：最终分量若是 symlink（Unix）或重解析点
+/// （Windows junction 也是重解析点），说明写盘前路径已被替换，直接拒绝，
+/// 避免跟随链接覆写指向的外部文件。
+fn reject_symlink_target(path: &Path) -> Result<(), HarnessError> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(HarnessError::Tool(format!(
+                    "拒绝写入 {}：落盘前复核发现目标是 symlink/junction（写盘前被替换？），已阻止",
+                    path.display()
+                )));
+            }
+        }
+        if meta.file_type().is_symlink() {
+            return Err(HarnessError::Tool(format!(
+                "拒绝写入 {}：落盘前复核发现目标是 symlink（写盘前被替换？），已阻止",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn write_file(path: &Path, content: &str) -> Result<ToolOutcome, HarnessError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    reject_symlink_target(path)?;
     let existed = path.exists();
     let old = std::fs::read_to_string(path).ok().unwrap_or_default();
     std::fs::write(path, content)?;
@@ -375,6 +402,7 @@ pub fn edit_file(
     } else {
         text.replacen(old, new, 1)
     };
+    reject_symlink_target(path)?;
     std::fs::write(path, &updated)?;
     let (added, removed, lines) = diff_lines(&text, &updated);
     Ok(ToolOutcome {

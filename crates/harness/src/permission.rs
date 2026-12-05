@@ -408,8 +408,17 @@ impl SandboxPolicy {
                 return false;
             }
             if a.ends_with('.') {
-                // 网段前缀写法（如 `10.0.0.`）：主机以前缀开头即放行。
-                host.starts_with(&a)
+                // 网段前缀写法（如 `10.0.0.`）：只按 IP 段匹配——剩余部分必须
+                // 是纯数字/点组成的 IPv4 续段。否则 `10.0.0.evil.com` 以该
+                // 前缀开头即被放行，攻击者把数据外带出白名单（域名白名单只
+                // 接受精确或 .suffix 形式，见下方分支）。strip_prefix 同时
+                // 覆盖 host 短于前缀的情况，不会越界切片。
+                match host.strip_prefix(&a) {
+                    Some(rest) => {
+                        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                    }
+                    None => false,
+                }
             } else {
                 host == a || host.ends_with(&format!(".{a}"))
             }
@@ -1084,6 +1093,21 @@ mod tests {
             policy.check_network_command("curl https://api.example.com/v1"),
             SandboxVerdict::Allow
         ));
+    }
+
+    #[test]
+    fn network_prefix_only_matches_ipv4_segment() {
+        let policy = SandboxPolicy {
+            mode: "enforce".into(),
+            network_allow: vec!["10.0.0.".into()],
+        };
+        assert!(policy.host_allowed("10.0.0.1"));
+        assert!(policy.host_allowed("10.0.0.255"));
+        // 域名形态续段冒充网段：以字符串前缀开头也必须拒绝。
+        assert!(!policy.host_allowed("10.0.0.evil.com"));
+        // 短于前缀 / 不在该网段：拒绝。
+        assert!(!policy.host_allowed("10.0.0"));
+        assert!(!policy.host_allowed("192.168.1.5"));
     }
 
 }

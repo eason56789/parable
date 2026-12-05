@@ -77,17 +77,31 @@ const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycac
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// B-04：密钥/凭据文件名黑名单——列表面板不展示、读取接口拒绝打开。
+/// `tree` / `read` / `search` 三条路径都会先过这里，UI 面板没有任何绕过口。
 fn is_secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower == ".env"
+    // `.env` 前缀覆盖 .env.local / .env.production / .env.staging 等（.env 后
+    // 面常跟环境后缀，精确匹配会漏）。
+    lower.starts_with(".env")
+        // 包管理器 / FTP / git 的凭据文件：npm token、netrc 密码、git 凭据。
+        || lower == ".npmrc"
+        || lower == "_netrc"
+        || lower == ".netrc"
+        || lower == ".git-credentials"
+        // SSH 私钥
         || lower.starts_with("id_rsa")
         || lower.starts_with("id_ed25519")
         || lower.starts_with("id_ecdsa")
         || lower.starts_with("id_dsa")
+        // 证书 / 私钥容器后缀
         || lower.ends_with(".key")
         || lower.ends_with(".pem")
         || lower.ends_with(".p12")
         || lower.ends_with(".pfx")
+        // 密码库 / Java 密钥库
+        || lower.ends_with(".kdbx")
+        || lower.ends_with(".keystore")
+        || lower.ends_with(".jks")
 }
 
 /// Resolve a caller-supplied path against the workspace, refusing anything
@@ -385,5 +399,38 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "sub/b.md");
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn secret_name_blacklist_covers_env_family_and_credentials() {
+        let secrets = [
+            ".env",
+            ".env.local",
+            ".env.production",
+            ".env.staging",
+            ".npmrc",
+            "_netrc",
+            ".netrc",
+            ".git-credentials",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            "server.key",
+            "cert.pem",
+            "cert.p12",
+            "cert.pfx",
+            "vault.kdbx",
+            "store.keystore",
+            "store.jks",
+        ];
+        for name in secrets {
+            assert!(is_secret_name(name), "{name} should be blacklisted");
+            assert!(is_secret_name(&name.to_uppercase()), "{name} uppercase should be blacklisted");
+        }
+        let plain = ["a.txt", "README.md", "notes.md", "index.html", "app.js"];
+        for name in plain {
+            assert!(!is_secret_name(name), "{name} should not be blacklisted");
+        }
     }
 }

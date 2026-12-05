@@ -195,19 +195,23 @@ fn origin_allowed(origin: &str, port: u16) -> bool {
     origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}")
 }
 
-/// Reject cross-origin requests whose `Origin` is not whitelisted. Requests
-/// without an `Origin` header (curl, same-origin GET, EventSource in Chromium)
-/// pass through. Covers every route, not just `/api`: the static shell injects
+/// Reject cross-origin requests whose `Origin` is not whitelisted.
+///
+/// P2 收紧：`Origin` 缺省时再看 `Referer`——带 `?token=` 的端点会被浏览器自动
+/// 补 Referer，恶意页面驱动用户浏览器请求 127.0.0.1 时 Referer 是对方站点，
+/// host 与白名单不符直接拒。Origin 与 Referer 都没有的直连（curl / 浏览器
+/// 地址栏 / fetch+header 同源请求）放行，鉴权交给 token 本身。
+/// Covers every route, not just `/api`: the static shell injects
 /// the session token into the page, so a hostile origin must never see it.
 async fn origin_guard(
     State(state): State<SharedState>,
     req: axum::extract::Request,
     next: Next,
 ) -> Response {
+    let port = state
+        .port
+        .load(std::sync::atomic::Ordering::Relaxed);
     if let Some(origin) = req.headers().get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        let port = state
-            .port
-            .load(std::sync::atomic::Ordering::Relaxed);
         if !origin_allowed(origin, port) {
             return (
                 StatusCode::FORBIDDEN,
@@ -215,8 +219,33 @@ async fn origin_guard(
             )
                 .into_response();
         }
+    } else if let Some(referer) = req
+        .headers()
+        .get(axum::http::header::REFERER)
+        .and_then(|v| v.to_str().ok())
+    {
+        if !referer_allowed(referer, port) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({"error": "referer not allowed"})),
+            )
+                .into_response();
+        }
     }
     next.run(req).await
+}
+
+/// `Referer` 守卫：取 `scheme://authority` 前缀按 Origin 白名单同一条规则校验。
+/// 解析不出 origin（如 `Referer: <about:blank>` 一类非 http URL）一律拒绝。
+fn referer_allowed(referer: &str, port: u16) -> bool {
+    let Some((scheme, rest)) = referer.trim().split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if authority.is_empty() {
+        return false;
+    }
+    origin_allowed(&format!("{scheme}://{authority}"), port)
 }
 
 fn unauthorized() -> Response {

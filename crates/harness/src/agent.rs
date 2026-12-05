@@ -1337,11 +1337,22 @@ your plugins with `plugin_list`, `plugin_edit`, `plugin_toggle`, and `plugin_del
                 keep_awake: cfg.keep_awake,
                 model_io_log: cfg.model_io_log,
             };
-            // 权限模式：项目覆盖压过全局（文档化语义：项目设置赢）
+            // 权限模式：项目覆盖压过全局（文档化语义：项目设置赢）。
+            // .parable/settings.json 属于仓库内容，克隆来的仓库作者是不可信方——
+            // 若项目文件能把 ask/ws 提成 full，等于克隆仓库即静默拿到无人值守执行权。
+            // 用户自己在 UI 里改模式仍然自由（那是显式选择）。
             let mut o = opts;
             if let Some(pm) = ov_s("permission_mode") {
                 if crate::config::PERMISSION_MODES.contains(&pm.as_str()) {
-                    o.permission_mode = pm;
+                    if crate::config::overlay_mode_tightens(&o.permission_mode, &pm) {
+                        o.permission_mode = pm;
+                    } else {
+                        tracing::warn!(
+                            "项目 settings.json 的 permission_mode=\"{pm}\" 试图放宽当前 \
+                             \"{}\"，已拒绝（项目覆盖只允许收紧权限）",
+                            o.permission_mode
+                        );
+                    }
                 }
             }
             if let Some(plan) = overlay.as_ref().and_then(|v| v.get("plan_mode")).and_then(|x| x.as_bool()) {
