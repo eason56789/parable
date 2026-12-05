@@ -248,6 +248,19 @@ fn referer_allowed(referer: &str, port: u16) -> bool {
     origin_allowed(&format!("{scheme}://{authority}"), port)
 }
 
+/// P1：全局响应安全头。`nosniff` 覆盖所有响应（/api/* 的 JSON、HTML 页面、
+/// 导出文件），防止浏览器把响应按嗅探出的类型解释成可执行内容。HTML 专属的
+/// CSP / X-Frame-Options / Referrer-Policy 在 `index()` 与 `browser_boot()`
+/// 里逐点加（那是仅有的两个 HTML 响应点）。
+async fn security_headers_guard(req: axum::extract::Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp
+}
+
 fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({"error":"bad token"}))).into_response()
 }
@@ -424,6 +437,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/", get(index))
         .route("/index.html", get(index))
         .fallback(get(index))
+        .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             origin_guard,
@@ -475,7 +489,40 @@ async fn index(
         axum::http::header::PRAGMA,
         axum::http::HeaderValue::from_static("no-cache"),
     );
+    apply_html_security_headers(resp.headers_mut());
     resp
+}
+
+/// P1：HTML 响应的 CSP / 反嵌入 / 引用策略。
+///
+/// CSP 允许面与页面里的 meta CSP 保持一致（单文件 UI 必须内联脚本，blob:
+/// 截图、data: 字体、GitHub 更新检查都在用），头部策略是在 meta 之上的
+/// 第二道闸（两条策略同时生效，取交集）；`frame-ancestors` 与 `form-action`
+/// 是 meta CSP **不支持**的指令，只能靠响应头补：
+///  - `frame-ancestors 'none'` + `X-Frame-Options: DENY`：拒绝被任意站点
+///    iframe 嵌入（配合 Host/Origin 守卫，防点击劫持与嵌入驱动的 token 泄露）；
+///  - `form-action 'self'`：页面表单只能提交回本服务，防表单劫持外传。
+fn apply_html_security_headers(headers: &mut axum::http::HeaderMap) {
+    // `connect-src` 放行 `blob:` / `data:`：图片灯箱要用 fetch 把 blob URL 读回
+    // 字节（复制到剪贴板 / 另存为 / 添加到聊天）。这两者都是页面自己创建的
+    // 同源数据，不是网络出口，不会扩大外联面——CSP 对 fetch 的 blob:/data:
+    // 与对 <img src> 的放行是两套独立规则，漏了这条链路上全部会 TypeError。
+    const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+        style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+        font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; \
+        frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
+    headers.insert(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
 }
 
 fn load_index() -> std::io::Result<String> {
@@ -975,6 +1022,38 @@ mod tests {
         assert!(!host_allowed("", 65113));
         // 端口未解析前一律拒绝
         assert!(!host_allowed("127.0.0.1:65113", 0));
+    }
+
+    #[test]
+    fn html_security_headers_set() {
+        let mut headers = HeaderMap::new();
+        apply_html_security_headers(&mut headers);
+
+        let csp = headers
+            .get(axum::http::header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .expect("CSP 必须下发");
+        // 反嵌入 / 表单 / base 约束（meta CSP 不支持的指令只能靠头）
+        assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(csp.contains("form-action 'self'"));
+        assert!(csp.contains("base-uri 'self'"));
+        // connect-src 放行面：blob: / data: / GitHub 更新检查不能漏
+        assert!(csp.contains("blob:"));
+        assert!(csp.contains("data:"));
+        assert!(csp.contains("https://api.github.com"));
+
+        assert_eq!(
+            headers
+                .get(axum::http::header::X_FRAME_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::REFERRER_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-referrer")
+        );
     }
 
     #[test]

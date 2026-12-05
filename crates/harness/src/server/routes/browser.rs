@@ -159,10 +159,14 @@ pub(crate) async fn browser_stop(State(state): State<SharedState>) -> Response {
 /// C-16：必须携带有效 token；此页禁止注入凭据/状态数据。
 pub(crate) async fn browser_boot(
 ) -> Response {
-    axum::response::Html(
+    let mut resp = axum::response::Html(
         "<!doctype html><title>Parable Browser</title>         <body style=\"margin:0;display:grid;place-items:center;height:100vh;         background:#1f1e1d;color:#8a8a85;font:14px/1.6 system-ui\">         Parable Browser</body>",
     )
-    .into_response()
+    .into_response();
+    // 第二个 HTML 响应点：与 index() 同一套安全头（CSP 在无脚本的占位页上
+    // 只关 'self' 之外的口子；frame-ancestors 是关键补充）。
+    apply_html_security_headers(resp.headers_mut());
+    resp
 }
 
 /// Browser 侧栏的公共元信息（不含截图，1s 轮询很轻）。
