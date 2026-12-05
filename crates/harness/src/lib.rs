@@ -17,6 +17,7 @@ pub mod git;
 pub mod memory;
 pub mod models;
 pub mod permission;
+pub mod pairing;
 pub mod plugin;
 pub mod provider;
 pub mod schedule;
