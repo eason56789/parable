@@ -166,9 +166,6 @@ pub(crate) struct EditMessageReq {
     to: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct RetryMessageReq {}
-
 /// POST /api/sessions/{id}/messages/{idx}/retry — 重新生成一条用户提问的回答。
 ///
 /// 语义：**替换**，不是追加。删掉这条提问之后的整段（含后续轮次），让历史

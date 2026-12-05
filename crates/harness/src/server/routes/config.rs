@@ -53,7 +53,8 @@ pub(crate) async fn patch_config(
     state
         .agent
         .computer
-        .set_headless(cfg.browser_headless);
+        .set_headless(cfg.browser_headless)
+        .await;
     // 代理设置即时生效（下次请求用新 client）
     crate::config::set_proxy(cfg.http_proxy.clone(), cfg.http_no_proxy.clone());
     if let Err(e) = cfg.save() {

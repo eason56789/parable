@@ -227,20 +227,16 @@ async fn run_headless(
     Ok(())
 }
 
+/// 启动期访问令牌（页面注入 + SSE 的 `?token=`）。
+///
+/// 以前是「时间戳 + pid 过一遍 DefaultHasher，再拼 12 个 hex」。问题在于
+/// `DefaultHasher::new()` 用的是固定 key，输入（启动时刻的纳秒、pid）又都在
+/// 几十 bit 的可猜范围内，等于随机性全靠那 48 bit。现在直接取系统随机源：
+/// 两条 v4 UUID 拼接，244 bit，长度 64 个 hex 字符。
 fn generate_token() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let hash = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        nanos.hash(&mut h);
-        std::process::id().hash(&mut h);
-        format!("{:016x}", h.finish())
-    };
-    format!("{hash}{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+    let mut token = uuid::Uuid::new_v4().simple().to_string();
+    token.push_str(&uuid::Uuid::new_v4().simple().to_string());
+    token
 }
 
 #[cfg(test)]

@@ -736,10 +736,9 @@ pub async fn serve_in(
     agent_base
         .computer
         .set_boot_url(&format!("http://127.0.0.1:{port}/browser-boot?token={token}"));
-    {
-        let cfg = config.read().await;
-        agent_base.computer.set_headless(cfg.browser_headless);
-    }
+    // 无头开关取值后立刻释放读锁，切换要 await 杀旧实例。
+    let browser_headless = config.read().await.browser_headless;
+    agent_base.computer.set_headless(browser_headless).await;
 
     let subagents: crate::subagent::SharedSubagents = Arc::new(
         crate::subagent::SubagentService::new(hub.clone()).with_store(store.clone()),

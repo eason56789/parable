@@ -165,13 +165,17 @@ impl ComputerBridge {
 
     /// 无头开关（默认 true）。false 时回到可见 app 窗口（围观 agent 操作）。
     /// 开关切换后需重建浏览器才生效：杀掉现有实例，下次调用按新模式拉起。
-    pub fn set_headless(&self, on: bool) {
+    ///
+    /// 需要 await：`kill_browser` 要关 WebSocket、等子进程退出。以前这里是
+    /// 同步函数、直接调用异步方法，future 被丢弃——浏览器根本没被杀掉，
+    /// 模式切换实际上不生效。
+    pub async fn set_headless(&self, on: bool) {
         let changed = self.headless.read().map(|g| *g != on).unwrap_or(false);
         if changed {
             if let Ok(mut g) = self.headless.write() {
                 *g = on;
             }
-            self.kill_browser();
+            self.kill_browser().await;
         }
     }
 
@@ -190,7 +194,7 @@ impl ComputerBridge {
             if let Ok(mut g) = self.headless.write() {
                 *g = false;
             }
-            self.kill_browser();
+            self.kill_browser().await;
         }
         self.cmd("Page.navigate", json!({ "url": url })).await?;
         Ok(())

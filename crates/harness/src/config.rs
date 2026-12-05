@@ -389,7 +389,7 @@ pub fn project_overlay(workspace: &std::path::Path) -> Option<Value> {
         .and_then(|s| serde_json::from_str(&s).ok());
     let out = v.as_ref().and_then(|v| v.get("overrides")).cloned();
     let boxd = Box::new((f, mtime, out.clone()));
-    unsafe { CACHE.store(Box::into_raw(boxd), Ordering::Relaxed) };
+    CACHE.store(Box::into_raw(boxd), Ordering::Relaxed);
     out
 }
 

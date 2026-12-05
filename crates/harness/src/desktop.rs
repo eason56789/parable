@@ -133,7 +133,10 @@ pub enum RefOrPoint {
 
 enum JobReply {
     Text(String),
-    Tree { text: String, image: PendingImage },
+    /// 快照只回文本树。截图仍然要在内部抓一次（降采样倍数决定了坐标换算
+    /// 提示），但编码出来的 PNG 没有任何调用方消费，不再随回复一起搬走；
+    /// 真要图请走独立的 `Screenshot` 命令。
+    Tree { text: String },
     Image { image: PendingImage, title: String },
     Windows(Vec<WinInfo>),
 }
@@ -175,7 +178,7 @@ impl DesktopBridge {
 
     pub async fn snapshot_text(&self, scope: Option<String>) -> Result<String, HarnessError> {
         match self.call(Cmd::Snapshot { scope }, 40_000).await? {
-            JobReply::Tree { text, .. } => Ok(text),
+            JobReply::Tree { text } => Ok(text),
             _ => Err(HarnessError::Tool("desktop snapshot 返回异常".into())),
         }
     }
@@ -853,15 +856,9 @@ impl Worker {
             self.walk(&walker, &start, 0, hwnd_hint, &mut nodes, &mut budget);
 
             // 截屏：整个虚拟桌面（与树坐标同一物理像素空间；>1568 宽会降采样）
-            let (image, img_w, img_h, phys_w, phys_h) = capture_screen(None).unwrap_or_else(|_| {
-                (
-                    String::new(),
-                    vw,
-                    vh,
-                    vw,
-                    vh,
-                )
-            });
+            // 截图只用来算「是否被降采样、缩放到多少」，不再随树一起返回。
+            let (_image, img_w, img_h, phys_w, phys_h) =
+                capture_screen(None).unwrap_or_else(|_| (String::new(), vw, vh, vw, vh));
 
             let mut text = render_snapshot(
                 &SnapMeta {
@@ -879,10 +876,7 @@ impl Worker {
                      树中坐标是【物理像素】；若按截图目测坐标操作，请先乘以 {k:.3}（优先用 ref）。\n"
                 ));
             }
-            Ok(JobReply::Tree {
-                text,
-                image: PendingImage { media_type: "image/png".into(), data: image },
-            })
+            Ok(JobReply::Tree { text })
         }
     }
 
