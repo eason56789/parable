@@ -942,6 +942,68 @@ fn _assert_send_sync() {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn broker_cancel_for_session_leaves_other_session_panel() {
+        let _home = crate::testutil::TestHome::new("broker-cancel");
+        let broker = Arc::new(PermissionBroker::new(EventHub::new()));
+
+        let w1 = {
+            let b = broker.clone();
+            tokio::spawn(async move {
+                b.request(
+                    "p1",
+                    "s1",
+                    "write_file",
+                    "a.txt",
+                    Risk::Write,
+                    "modify",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        let w2 = {
+            let b = broker.clone();
+            tokio::spawn(async move {
+                b.request(
+                    "p2",
+                    "s2",
+                    "write_file",
+                    "b.txt",
+                    Risk::Write,
+                    "modify",
+                    None,
+                    None,
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        let list = broker.pending_list().await;
+        let sessions: Vec<&str> = list
+            .iter()
+            .filter_map(|v| v.get("sessionId").and_then(|s| s.as_str()))
+            .collect();
+        assert!(sessions.contains(&"s1"));
+        assert!(sessions.contains(&"s2"));
+
+        // 只取消 s1：s2 挂起的权限面板必须仍在 pending 表里。
+        broker.cancel_for_session("s1").await;
+        let list = broker.pending_list().await;
+        let sessions: Vec<&str> = list
+            .iter()
+            .filter_map(|v| v.get("sessionId").and_then(|s| s.as_str()))
+            .collect();
+        assert_eq!(sessions, vec!["s2"]);
+
+        assert!(broker.resolve("p2", Decision::Once).await);
+        assert!(matches!(w2.await.unwrap().unwrap(), Decision::Once));
+        // s1 的等待者随 sender 被 drop，按拒绝收尾。
+        let _ = w1.await.unwrap();
+    }
+
     #[test]
     fn rule_exact_command_match() {
         let rs = RuleSet {
@@ -1260,6 +1322,21 @@ mod tests {
             SandboxVerdict::Deny { code, .. } => assert_eq!(code, "sandbox:network-unclosed-quote"),
             other => panic!("expected Deny, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn network_prefix_only_matches_ipv4_segment() {
+        let policy = SandboxPolicy {
+            mode: "enforce".into(),
+            network_allow: vec!["10.0.0.".into()],
+        };
+        assert!(policy.host_allowed("10.0.0.1"));
+        assert!(policy.host_allowed("10.0.0.255"));
+        // 域名形态续段冒充网段：以字符串前缀开头也必须拒绝。
+        assert!(!policy.host_allowed("10.0.0.evil.com"));
+        // 短于前缀 / 不在该网段：拒绝。
+        assert!(!policy.host_allowed("10.0.0"));
+        assert!(!policy.host_allowed("192.168.1.5"));
     }
 
 }

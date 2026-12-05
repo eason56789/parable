@@ -1464,16 +1464,6 @@ pub(crate) fn excerpt(text: &str, query_lower: &str) -> Option<String> {
     Some(out)
 }
 
-/// Keep every non-Text part of a message part array, in order.
-/// `Text` parts (and bare strings, which the neutral format also allows) are
-/// the editable surface; thinking / tool_use / tool_result must survive an edit
-/// or the provider sees a dangling tool_result and rejects the replay.
-fn keep_non_text(arr: Vec<Value>) -> Vec<Value> {
-    arr.into_iter()
-        .filter(|p| !(p.is_string() || p.get("Text").is_some()))
-        .collect()
-}
-
 /// 会话 id 合法性：`^[A-Za-z0-9_-]{1,80}$`。
 ///
 /// 不含路径分隔符与点——把 `path_for` 的拼接面锁死在 store 根目录内的
@@ -1484,6 +1474,16 @@ pub(crate) fn is_valid_session_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Keep every non-Text part of a message part array, in order.
+/// `Text` parts (and bare strings, which the neutral format also allows) are
+/// the editable surface; thinking / tool_use / tool_result must survive an edit
+/// or the provider sees a dangling tool_result and rejects the replay.
+fn keep_non_text(arr: Vec<Value>) -> Vec<Value> {
+    arr.into_iter()
+        .filter(|p| !(p.is_string() || p.get("Text").is_some()))
+        .collect()
 }
 
 /// assistant 消息里是否带着未收尾的 tool_use（中性格式：ToolUse 部件）。
@@ -1694,6 +1694,77 @@ mod tests {
             "落盘失败后刚 push 的缓存条目必须回滚"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- id 路径校验 ----------
+
+    #[test]
+    fn valid_session_ids_follow_the_pattern() {
+        // 合法：字母/数字/下划线/连字符，1..=80 位。
+        for ok in ["s_abc", "A-b_9", "0"] {
+            assert!(is_valid_session_id(ok), "{ok} must be valid");
+        }
+        // 非法：空串、路径分隔符、点、URL 编码、多字节字符、超长。
+        let too_long = "x".repeat(81);
+        for bad in [
+            "",
+            "a.b",
+            "../../evil",
+            "..%2F..%2Fevil",
+            "a/b",
+            "a\\b",
+            "..",
+            "会话",
+            too_long.as_str(),
+        ] {
+            assert!(!is_valid_session_id(bad), "{bad} must be rejected");
+        }
+    }
+
+    /// 穿越防护：load/exists/delete 拿到恶意 id 时不得碰 store 根之外的
+    /// 文件——`../evil` 恰好指到根旁的 victim 文件，修复前 delete 会把它删掉。
+    #[tokio::test]
+    async fn traversal_ids_never_touch_files_outside_the_store() {
+        let base = std::env::temp_dir().join(format!(
+            "parable-pathcheck-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let store_root = base.join("store");
+        let _ = std::fs::create_dir_all(&store_root);
+        let victim = base.join("evil.json");
+        std::fs::write(&victim, b"{}").expect("plant victim file");
+
+        let store = SessionStore::with_root(store_root);
+        for bad in ["../evil", "../../evil", "..%2F..%2Fevil", "a.b", ""] {
+            assert!(store.load(bad).await.is_none(), "load({bad}) must be None");
+            assert!(!store.exists(bad).await, "exists({bad}) must be false");
+            store
+                .delete(bad)
+                .await
+                .unwrap_or_else(|e| panic!("delete({bad}) must stay a no-op: {e}"));
+        }
+        assert!(victim.exists(), "store 根旁的文件不得被穿越 id 触碰");
+
+        // 合法 id 的完整生命周期不受影响。
+        let s = store.create("w", "t").await;
+        assert!(store.load(&s.meta.id).await.is_some());
+        assert!(store.exists(&s.meta.id).await);
+        store.delete(&s.meta.id).await.unwrap();
+        assert!(!store.exists(&s.meta.id).await);
+
+        // 导入入口同样拒绝非法 id。
+        let mut evil = Session {
+            meta: SessionSummary { id: "../evil".into(), ..Default::default() },
+            messages: Vec::new(),
+            pending: Vec::new(),
+            usage: UsageTotals::default(),
+            goal: None,
+            team: None,
+        };
+        assert!(store.insert_full(evil.clone()).await.is_err());
+        evil.meta.id = "s_import_ok".into();
+        assert!(store.insert_full(evil).await.is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 思考时长必须随消息落盘：重启/重放后界面靠它显示「思考了 N 秒」。
@@ -1931,76 +2002,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // ---------- id 路径校验 ----------
-
-    #[test]
-    fn valid_session_ids_follow_the_pattern() {
-        // 合法：字母/数字/下划线/连字符，1..=80 位。
-        for ok in ["s_abc", "A-b_9", "0"] {
-            assert!(is_valid_session_id(ok), "{ok} must be valid");
-        }
-        // 非法：空串、路径分隔符、点、URL 编码、多字节字符、超长。
-        let too_long = "x".repeat(81);
-        for bad in [
-            "",
-            "a.b",
-            "../../evil",
-            "..%2F..%2Fevil",
-            "a/b",
-            "a\\b",
-            "..",
-            "会话",
-            too_long.as_str(),
-        ] {
-            assert!(!is_valid_session_id(bad), "{bad} must be rejected");
-        }
-    }
-
-    /// 穿越防护：load/exists/delete 拿到恶意 id 时不得碰 store 根之外的
-    /// 文件——`../evil` 恰好指到根旁的 victim 文件，修复前 delete 会把它删掉。
-    #[tokio::test]
-    async fn traversal_ids_never_touch_files_outside_the_store() {
-        let base = std::env::temp_dir().join(format!(
-            "parable-pathcheck-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let store_root = base.join("store");
-        let _ = std::fs::create_dir_all(&store_root);
-        let victim = base.join("evil.json");
-        std::fs::write(&victim, b"{}").expect("plant victim file");
-
-        let store = SessionStore::with_root(store_root);
-        for bad in ["../evil", "../../evil", "..%2F..%2Fevil", "a.b", ""] {
-            assert!(store.load(bad).await.is_none(), "load({bad}) must be None");
-            assert!(!store.exists(bad).await, "exists({bad}) must be false");
-            store
-                .delete(bad)
-                .await
-                .unwrap_or_else(|e| panic!("delete({bad}) must stay a no-op: {e}"));
-        }
-        assert!(victim.exists(), "store 根旁的文件不得被穿越 id 触碰");
-
-        // 合法 id 的完整生命周期不受影响。
-        let s = store.create("w", "t").await;
-        assert!(store.load(&s.meta.id).await.is_some());
-        assert!(store.exists(&s.meta.id).await);
-        store.delete(&s.meta.id).await.unwrap();
-        assert!(!store.exists(&s.meta.id).await);
-
-        // 导入入口同样拒绝非法 id。
-        let mut evil = Session {
-            meta: SessionSummary { id: "../evil".into(), ..Default::default() },
-            messages: Vec::new(),
-            pending: Vec::new(),
-            usage: UsageTotals::default(),
-            goal: None,
-            team: None,
-        };
-        assert!(store.insert_full(evil.clone()).await.is_err());
-        evil.meta.id = "s_import_ok".into();
-        assert!(store.insert_full(evil).await.is_ok());
-        let _ = std::fs::remove_dir_all(&base);
-    }
 
     // ---------- 裁剪的组对齐 ----------
 

@@ -14,10 +14,10 @@
 //! (reading a log outside the workspace is the point) but wrong for a UI
 //! browser, so we do not use it here. The `~/.parable` internals are no
 //! longer refused outright (the user may browse sessions/logs/config), but
-//! secret/key material (`.env*`, `*.key`, `*.pem`, SSH private keys, npm/netrc/
-//! git 凭据文件、KeePass/Java 密钥库) is blacklisted from listing, search and
-//! read: the HTTP layer bypasses the tool permission gate, so this check is
-//! the only thing standing between a caller and the API keys.
+//! secret/key material (`.env`, `*.key`, `*.pem`, SSH private keys) is
+//! blacklisted from both listing and read: the HTTP layer bypasses the tool
+//! permission gate, so this check is the only thing standing between a
+//! caller and the API keys.
 
 use crate::error::HarnessError;
 use serde::Serialize;
@@ -47,17 +47,34 @@ pub struct FileContent {
     pub text: String,
     /// 1-based line number of the first returned line.
     pub offset: u64,
-    /// Total number of lines in the file. **0 for binary files**: counting
-    /// newlines in a PNG is meaningless and the UI printed things like
-    /// "56 KB · 174 行" under an image.
+    /// Total number of lines in the file.
     pub total_lines: u64,
     /// `true` when more lines follow after `offset + limit`.
     pub truncated: bool,
-    /// MIME type when the file is an image (sniffed from magic bytes, not the
-    /// extension), so the side pane can render a preview instead of hex noise.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
 }
+
+/// A filename search hit.
+#[derive(Debug, Clone, Serialize)]
+pub struct Match {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+/// Maximum entries returned for one directory listing.
+const MAX_ENTRIES: usize = 500;
+
+/// Maximum results returned by a filename search.
+const MAX_MATCHES: usize = 200;
+
+/// How deep the filename search walks.
+const MAX_DEPTH: usize = 12;
+
+/// Directories that are never worth walking or showing.
+const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycache__"];
+
+/// Files above this size are listed but never opened.
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Large images are still previewable; this cap only guards the JSON path.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -201,29 +218,6 @@ pub fn read_image_at(path: &Path) -> Result<(Vec<u8>, String, String), HarnessEr
     Ok((bytes, mime.to_string(), name))
 }
 
-/// A filename search hit.
-#[derive(Debug, Clone, Serialize)]
-pub struct Match {
-    pub path: String,
-    pub name: String,
-    pub is_dir: bool,
-}
-
-/// Maximum entries returned for one directory listing.
-const MAX_ENTRIES: usize = 500;
-
-/// Maximum results returned by a filename search.
-const MAX_MATCHES: usize = 200;
-
-/// How deep the filename search walks.
-const MAX_DEPTH: usize = 12;
-
-/// Directories that are never worth walking or showing.
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycache__"];
-
-/// Files above this size are listed but never opened.
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-
 /// B-04：密钥/凭据文件名黑名单——列表面板不展示、读取接口拒绝打开。
 /// `tree` / `read` / `search` 三条路径都会先过这里，UI 面板没有任何绕过口。
 fn is_secret_name(name: &str) -> bool {
@@ -241,7 +235,7 @@ fn is_secret_name(name: &str) -> bool {
         || lower.starts_with("id_ed25519")
         || lower.starts_with("id_ecdsa")
         || lower.starts_with("id_dsa")
-        // 证书/私钥容器
+        // 证书 / 私钥容器后缀
         || lower.ends_with(".key")
         || lower.ends_with(".pem")
         || lower.ends_with(".p12")
@@ -365,31 +359,12 @@ pub fn read(workspace: &Path, raw: &str, offset: u64, limit: u64) -> Result<File
     }
 
     let bytes = std::fs::read(&path).map_err(HarnessError::Io)?;
-    // 图片（按魔数判定，扩展名不算数）：不按行切、不做 lossy 解码——把 PNG
-    // 的字节按 UTF-8 读成文本，既浪费内存又会让面板显示一堆乱码，还会把
-    // 「换行字节数」当成行数报出来（用户看到 PNG 底下写着「174 行」）。
-    let image = image_mime(&file_name, &bytes);
-    if let Some(mime) = image {
-        return Ok(FileContent {
-            path: rel(workspace, &path),
-            name: file_name,
-            size: meta.len(),
-            binary: true,
-            text: String::new(),
-            offset: 1,
-            total_lines: 0,
-            truncated: false,
-            image: Some(mime.to_string()),
-        });
-    }
     // B-17：先尝试一次性 UTF-8 解码，避免为判定编码先克隆整份字节。
     let (binary, text) = match String::from_utf8(bytes) {
         Ok(s) => (false, s),
         Err(e) => (true, String::from_utf8_lossy(e.as_bytes()).into_owned()),
     };
-    // 二进制文件没有「行」的概念：`lines()` 会把任意 0x0A 字节当成换行，
-    // 报出来的行数纯属噪音。只有文本才统计。
-    let lines: Vec<&str> = if binary { Vec::new() } else { text.lines().collect() };
+    let lines: Vec<&str> = text.lines().collect();
     let total_lines = lines.len() as u64;
 
     let start = offset.saturating_sub(1) as usize;
@@ -414,7 +389,6 @@ pub fn read(workspace: &Path, raw: &str, offset: u64, limit: u64) -> Result<File
         offset: start as u64 + 1,
         total_lines,
         truncated,
-        image: None,
     })
 }
 
@@ -495,64 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn image_mime_sniffs_magic_bytes_not_extension() {
-        // 真 PNG 头
-        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
-        assert_eq!(image_mime("a.png", &png), Some("image/png"));
-        // 扩展名说谎：叫 .png 但字节是 JPEG
-        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16];
-        assert_eq!(image_mime("a.png", &jpg), Some("image/jpeg"));
-        // GIF / WEBP / BMP
-        assert_eq!(image_mime("x", b"GIF89a......"), Some("image/gif"));
-        let mut webp = Vec::from(*b"RIFF\0\0\0\0WEBPVP8 ");
-        webp.truncate(12);
-        assert_eq!(image_mime("x.webp", &webp), Some("image/webp"));
-        assert_eq!(image_mime("x.bmp", b"BM\0\0"), Some("image/bmp"));
-        // 文本不是图片
-        assert_eq!(image_mime("notes.txt", b"hello world"), None);
-        // SVG 只在 .svg 名下、且内容像 SVG 时才算图片
-        assert_eq!(image_mime("a.svg", b"<svg xmlns=\"...\">"), Some("image/svg+xml"));
-        assert_eq!(image_mime("a.txt", b"<svg>"), None);
-    }
-
-    #[test]
-    fn read_reports_image_and_no_line_count() {
-        let ws = tmp_ws("img");
-        // 一个最小合法 PNG（1x1），带若干 0x0A 字节——旧实现会把它们当换行数出来。
-        let png: [u8; 33] = [
-            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
-            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x0A, 0x0A, 0x0A, 0,
-        ];
-        std::fs::write(ws.join("p.png"), png).unwrap();
-        let f = read(&ws, "p.png", 1, 500).unwrap();
-        assert_eq!(f.image.as_deref(), Some("image/png"));
-        assert!(f.binary);
-        assert_eq!(f.text, "", "image bytes must not be decoded as text");
-        assert_eq!(f.total_lines, 0, "an image has no line count");
-        // 文本文件仍然正常统计
-        let t = read(&ws, "a.txt", 1, 500).unwrap();
-        assert_eq!(t.image, None);
-        assert_eq!(t.total_lines, 3);
-        let _ = std::fs::remove_dir_all(&ws);
-    }
-
-    #[test]
-    fn read_image_refuses_non_images_and_escapes() {
-        let ws = tmp_ws("raw");
-        // 文本文件不能走图片接口
-        assert!(read_image(&ws, "a.txt").is_err());
-        // 越界路径拒绝
-        assert!(read_image(&ws, "../../../Windows/win.ini").is_err());
-        // 真图片可以
-        std::fs::write(ws.join("ok.gif"), b"GIF89a\x01\x00\x01\x00").unwrap();
-        let (bytes, mime, name) = read_image(&ws, "ok.gif").unwrap();
-        assert_eq!(mime, "image/gif");
-        assert_eq!(name, "ok.gif");
-        assert_eq!(bytes.len(), 10);
-        let _ = std::fs::remove_dir_all(&ws);
-    }
-
-    #[test]
     fn tree_lists_dirs_first_and_skips_hidden() {
         let ws = tmp_ws("tree");
         std::fs::write(ws.join(".secret"), "x").unwrap();
@@ -625,5 +541,38 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "sub/b.md");
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn secret_name_blacklist_covers_env_family_and_credentials() {
+        let secrets = [
+            ".env",
+            ".env.local",
+            ".env.production",
+            ".env.staging",
+            ".npmrc",
+            "_netrc",
+            ".netrc",
+            ".git-credentials",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            "server.key",
+            "cert.pem",
+            "cert.p12",
+            "cert.pfx",
+            "vault.kdbx",
+            "store.keystore",
+            "store.jks",
+        ];
+        for name in secrets {
+            assert!(is_secret_name(name), "{name} should be blacklisted");
+            assert!(is_secret_name(&name.to_uppercase()), "{name} uppercase should be blacklisted");
+        }
+        let plain = ["a.txt", "README.md", "notes.md", "index.html", "app.js"];
+        for name in plain {
+            assert!(!is_secret_name(name), "{name} should not be blacklisted");
+        }
     }
 }

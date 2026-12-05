@@ -58,7 +58,7 @@ pub fn grep(
     max_results: usize,
 ) -> Result<ToolOutcome, HarnessError> {
     use regex::RegexBuilder;
-    // P2 资源上限兜底:调用方(mod.rs)对 max_results clamp 到 2000,这里再加
+    // P2 资源上限兜底:调用方(file_tools.rs)对 max_results clamp 到 2000,这里再加
     // 一层绝对上限——条数 5000 / 结果总字节 2MB。宽泛 pattern(如 `.`)扫大
     // 仓库时,光靠 max_results 仍可能把上下文撑爆;两道线任一触顶即停,
     // 并在结果尾注明 truncated。

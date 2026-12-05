@@ -852,6 +852,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn check_within_rejects_pathspec_magic() {
+        let dir = std::env::temp_dir().join(format!("parable-git-magic-cw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for p in [":/", ":(top)", ":!foo", ":(icase)README.md", ":/etc/passwd"] {
+            let err = check_within(&dir, p).unwrap_err();
+            assert!(err.to_string().contains("pathspec"), "{p}: {err}");
+        }
+        // 普通相对路径不受影响。
+        assert!(check_within(&dir, "a.txt").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// PATH-9：`check_within` 自身把 `\` 当分隔符，反斜杠写法的 `..` 段
     /// 不能绕过 `..` 检查（不依赖调用方预先归一）。
     #[test]

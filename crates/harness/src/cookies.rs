@@ -624,18 +624,16 @@ pub async fn extract_source_ex(
             })
         }
         "chrome" | "edge" | "brave" | "vivaldi" => {
-            let root: PathBuf = match kind {
-                "chrome" => env_dir("LOCALAPPDATA").join("Google\\Chrome\\User Data"),
-                "edge" => env_dir("LOCALAPPDATA").join("Microsoft\\Edge\\User Data"),
-                "brave" => {
-                    env_dir("LOCALAPPDATA").join("BraveSoftware\\Brave-Browser\\User Data")
-                }
-                _ => env_dir("LOCALAPPDATA").join("Vivaldi\\User Data"),
-            };
-            let exe = chromium_kinds()
+            // 根目录和 exe 都从同一张表取，别在这儿再写一遍路径分支
+            // （以前两处各写一份，改一边就静默失配）。
+            let def = chromium_kinds()
                 .into_iter()
                 .find(|k| k.key == kind)
-                .and_then(|k| (k.exes)().into_iter().find(|p| p.is_file()))
+                .ok_or_else(|| HarnessError::Tool(format!("未知浏览器类型 {kind}")))?;
+            let root: PathBuf = (def.root)();
+            let exe = (def.exes)()
+                .into_iter()
+                .find(|p| p.is_file())
                 .ok_or_else(|| HarnessError::Tool(format!("{kind} 的浏览器程序未找到")))?;
             let mut db = cookie_db_of(&root.join(profile))
                 .ok_or_else(|| HarnessError::Tool(format!("找不到 {profile} 的 cookie 库")))?;

@@ -3587,6 +3587,7 @@ mod tests {
 
     #[test]
     fn etag_stable_for_same_state_and_changes_with_pref() {
+        let _home = crate::testutil::TestHome::new("etag-pref");
         let a = Registry::new(std::path::PathBuf::from(".")).with_search("auto", "", "");
         let b = Registry::new(std::path::PathBuf::from(".")).with_search("auto", "", "");
         // 同参数两次构造：ETag 必须一致（可命中 304）。

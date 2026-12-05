@@ -1,0 +1,398 @@
+//! 本模块由 `server.rs` 拆分而来：只放 HTTP handler 与它们的请求/响应类型。
+//! 鉴权已由 `crate::server::auth_guard` 在路由层统一完成，这里不再各自校验 token。
+
+use crate::server::*;
+
+
+pub(crate) async fn health(State(state): State<SharedState>) -> Response {
+    Json(json!({"ok": true, "uptimeMs": crate::event::now_ms().saturating_sub(state.started_at)}))
+        .into_response()
+}
+
+pub(crate) async fn status(State(state): State<SharedState>) -> Response {
+    let cfg = state.config.read().await;
+    Json(json!({
+        "uptimeMs": crate::event::now_ms().saturating_sub(state.started_at),
+        "model": cfg.model,
+        "permissionMode": cfg.permission_mode,
+        "thinkingLevel": cfg.thinking_level,
+        "workspace": cfg.workspace,
+    }))
+    .into_response()
+}
+
+/// 真实主机名：优先 `COMPUTERNAME`（Windows），退 `HOSTNAME`，再退 `unknown`。
+/// 不引入 hostname crate 这类重依赖。
+pub(crate) fn real_hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "unknown".to_string())
+}
+
+/// 粗略估算一段会话最近一次请求的上下文占用。
+///
+/// 只在「内存没有最近请求、落盘也没有 `ctx_used`」时兜底（旧会话 / 重启后）。
+/// 两条下界取大：① 消息正文估算（不含 system prompt / 工具 schema，只偏小）；
+/// ② 累计输入 token ÷ 模型调用次数（调用次数 ≈ steps + turns，含每轮首调）。
+/// 后者能补上体积很大的系统提示词与工具定义，但仍标注为估算。
+pub(crate) fn estimate_context_tokens(sess: &crate::session::Session) -> u64 {
+    fn walk(v: &Value) -> u64 {
+        match v {
+            Value::String(s) => crate::token::estimate(s) as u64,
+            Value::Array(a) => a.iter().map(walk).sum(),
+            Value::Object(o) => o.values().map(walk).sum(),
+            _ => 0,
+        }
+    }
+    let history: u64 = sess.messages.iter().map(|m| walk(&m.parts)).sum();
+    let calls = (sess.usage.steps + sess.usage.turns).max(1);
+    let avg = sess.usage.input_tokens / calls;
+    history.max(avg)
+}
+
+/// GET /api/environment —— Environment 面板的只读环境快照（契约 §2.1）。
+///
+/// 全部取真实值：主机名 / 系统 / 架构 / 版本 / pid / workspace / home 都来自
+/// 运行时与 `Config`；`context.used` 取最近活动会话**最后一次请求**的上下文
+/// 占用（不是会话累计计费 token），无会话为 0 且 `estimated:false`。
+pub(crate) async fn environment(
+    State(state): State<SharedState>,
+) -> Response {
+    let (model_json, ctx_limit, workspace, permission_mode, sandbox_mode, fallback_chain) = {
+        let cfg = state.config.read().await;
+        let (model_json, limit) = match cfg.active_model() {
+            Some((p, m)) => (
+                json!({
+                    "provider": p.id,
+                    "model": m.id,
+                    "label": m.name,
+                    "thinkingLevel": cfg.thinking_level,
+                    "contextLimit": m.context,
+                }),
+                m.context,
+            ),
+            None => (
+                json!({
+                    "provider": "",
+                    "model": "",
+                    "label": "",
+                    "thinkingLevel": cfg.thinking_level,
+                    "contextLimit": 0,
+                }),
+                0u64,
+            ),
+        };
+        (
+            model_json,
+            limit,
+            cfg.workspace.clone(),
+            cfg.permission_mode.clone(),
+            cfg.sandbox.mode.clone(),
+            cfg.fallback_chain.clone(),
+        )
+    };
+
+    // context.used：最近活动会话（list 已按置顶 + updated_at 倒序）**最近一次
+    // 请求**的上下文占用。此前误用会话累计 input+output，一轮十几次工具调用会
+    // 堆到窗口的数倍（200K 窗口显示 197%）。内存 stats 有最近请求就优先用，
+    // 进程重启后回退到落盘的 `usage.ctx_used`。
+    let recent = state.store.list("").await.into_iter().next();
+    let used: u64 = match recent {
+        Some(s) => {
+            let live = state.agent.stats_snapshot(&s.id).await;
+            let live_used = live.ctx_system + live.ctx_tools + live.ctx_messages;
+            if live_used > 0 {
+                live_used
+            } else {
+                match state.store.load(&s.id).await {
+                    Some(full) => {
+                        if full.usage.ctx_used > 0 {
+                            full.usage.ctx_used
+                        } else {
+                            estimate_context_tokens(&full)
+                        }
+                    }
+                    None => 0,
+                }
+            }
+        }
+        None => 0,
+    };
+    let pct = if ctx_limit > 0 {
+        used as f64 / ctx_limit as f64
+    } else {
+        0.0
+    };
+
+    // MCP：与 /api/mcp 同一份状态表，按 id 对齐配置与运行状态。
+    let servers_cfg = state.config.read().await.mcp_servers.clone();
+    let status = state.agent.mcp.list_status().await;
+    let mut connected = 0u64;
+    let mut failed = 0u64;
+    let mut out_servers = Vec::with_capacity(servers_cfg.len());
+    for s in &servers_cfg {
+        let st = status.iter().find(|x| x.id == s.id);
+        let (status_str, error) = if !s.enabled {
+            ("disabled", Value::Null)
+        } else {
+            match st {
+                Some(x) if x.connected => {
+                    connected += 1;
+                    ("connected", Value::Null)
+                }
+                // list_status 在握手锁未抢到/进行中时填 "(连接中…)"。
+                Some(x) if x.error == "(连接中…)" => ("connecting", Value::Null),
+                Some(x) => {
+                    failed += 1;
+                    let err = if x.error.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(x.error.clone())
+                    };
+                    ("failed", err)
+                }
+                // 已启用但尚未登记连接（启动后还没握手）：归为 connecting。
+                None => ("connecting", Value::Null),
+            }
+        };
+        out_servers.push(json!({
+            "id": s.id,
+            "name": s.name,
+            "transport": if s.r#type == "http" { "http" } else { "stdio" },
+            "status": status_str,
+            "error": error,
+        }));
+    }
+
+    Json(json!({
+        "hostname": real_hostname(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "version": env!("CARGO_PKG_VERSION"),
+        "pid": std::process::id(),
+        "workspace": workspace,
+        "home": Config::home_dir(),
+        "model": model_json,
+        "context": {"used": used, "limit": ctx_limit, "pct": pct, "estimated": false},
+        "mcp": {
+            "connected": connected,
+            "failed": failed,
+            "total": servers_cfg.len(),
+            "servers": out_servers,
+        },
+        "permissionMode": permission_mode,
+        "sandbox": {"mode": sandbox_mode, "policy": "v1"},
+        // 备用链来自 config（PATCH /api/config 可写）；「自动选模型」已移除。
+        "auto": {"fallbackChain": fallback_chain},
+    }))
+    .into_response()
+}
+
+/// GET /api/telemetry?session=<id> —— 单会话遥测（契约 §2.2）。
+///
+/// 会话不存在 / 未开始也返回 200（全零 + tps.value=null），不 500。TPS 取最近
+/// 10s 滑动窗口内的真实输出采样；cache 仅在 provider usage 真给过读/写字段
+/// （累计 > 0）时 `supported:true`，否则前端显示 `—`。
+pub(crate) async fn telemetry(
+    State(state): State<SharedState>,
+    Query(q): Query<SessionQuery>,
+) -> Response {
+    let sid = q.session.unwrap_or_default();
+    let now = crate::event::now_ms();
+
+    let exists = !sid.is_empty() && state.store.exists(&sid).await;
+    let sess = if exists { state.store.load(&sid).await } else { None };
+    let live = state.agent.stats_snapshot(&sid).await;
+    let running = state.agent.is_running(&sid).await;
+    let started_at = state
+        .agent
+        .turn_started_at(&sid)
+        .await
+        .or_else(|| sess.as_ref().map(|s| s.meta.created_at))
+        .unwrap_or(0);
+
+    let u = sess.as_ref().map(|s| &s.usage);
+    // 内存 stats 在进程启动时会用落盘 usage 回填（hydrate_stats），若直接相加，
+    // 重启后同一份历史会被算两遍（实测 192K 变 384K）。取两者较大值：重启后
+    // 两者相等；运行中 live 已含「历史 + 本轮新增」，也不会重复。
+    let prompt = u
+        .map(|x| x.input_tokens)
+        .unwrap_or(0)
+        .max(live.tokens.input_tokens);
+    let completion = u
+        .map(|x| x.output_tokens)
+        .unwrap_or(0)
+        .max(live.tokens.output_tokens);
+    let cache_read = u
+        .map(|x| x.cache_read)
+        .unwrap_or(0)
+        .max(live.tokens.cache_read_input_tokens);
+    let cache_write = u
+        .map(|x| x.cache_write)
+        .unwrap_or(0)
+        .max(live.tokens.cache_creation_input_tokens);
+    let rounds = live.turns.max(u.map(|x| x.turns).unwrap_or(0));
+    let steps = live.steps.max(u.map(|x| x.steps).unwrap_or(0));
+    let elapsed_ms = if running {
+        now.saturating_sub(started_at)
+    } else {
+        u.map(|x| x.wall_ms).unwrap_or(0)
+    };
+
+    let (tps_value, samples) = live.tps_window(now);
+
+    // cache：只有累计读到过读/写字段才算支持；hitRate = read/(prompt+read+write)。
+    let cache_supported = cache_read > 0 || cache_write > 0;
+    let cache_hit_rate = if cache_supported {
+        let denom = prompt + cache_read + cache_write;
+        if denom > 0 {
+            Some(cache_read as f64 / denom as f64)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let (ctx_limit, model_json) = {
+        let cfg = state.config.read().await;
+        let sel = sess
+            .as_ref()
+            .map(|s| s.meta.model.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or(cfg.model.as_str());
+        match cfg.resolve_model(sel) {
+            Some((p, m)) => (m.context, json!({"provider": p.id, "model": m.id})),
+            None => (
+                cfg.active_model().map(|(_, m)| m.context).unwrap_or(0),
+                json!({"provider": "", "model": ""}),
+            ),
+        }
+    };
+    // 上下文占用 = 最近一次请求的 system + tools + messages 估计；取不到时
+    // 回退到落盘值。绝不能用 prompt+completion——那是整轮累加的计费 token。
+    let live_used = live.ctx_system + live.ctx_tools + live.ctx_messages;
+    let used = if live_used > 0 {
+        live_used
+    } else if let Some(x) = u.map(|x| x.ctx_used).filter(|x| *x > 0) {
+        x
+    } else {
+        sess.as_ref()
+            .map(estimate_context_tokens)
+            .unwrap_or(0)
+    };
+    let pct = if ctx_limit > 0 {
+        used as f64 / ctx_limit as f64
+    } else {
+        0.0
+    };
+
+    Json(json!({
+        "session": sid,
+        "turn": {
+            "rounds": rounds,
+            "steps": steps,
+            "startedAt": started_at,
+            "elapsedMs": elapsed_ms,
+            "running": running,
+            // 计时字段只在进程内有实时观测（运行中/本轮刚结束）时非零；
+            // 历史会话按设计为 0——前端据此显示 0 秒而不是上一个会话的残留。
+            "modelMs": live.model_ms,
+            "toolMs": live.tool_ms,
+            "ttftMs": live.ttft_ms,
+        },
+        "tokens": {"prompt": prompt, "completion": completion, "total": prompt + completion},
+        "tps": {"value": tps_value, "windowSec": 10, "samples": samples},
+        "cache": {
+            "hitRate": cache_hit_rate,
+            "read": cache_read,
+            "write": cache_write,
+            "supported": cache_supported,
+        },
+        // 上下文细分同样只有运行中的实时观测；历史会话全 0，前端条宽归零。
+        "context": {
+            "used": used, "limit": ctx_limit, "pct": pct,
+            "system": live.ctx_system, "tools": live.ctx_tools, "messages": live.ctx_messages,
+        },
+        "model": model_json,
+    }))
+    .into_response()
+}
+
+/// Aggregate usage statistics for the 设置 → 使用统计 page.
+///
+/// `range` scopes the chart series (`all` | `7d` | `30d`); the summary
+/// strip and the heatmap are always all-time.
+pub(crate) async fn get_usage(
+    State(state): State<SharedState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let range = match q.get("range").map(|s| s.as_str()) {
+        Some("7d") => "7d",
+        Some("30d") => "30d",
+        _ => "all",
+    };
+    let sessions_root = Config::sessions_dir();
+    let mut snap = state.usage.snapshot(range, &sessions_root).await;
+    // The journal only knows session ids; the title lives in the session
+    // file. Enrich the "top sessions" list so the UI can show something
+    // meaningful instead of a raw id.
+    if let Some(list) = snap.get_mut("topSessions").and_then(|v| v.as_array_mut()) {
+        let summaries = state.store.list("").await;
+        let titles: std::collections::HashMap<&str, &str> = summaries
+            .iter()
+            .map(|s| (s.id.as_str(), s.title.as_str()))
+            .collect();
+        for item in list.iter_mut() {
+            let Some(id) = item.get("sessionId").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let title = titles.get(id).copied().unwrap_or("");
+            if let Some(o) = item.as_object_mut() {
+                o.insert("title".to_string(), json!(title));
+            }
+        }
+    }
+    Json(snap).into_response()
+}
+
+pub(crate) async fn tools(State(state): State<SharedState>, headers: HeaderMap) -> Response {
+    // Same search-preference tailoring as a real turn, so the UI listing
+    // matches what the model actually gets.
+    let (pref, key, akey) = {
+        let cfg = state.config.read().await;
+        (cfg.search_pref.clone(), cfg.search_key.clone(), cfg.anysearch_key.clone())
+    };
+    let reg = crate::tools::Registry::new(std::path::PathBuf::from(".")).with_search(&pref, &key, &akey);
+    // 阶段四：强 ETag（schema 版本 + 插件数量 + MCP 数量/世代 + search_pref）。
+    // 命中 If-None-Match 返回 304，不序列化工具 body。
+    let etag = reg.schema_etag();
+    let etag_value = HeaderValue::from_str(&etag).unwrap_or_else(|_| HeaderValue::from_static(""));
+    if let Some(incoming) = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if incoming.trim() == etag {
+            return (
+                StatusCode::NOT_MODIFIED,
+                [(axum::http::header::ETAG, etag_value)],
+            )
+                .into_response();
+        }
+    }
+    let specs = reg.specs();
+    let mut resp = Json(json!({"tools": specs.as_ref()})).into_response();
+    resp.headers_mut()
+        .insert(axum::http::header::ETAG, etag_value);
+    resp
+}
+
+
+
+// ===== ported from main (restored during 2026-12-05 merge repair) =====
+
+/// 解析 `Last-Event-ID` 请求头为 u64 seq；头缺失、非 UTF-8 或非数字时返回 None。
+pub(crate) fn parse_last_event_id(value: Option<&HeaderValue>) -> Option<u64> {
+    let text = value.and_then(|v| v.to_str().ok())?.trim();
+    text.parse::<u64>().ok()
+}

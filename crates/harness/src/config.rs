@@ -1320,5 +1320,29 @@ mod tests {
         // serde default：写盘时省略 None 字段，读回仍是 None。
         let s = toml::to_string_pretty(&set).unwrap();
         assert!(s.contains("temperature"), "set value must persist");
+        // 读回仍是 Some。
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(back.temperature, Some(0.3));
+        assert_eq!(back.max_tokens, Some(4096));
+    }
+
+    #[test]
+    fn overlay_mode_only_allows_tightening() {
+        // full > ws > ask；项目 overlay 只能同档或收紧，反向放宽拒绝。
+        assert!(overlay_mode_tightens("ask", "ask"));
+        assert!(overlay_mode_tightens("ws", "ask"));
+        assert!(overlay_mode_tightens("ws", "ws"));
+        assert!(overlay_mode_tightens("full", "ask"));
+        assert!(overlay_mode_tightens("full", "ws"));
+        assert!(overlay_mode_tightens("full", "full"));
+
+        assert!(!overlay_mode_tightens("ask", "ws"));
+        assert!(!overlay_mode_tightens("ask", "full"));
+        assert!(!overlay_mode_tightens("ws", "full"));
+
+        // 未知档位按最严档 ask 计：不能被项目文件放宽到 ws/full。
+        assert!(overlay_mode_tightens("bogus", "ask"));
+        assert!(!overlay_mode_tightens("bogus", "ws"));
+        assert!(!overlay_mode_tightens("bogus", "full"));
     }
 }

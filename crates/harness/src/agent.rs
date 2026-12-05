@@ -3789,6 +3789,32 @@ mod tests {
         assert!(!b.answer("call-1", "again").await);
     }
 
+    #[tokio::test]
+    async fn question_cancel_for_session_leaves_other_sessions_pending() {
+        let b = Arc::new(QuestionBroker::new());
+        let w1 = {
+            let b = b.clone();
+            tokio::spawn(async move { b.ask("q1", "s1").await })
+        };
+        let w2 = {
+            let b = b.clone();
+            tokio::spawn(async move { b.ask("q2", "s2").await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(b.has_pending_for("s1").await);
+        assert!(b.has_pending_for("s2").await);
+
+        // 只取消 s1：s2 挂起的提问面板必须保留。
+        b.cancel_for_session("s1").await;
+        assert!(!b.has_pending_for("s1").await);
+        assert!(b.has_pending_for("s2").await);
+
+        assert!(b.answer("q2", "ok").await);
+        assert_eq!(w2.await.unwrap().as_deref(), Some("ok"));
+        // s1 的等待者随 sender 被 drop 收到 None。
+        assert!(w1.await.unwrap().is_none());
+    }
+
     /// Provider that replies with a canned summary and records the prompt it saw.
     struct FakeProvider {
         reply: String,

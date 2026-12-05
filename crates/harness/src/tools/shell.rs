@@ -300,7 +300,7 @@ pub async fn bash(
     cid: &str,
     description: &str,
 ) -> Result<ToolOutcome, HarnessError> {
-    // P3：timeout 双端 clamp——调用方（mod.rs）已对模型入参 min(600_000)，
+    // P3：timeout 双端 clamp——调用方（shell_tools.rs）已对模型入参 min(600_000)，
     // 这里兜住 term.rs 等其它调用路径；下限 1s 防止 0/负值让 select 立即超时。
     let timeout_ms = timeout_ms.clamp(1_000, MAX_TIMEOUT_MS);
     let (prog, args) = shell_pair();
@@ -586,6 +586,15 @@ mod tests {
         for name in ["PATH", "COMPUTERNAME", "CARGO_HOME", "HTTP_PROXY", "MSYSTEM"] {
             assert!(!is_sensitive_env_name(name), "{name} must pass");
         }
+    }
+
+
+    #[test]
+    fn timeout_clamps_to_bounds() {
+        // 上限：任意大值压到 MAX_TIMEOUT_MS；下限：0/负值按 1s 处理。
+        assert_eq!(999_999_999u64.clamp(1_000, MAX_TIMEOUT_MS), MAX_TIMEOUT_MS);
+        assert_eq!(0u64.clamp(1_000, MAX_TIMEOUT_MS), 1_000);
+        assert_eq!(120_000u64.clamp(1_000, MAX_TIMEOUT_MS), 120_000);
     }
 
     #[test]
