@@ -567,6 +567,11 @@ impl ComputerBridge {
         *cdp = None;
         *self.target_id.lock().await = None;
         if let Some(mut child) = self.child.lock().await.take() {
+            // 整树击杀：renderer/GPU/utility 等孙进程一并终止，避免残留
+            // 继续锁着 --user-data-dir 临时目录；拿不到 pid 时退回直接 kill。
+            if let Some(pid) = child.id() {
+                crate::tools::shell::kill_tree_pid(pid);
+            }
             let _ = child.kill().await;
         }
         // 浏览器重启后 cookie 全空，下次 ensure 重新注入 jar。
@@ -819,6 +824,10 @@ impl ComputerBridge {
         // 拉起之前先把同 profile 的残留进程清掉。
         reap_stale_profile_users(&dir).await;
         let mut cmd = tokio::process::Command::new(exe);
+        // SEC-01 对齐 bash 口径：清空继承环境再按白名单回填，父进程持有的
+        // provider key / token 不随浏览器及其渲染/GPU/utility 子进程出走。
+        // 白名单已含 USERPROFILE/APPDATA/TEMP/TMP/LOCALAPPDATA，profile 可正常起。
+        crate::tools::shell::apply_child_env(&mut cmd);
         cmd.arg(format!("--remote-debugging-port={}", self.port))
             .arg(format!("--user-data-dir={}", dir.display()));
         if self.is_headless() {
@@ -1508,6 +1517,17 @@ fn request_shell_browser_window() -> bool {
 /// - cmd 的元字符注入面不存在——参数经 `Command::arg` 逐个传递，从不拼接
 ///   成一条 shell 字符串；URL 本身在上层已限制为 http(s) 且无控制字符。
 pub fn spawn_system_browser(url: &str) -> std::io::Result<std::process::Child> {
+    // 纵深防御：即使未来新增调用方绕过了上层 `check_open_url` 校验，这里再挡
+    // 一道元字符/控制字符，不让残留的注入面进命令行。
+    if url
+        .chars()
+        .any(|c| c.is_control() || URL_REJECTED_METACHARS.contains(&c))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "url 含非法控制字符或 cmd 元字符",
+        ));
+    }
     #[cfg(windows)]
     {
         // 不能直接用 `explorer.exe <url>`：explorer 会把 `?token=...` 里的
@@ -1548,26 +1568,43 @@ fn browser_is_chromium(v: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// http(s) 白名单；`about:blank` 用于新标签页初始页。
-fn normalize_url(url: &str) -> Result<String, HarnessError> {
+/// 经 `cmd /C start` 中转时必须拒绝的 shell/cmd 元字符：
+/// - `&` `|` `;`：命令分隔符（`&&`/`||` 由两个单字符自然覆盖），分隔后
+///   第二条命令绕过 Shell 级确认；
+/// - `%`：cmd 环境变量展开（`%VAR%`）；
+/// - `^`：cmd 转义符；`(` `)`：命令分组；`!`：延迟变量展开；
+/// - `"` `` ` `` `<` `>`：引号 / 重定向 / 命令替换。
+///
+/// 保守取舍：合法 URL 里的 `%XX` 百分号编码、query 串中的 `&` 也会被一并
+/// 拒绝；这类链接请走内置浏览器（CDP argv 直传，不经 cmd 中转）。
+const URL_REJECTED_METACHARS: [char; 12] = [
+    '&', '|', '%', '^', '(', ')', ';', '!', '"', '`', '<', '>',
+];
+
+/// 纯协议/字符集校验：http(s) 白名单 + `about:blank` + 元字符/控制字符检查。
+/// `normalize_url` 与 `/api/open-external` 共用，避免两条入口各写一份漂移。
+pub(crate) fn check_open_url(url: &str) -> Result<&str, &'static str> {
     let url = url.trim();
     if url == "about:blank" {
-        return Ok(url.to_string());
+        return Ok(url);
     }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(HarnessError::Tool(
-            "url 必须以 http(s):// 开头（file:// 与 javascript: 被禁止）".into(),
-        ));
+        return Err("url 必须以 http(s):// 开头（file:// 与 javascript: 被禁止）");
     }
-    // B-05：拒绝控制字符与引号/重定向类元字符，避免拼进命令行时被二次解析。
-    if url.chars()
-        .any(|c| c.is_control() || matches!(c, '"' | '`' | '^' | '<' | '>'))
+    if url
+        .chars()
+        .any(|c| c.is_control() || URL_REJECTED_METACHARS.contains(&c))
     {
-        return Err(HarnessError::Tool(
-            "url 含非法控制字符或元字符（\" ` ^ < >），已拒绝".into(),
-        ));
+        return Err("url 含非法控制字符或 cmd 元字符（& | % ^ ( ) ; ! \" ` < >），已拒绝");
     }
-    Ok(url.to_string())
+    Ok(url)
+}
+
+/// http(s) 白名单；`about:blank` 用于新标签页初始页。
+fn normalize_url(url: &str) -> Result<String, HarnessError> {
+    check_open_url(url)
+        .map(|s| s.to_string())
+        .map_err(|e| HarnessError::Tool(e.to_string()))
 }
 
 /// B-19：把 URL 按 query 参数规则 percent-encode，避免 `#`/`&` 等字符
@@ -2276,6 +2313,27 @@ mod tests {
         assert!(normalize_url("file:///C:/Windows").is_err());
         assert!(normalize_url("javascript:alert(1)").is_err());
         assert!(normalize_url("data:text/html,x").is_err());
+    }
+
+    #[test]
+    fn url_rejects_cmd_metachars() {
+        // 命令分隔符 / 变量展开 / 分组 / 转义 / 延迟展开一律拒绝。
+        for bad in [
+            "https://example.com/?a=1&calc",
+            "https://example.com/%PATH%",
+            "https://example.com/|calc",
+            "https://example.com/(x)",
+            "https://example.com/;calc",
+            "https://example.com/!x",
+            "https://example.com/^x",
+            "https://example.com/`whoami`",
+            "https://example.com/<x>",
+            "https://example.com/\"x\"",
+        ] {
+            assert!(normalize_url(bad).is_err(), "must reject {bad}");
+        }
+        // 普通查询/片段字符（? # =）不在拒绝集内。
+        assert!(normalize_url("https://example.com/?x=1#frag").is_ok());
     }
 
     #[test]

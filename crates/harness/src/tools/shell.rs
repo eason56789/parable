@@ -2,10 +2,17 @@
 
 use super::*;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const MAX_OUTPUT: usize = 24_000;
+
+/// 单行读入上限：超过即截断本行并丢弃剩余字节直到下一个换行，防止无换行的
+/// 巨型单行（二进制转储 / 超长 base64 / 单行大日志）把临时行缓冲撑到整段输出大小。
+const MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// 单行被截断时在输出尾部追加的标注。
+const LINE_TRUNCATED_MARKER: &str = "[单行过长已截断]";
 
 /// P3 资源上限：前台命令最久 10 分钟，与 term.rs 的 TERM_TIMEOUT_MS 对齐。
 /// 模型传任意大的 timeout_ms 也不能把前台命令变成无限期占位。
@@ -57,7 +64,9 @@ fn is_sensitive_env_name(name: &str) -> bool {
 }
 
 /// env_clear 后按白名单回填（敏感关键词过滤优先于白名单命中）。
-fn apply_child_env(cmd: &mut tokio::process::Command) {
+/// pub(crate)：内置浏览器拉起路径（computer.rs）复用同一套环境裁剪口径，
+/// 不再整份继承父进程环境。
+pub(crate) fn apply_child_env(cmd: &mut tokio::process::Command) {
     cmd.env_clear();
     let mut inject = |name: &str| {
         if is_sensitive_env_name(name) {
@@ -76,6 +85,13 @@ fn apply_child_env(cmd: &mut tokio::process::Command) {
 }
 
 fn shell_pair() -> (String, Vec<String>) {
+    // 探测结果只算一次：旧实现每条命令都在 async 上下文里同步跑一次
+    // `where bash`（阻塞 tokio worker），缓存后整进程只探测一遍。
+    static PAIR: OnceLock<(String, Vec<String>)> = OnceLock::new();
+    PAIR.get_or_init(detect_shell_pair).clone()
+}
+
+fn detect_shell_pair() -> (String, Vec<String>) {
     // Git Bash / MSYS on Windows keeps `grep`, `ls`, `cargo` etc. usable; cmd.exe
     // does not. Prefer bash when it is on the PATH or in the usual install spots.
     if cfg!(windows) {
@@ -191,6 +207,83 @@ fn decode_bytes(raw: &[u8]) -> String {
     cow.into_owned()
 }
 
+/// 丢弃缓冲里剩余字节直到遇到换行（含换行本身），用于超长单行截断后把
+/// 本行尾巴甩掉，下一行从换行之后继续。
+async fn drain_until_newline<R>(reader: &mut R) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    loop {
+        let (to_consume, found_nl) = {
+            let available = reader.fill_buf().await?;
+            if available.is_empty() {
+                return Ok(());
+            }
+            match available.iter().position(|&b| b == b'\n') {
+                Some(idx) => (idx + 1, true),
+                None => (available.len(), false),
+            }
+        };
+        reader.consume(to_consume);
+        if found_nl {
+            return Ok(());
+        }
+    }
+}
+
+/// 从 reader 读一行；单行超过 [`MAX_LINE_BYTES`] 时截断本行、丢弃剩余字节
+/// 直到下一个换行。返回 `(解码后的行, 是否被截断)`；EOF 且无残留行时返回 `None`。
+async fn read_line_capped<R>(
+    reader: &mut R,
+    raw: &mut Vec<u8>,
+) -> std::io::Result<Option<(String, bool)>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    raw.clear();
+    let mut truncated = false;
+    loop {
+        let (to_consume, line_done, cut, need_drain) = {
+            let available = reader.fill_buf().await?;
+            if available.is_empty() {
+                return Ok(if raw.is_empty() {
+                    None
+                } else {
+                    Some((decode_line(&raw), truncated))
+                });
+            }
+            match available.iter().position(|&b| b == b'\n') {
+                Some(idx) => {
+                    let cap = MAX_LINE_BYTES.saturating_sub(raw.len());
+                    let take = idx.min(cap);
+                    raw.extend_from_slice(&available[..take]);
+                    (idx + 1, true, idx > cap, false)
+                }
+                None => {
+                    let cap = MAX_LINE_BYTES.saturating_sub(raw.len());
+                    if available.len() > cap {
+                        raw.extend_from_slice(&available[..cap]);
+                        (available.len(), true, true, true)
+                    } else {
+                        raw.extend_from_slice(available);
+                        (available.len(), false, false, false)
+                    }
+                }
+            }
+        };
+        reader.consume(to_consume);
+        if cut {
+            truncated = true;
+        }
+        if need_drain {
+            drain_until_newline(reader).await?;
+        }
+        if line_done {
+            return Ok(Some((decode_line(&raw), truncated)));
+        }
+    }
+}
+
 /// Run `command` in `cwd`, streaming its output.
 ///
 /// The three stream parameters are what the shell needs to publish live
@@ -259,12 +352,12 @@ pub async fn bash(
                 let mut reader = BufReader::new(out);
                 let mut raw = Vec::new();
                 loop {
-                    raw.clear();
-                    // 按字节读行再 lossy 解码:坏 UTF-8 不再让整段输出丢失
-                    match reader.read_until(b'\n', &mut raw).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            let line = decode_line(&raw);
+                    match read_line_capped(&mut reader, &mut raw).await {
+                        Ok(None) | Err(_) => break,
+                        Ok(Some((mut line, truncated))) => {
+                            if truncated {
+                                line.push_str(LINE_TRUNCATED_MARKER);
+                            }
                             // 缓冲满后既不再累积也不再发 progress,防刷屏
                             let emit = {
                                 let mut g = buf.lock().unwrap();
@@ -291,11 +384,13 @@ pub async fn bash(
                 let mut reader = BufReader::new(err);
                 let mut raw = Vec::new();
                 loop {
-                    raw.clear();
-                    match reader.read_until(b'\n', &mut raw).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            let line = decode_line(&raw);
+                    match read_line_capped(&mut reader, &mut raw).await {
+                        Ok(None) | Err(_) => break,
+                        Ok(Some((line, truncated))) => {
+                            let mut line = line;
+                            if truncated {
+                                line.push_str(LINE_TRUNCATED_MARKER);
+                            }
                             let mut g = buf.lock().unwrap();
                             if g.len() < MAX_OUTPUT {
                                 g.push_str(&line);
@@ -313,7 +408,9 @@ pub async fn bash(
         _ = tokio::time::sleep(std::time::Duration::from_millis(timeout_ms.max(1000))) => {
             // 超时:整树击杀,再有限收尾
             kill_tree(&mut child);
-            let _ = child.wait().await;
+            // wait() 也包一层超时：孩子卡在不可中断内核态/被挂起时，收尾
+            // future 不能永久挂住；超时后按已收集缓冲照常收尾，不 panic。
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), child.wait()).await;
             tree_guard.disarm();
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 out_task.await.ok();
@@ -519,6 +616,46 @@ mod tests {
     fn decode_line_survives_undecodable_bytes() {
         // 两边都解不了时用替换符兜底，行不能丢
         assert_eq!(decode_line(&[0x61, 0xff, 0x62]), "a\u{FFFD}b");
+    }
+
+    #[tokio::test]
+    async fn read_line_capped_truncates_oversized_line_and_drains() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&vec![b'a'; MAX_LINE_BYTES + 100]);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(b"second\n");
+        let mut reader = BufReader::new(std::io::Cursor::new(bytes));
+        let mut raw = Vec::new();
+        let (line, truncated) = read_line_capped(&mut reader, &mut raw)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(truncated);
+        assert!(line.len() <= MAX_LINE_BYTES);
+        assert!(line.starts_with('a'));
+        // 截断后本行尾巴被甩掉，下一行正常读到。
+        let (line2, t2) = read_line_capped(&mut reader, &mut raw)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(line2, "second");
+        assert!(!t2);
+    }
+
+    #[tokio::test]
+    async fn read_line_capped_short_line_passes_through() {
+        let mut reader = BufReader::new(std::io::Cursor::new(b"short line\n"));
+        let mut raw = Vec::new();
+        let (line, truncated) = read_line_capped(&mut reader, &mut raw)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(line, "short line");
+        assert!(!truncated);
+        assert!(read_line_capped(&mut reader, &mut raw)
+            .await
+            .unwrap()
+            .is_none());
     }
 }
 

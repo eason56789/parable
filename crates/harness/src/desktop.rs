@@ -709,8 +709,15 @@ fn capture_screen(region: Option<(i32, i32, i32, i32)>) -> Result<(String, i32, 
             ..Default::default()
         };
         let mut ppv: *mut std::ffi::c_void = std::ptr::null_mut();
-        let hbmp = CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut ppv, None, 0)
-            .map_err(|e| HarnessError::Tool(format!("CreateDIBSection 失败: {e}")))?;
+        let hbmp = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut ppv, None, 0) {
+            Ok(h) => h,
+            Err(e) => {
+                // 失败路径必须释放已拿到的 mem DC 与屏幕 DC，否则 GDI 句柄泄漏。
+                let _ = DeleteDC(mem);
+                let _ = ReleaseDC(None, hdc);
+                return Err(HarnessError::Tool(format!("CreateDIBSection 失败: {e}")));
+            }
+        };
         let old = SelectObject(mem, hbmp.into());
         let blit = BitBlt(mem, 0, 0, w, h, Some(hdc), x, y, SRCCOPY | CAPTUREBLT);
         let out = if blit.is_ok() && !ppv.is_null() {

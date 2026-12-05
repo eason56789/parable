@@ -389,14 +389,21 @@ impl SandboxPolicy {
             return SandboxVerdict::Allow;
         }
         let mut notes = Vec::new();
-        for token in shell_tokens(command) {
-            let Some(p) = abs_path_token(&token) else { continue };
-            if !inside_any(workspace, roots, &p) {
-                notes.push(format!(
-                    "命令引用的路径 `{}` 越出工作区根 `{}`",
-                    p.display(),
-                    workspace.display()
-                ));
+        for seg in shell_segments(command) {
+            // 引号未闭合的段拆不出可靠词元，按可疑处理（不给 Allow）。
+            if has_unclosed_quote(seg) {
+                notes.push(format!("命令片段引号未闭合，无法可靠解析路径：`{seg}`"));
+                continue;
+            }
+            for token in shell_tokens(seg) {
+                let Some(p) = abs_path_token(&token) else { continue };
+                if !inside_any(workspace, roots, &p) {
+                    notes.push(format!(
+                        "命令引用的路径 `{}` 越出工作区根 `{}`",
+                        p.display(),
+                        workspace.display()
+                    ));
+                }
             }
         }
         if notes.is_empty() {
@@ -439,42 +446,56 @@ impl SandboxPolicy {
     /// 出站网络预检：识别常见联网动词并抽取目标主机。enforce 下主机不在
     /// 白名单即拒绝；warn 下仅标注。注意这是命令行预检，真正的子进程 socket
     /// 隔离需 OS 级 job object / 防火墙 / 代理，属后续路线图。
+    ///
+    /// 命令按 `&` `|` `;` 切成多段逐段判定：链接在分隔符后的第二段命令
+    /// （及其主机/路径）同样过闸，任一段不通过即整体不通过。
     pub fn check_network_command(&self, command: &str) -> SandboxVerdict {
         if self.is_off() {
             return SandboxVerdict::Allow;
         }
-        let tokens: Vec<String> = shell_tokens(command);
-        let Some(verb) = tokens.first().map(|t| t.to_ascii_lowercase()) else {
-            return SandboxVerdict::Allow;
-        };
-        const NETWORK_VERBS: [&str; 12] = [
-            "curl", "curl.exe", "wget", "wget.exe", "ssh", "scp", "sftp", "ftp",
-            "nc", "ncat", "telnet", "invoke-webrequest",
-        ];
-        if !NETWORK_VERBS.contains(&verb.as_str()) {
-            return SandboxVerdict::Allow;
-        }
-        let host = tokens
-            .iter()
-            .skip(1)
-            .find_map(|t| url_host(t))
-            .unwrap_or_default();
-        if host.is_empty() {
-            // 联网动词但抽不出主机：拿不准，按可疑处理（warn 标注 / enforce 拒绝）。
+        for seg in shell_segments(command) {
+            // 引号未闭合的段拆不出可靠词元，按可疑处理（不给 Allow）。
+            if has_unclosed_quote(seg) {
+                return self.deny_or_warn(
+                    "sandbox:network-unclosed-quote",
+                    "命令片段引号未闭合，无法可靠解析联网目标".to_string(),
+                    "修正命令引号后重试；或在配置中关闭沙箱。".into(),
+                );
+            }
+            let tokens: Vec<String> = shell_tokens(seg);
+            let Some(verb) = tokens.first().map(|t| t.to_ascii_lowercase()) else {
+                continue;
+            };
+            const NETWORK_VERBS: [&str; 12] = [
+                "curl", "curl.exe", "wget", "wget.exe", "ssh", "scp", "sftp", "ftp",
+                "nc", "ncat", "telnet", "invoke-webrequest",
+            ];
+            if !NETWORK_VERBS.contains(&verb.as_str()) {
+                continue;
+            }
+            let host = tokens
+                .iter()
+                .skip(1)
+                .find_map(|t| url_host(t))
+                .unwrap_or_default();
+            if host.is_empty() {
+                // 联网动词但抽不出主机：拿不准，按可疑处理（warn 标注 / enforce 拒绝）。
+                return self.deny_or_warn(
+                    "sandbox:network-unknown-host",
+                    format!("命令以联网工具 `{verb}` 开头，但未能解析目标主机"),
+                    "在 sandbox.network_allow 中加入目标域名/IP，或关闭沙箱。".into(),
+                );
+            }
+            if self.host_allowed(&host) {
+                continue;
+            }
             return self.deny_or_warn(
-                "sandbox:network-unknown-host",
-                format!("命令以联网工具 `{verb}` 开头，但未能解析目标主机"),
-                "在 sandbox.network_allow 中加入目标域名/IP，或关闭沙箱。".into(),
+                "sandbox:network-denied",
+                format!("联网目标 `{host}` 不在沙箱网络白名单内"),
+                format!("把 `{host}` 加入配置 sandbox.network_allow，或在配置中关闭沙箱。"),
             );
         }
-        if self.host_allowed(&host) {
-            return SandboxVerdict::Allow;
-        }
-        self.deny_or_warn(
-            "sandbox:network-denied",
-            format!("联网目标 `{host}` 不在沙箱网络白名单内"),
-            format!("把 `{host}` 加入配置 sandbox.network_allow，或在配置中关闭沙箱。"),
-        )
+        SandboxVerdict::Allow
     }
 
     fn deny_or_warn(&self, code: &str, message: String, suggestion: String) -> SandboxVerdict {
@@ -514,6 +535,45 @@ fn shell_tokens(command: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// 按命令分隔符 `&` `|` `;` 把命令切成多段（`&&`/`||` 由两个单字符自然
+/// 覆盖）。分隔符只在引号外识别；引号内的同名字符属于参数字面量。
+///
+/// 保守启发式：不做完整 shell 解析（不处理 `$(...)`、反引号、转义换行等），
+/// 只覆盖「分隔符链接的多段命令」这一绕过面。
+fn shell_segments(command: &str) -> Vec<&str> {
+    let mut segs = Vec::new();
+    let mut start = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    for (i, c) in command.char_indices() {
+        match c {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '&' | '|' | ';' if !in_single && !in_double => {
+                segs.push(&command[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    segs.push(&command[start..]);
+    segs
+}
+
+/// 段内引号未闭合（单/双引号计数为奇数）。预检拆不出可靠词元时按可疑处理。
+fn has_unclosed_quote(seg: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    for c in seg.chars() {
+        match c {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+    }
+    in_single || in_double
 }
 
 /// 词元是否是绝对路径：Windows 盘符 / UNC，或 Unix 首斜杠。
@@ -1145,6 +1205,61 @@ mod tests {
             policy.check_network_command("curl https://api.example.com/v1"),
             SandboxVerdict::Allow
         ));
+    }
+
+    #[test]
+    fn sandbox_network_sees_chained_second_segment() {
+        let policy = SandboxPolicy {
+            mode: "enforce".into(),
+            network_allow: vec!["api.example.com".into()],
+        };
+        // 旧实现只看首词首主机：第一段白名单放行后，第二段的 evil.com 不可见。
+        match policy.check_network_command("curl https://api.example.com/x & curl https://evil.com/x") {
+            SandboxVerdict::Deny { code, .. } => assert_eq!(code, "sandbox:network-denied"),
+            other => panic!("expected Deny, got {other:?}"),
+        }
+        // `&&` / `||` 链接同样按两段处理。
+        match policy.check_network_command("curl https://evil.com/x || curl https://api.example.com/x") {
+            SandboxVerdict::Deny { .. } => {}
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sandbox_path_sees_chained_second_segment() {
+        let (ws, outside) = scratch_pair("chain");
+        let policy = SandboxPolicy { mode: "enforce".into(), network_allow: Vec::new() };
+        let cmd = format!(
+            "ls {} & cat {}",
+            ws.join("f.txt").to_string_lossy(),
+            outside.join("f.txt").to_string_lossy()
+        );
+        match policy.check_command_paths(&ws, &[], &cmd) {
+            SandboxVerdict::Deny { .. } => {}
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sandbox_rejects_linked_command_example() {
+        // 工作单口径：`curl https://allowed/x & calc` 这类命令链接必须被拦。
+        let policy = SandboxPolicy { mode: "enforce".into(), network_allow: Vec::new() };
+        match policy.check_network_command("curl https://allowed/x & calc") {
+            SandboxVerdict::Deny { .. } => {}
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sandbox_rejects_unclosed_quote_segment() {
+        let policy = SandboxPolicy {
+            mode: "enforce".into(),
+            network_allow: vec!["api.example.com".into()],
+        };
+        match policy.check_network_command("curl https://api.example.com/x & \"calc") {
+            SandboxVerdict::Deny { code, .. } => assert_eq!(code, "sandbox:network-unclosed-quote"),
+            other => panic!("expected Deny, got {other:?}"),
+        }
     }
 
 }

@@ -1537,15 +1537,10 @@ async fn open_external(
     if !check_auth(&headers, None, &state) {
         return unauthorized();
     }
-    let url = r.url.trim();
-    let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return bad_request("only http(s) URLs may be opened");
-    }
-    // 控制字符会把 cmd /C start 拆成多条命令，必须在拼进 shell 前挡掉。
-    if url.chars().any(|c| c.is_control()) {
-        return bad_request("invalid URL");
-    }
+    let url = match crate::computer::check_open_url(r.url.trim()) {
+        Ok(u) => u,
+        Err(msg) => return bad_request(msg),
+    };
     match crate::computer::spawn_system_browser(url) {
         Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(e),
