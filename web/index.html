@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- 内容安全策略：本地壳场景保留内联样式/脚本（单文件零构建约束）；
      字体/图片只走自身与 data/blob；外链仅放行更新检查用的 GitHub API。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'self'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'">
 <title>Parable</title>
 <style>
 :root{--bg:#faf9f5;--side:#f5f4ed;--fg:#141413;--fg2:#5f5e58;--line:rgba(31,30,29,.14);--input:#fff;--bubble:#f0eee6;--hov:rgba(31,30,29,.06);--accent:#d97757;
@@ -9503,8 +9503,8 @@ async function runCompact() {
     const done = document.createElement('div');
     done.className = 'cnote';
     done.innerHTML = '<b>' + (z ? '上下文已压缩' : 'Context compacted') + '</b><span>' +
-      (z ? ('折叠 ' + folded + ' 条早期消息 · ' + (r.before || '?') + ' → ' + (r.after || '?') + ' 条')
-         : ('folded ' + folded + ' old messages · ' + (r.before || '?') + ' → ' + (r.after || '?') + ' messages')) +
+      (z ? ('折叠 ' + folded + ' 条早期消息 · ' + esc(r.before || '?') + ' → ' + esc(r.after || '?') + ' 条')
+         : ('folded ' + folded + ' old messages · ' + esc(r.before || '?') + ' → ' + esc(r.after || '?') + ' messages')) +
       '</span>';
     feed.prepend(done);
   } catch (e) {
@@ -18102,22 +18102,24 @@ function spbTitle(tab, meta) {
 function spbHint(tab, msg, isErr) {
   const h = spbEl('#spb-hint');
   if (!h) return;
+  // WEB-7：所有调用方传入的都是纯文本（后端错误消息 / 静态 i18n 文案），
+  // 用 textContent 落地，不再经 innerHTML 解析，避免后续新增调用方把外部文本当 HTML。
   if (isErr) {
     h.hidden = false;
     h.classList.add('err');
-    if (msg != null) h.innerHTML = msg;
+    if (msg != null) h.textContent = msg;
     return;
   }
   if (msg) {
     h.hidden = false;
     h.classList.remove('err');
-    h.innerHTML = msg;
+    h.textContent = msg;
     return;
   }
   // 正常状态不占底部一行：DSH / ZCode 的浏览器面板都把页面铺满，
   // 状态只在加载中（地址栏 spinner）或出错（底部错误条）时出现。
   h.hidden = true;
-  h.innerHTML = '';
+  h.textContent = '';
   h.classList.remove('err');
 }
 
@@ -18233,7 +18235,7 @@ function spbShot(tab, b64) {
   const img = spbEl('#spb-img'), empty = spbEl('#spb-empty'), box = $('#spbody');
   if (!img) return;
   if (!b64) {
-    if (tab.st.url && !img.src) spbHint(tab, esc(t('spb_shot_fail')), true);
+    if (tab.st.url && !img.src) spbHint(tab, t('spb_shot_fail'), true);
     return;
   }
   const sig = b64.length + ':' + b64.slice(-48);
@@ -18265,7 +18267,7 @@ function spbPoint(img, e) {
 function spbType(tab, body) {
   tab.st.typeQ = (tab.st.typeQ || Promise.resolve())
     .then(() => api('/browser/input', { method: 'POST', body }))
-    .catch(e => { spbHint(tab, esc(e.message), true); });
+    .catch(e => { spbHint(tab, e.message, true); });
   return tab.st.typeQ;
 }
 
@@ -18285,7 +18287,7 @@ async function spBrowserMeta(tab) {
   clearTimeout(st.metaT);
   let m = null;
   try { m = await api('/browser/meta', { timeout: 9000 }); }
-  catch (e) { spbHint(tab, esc(e.message), true); }
+  catch (e) { spbHint(tab, e.message, true); }
   if (gen !== st.metaGen || SP.active !== tab.id) return;
   if (m) { st.metaErr = 0; spbPaintMeta(tab, m); }
   else st.metaErr = (st.metaErr || 0) + 1;
@@ -18305,7 +18307,7 @@ async function spBrowserShot(tab) {
   $('#spb-body') && $('#spb-body').classList.add('spbbusy');
   let res = null;
   try { res = await api('/browser/state', { timeout: 15000 }); }
-  catch (e) { spbHint(tab, esc(e.message), true); }
+  catch (e) { spbHint(tab, e.message, true); }
   st.busy = false;
   $('#spb-body') && $('#spb-body').classList.remove('spbbusy');
   if (gen !== st.shotGen || SP.active !== tab.id) return;
@@ -18327,7 +18329,7 @@ async function spbAct(tab, path, body) {
     spbKick(tab, 250, 600);
     return true;
   } catch (e) {
-    spbHint(tab, esc(e.message), true);
+    spbHint(tab, e.message, true);
     return false;
   }
 }
@@ -18447,7 +18449,7 @@ function spRenderBrowser(host, tab) {
         body = k === 'default' ? {} : SPB_PRESETS[k];
       }
       if (k === 'pane' && (body.width < 320 || body.height < 240)) {
-        spbHint(tab, esc(t('spb_pane_small')), true);
+        spbHint(tab, t('spb_pane_small'), true);
         return;
       }
       st.vpSel = k;
@@ -18529,7 +18531,7 @@ function spRenderBrowser(host, tab) {
     try {
       await api('/browser/click', { method: 'POST', body: { x: p.x, y: p.y } });
       spbKick(tab, 600, 900);
-    } catch (e2) { spbHint(tab, esc(e2.message), true); }
+    } catch (e2) { spbHint(tab, e2.message, true); }
   };
   img.onwheel = e => {
     e.preventDefault();
@@ -18546,7 +18548,7 @@ function spRenderBrowser(host, tab) {
       try {
         await api('/browser/scroll', { method: 'POST', body: { x: w.px, y: w.py, dx: w.x, dy: w.y } });
         spbKick(tab, 700, 900);
-      } catch (e2) { spbHint(tab, esc(e2.message), true); }
+      } catch (e2) { spbHint(tab, e2.message, true); }
     }, 80);
   };
 

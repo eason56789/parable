@@ -67,7 +67,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub id: String,
     pub name: String,
@@ -86,6 +86,29 @@ pub struct ProviderConfig {
     pub key: String,
     #[serde(default)]
     pub models: Vec<ModelConfig>,
+}
+
+impl std::fmt::Debug for ProviderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // WEB-2：key 不随派生 Debug 明文落日志；非空保留前 4 位 + `***`，空则 `***`。
+        let key: String = if self.key.is_empty() {
+            "***".to_string()
+        } else {
+            let head: String = self.key.chars().take(4).collect();
+            format!("{head}***")
+        };
+        f.debug_struct("ProviderConfig")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("color", &self.color)
+            .field("icon", &self.icon)
+            .field("enabled", &self.enabled)
+            .field("base_url", &self.base_url)
+            .field("api", &self.api)
+            .field("key", &key)
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 fn default_color() -> String {

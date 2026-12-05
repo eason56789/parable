@@ -705,10 +705,10 @@ impl Provider for OpenAiBase {
                             tokio::time::sleep(delay).await;
                             continue;
                         }
-                        // 直接按字节切片会在 UTF-8 边界上 panic,用边界安全截断
+                        // 直接按字节切片会在 UTF-8 边界上 panic；入错误链前先脱敏再截断
                         return Err(HarnessError::Provider(format!(
                             "HTTP {status}: {}",
-                            truncate(&text, 1500)
+                            redact_secrets(&text)
                         )));
                     }
                     break r;

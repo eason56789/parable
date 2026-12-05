@@ -532,14 +532,14 @@ impl Provider for OpenCodeFree {
                             Rejection::Session => {
                                 return Err(HarnessError::Provider(format!(
                                     "opencode free: HTTP {status}: {}",
-                                    truncate(&text, 400)
+                                    redact_secrets(&text)
                                 )));
                             }
                         }
                     }
                     return Err(HarnessError::Provider(format!(
                         "opencode free: HTTP {status}: {}",
-                        truncate(&text, 400)
+                        redact_secrets(&text)
                     )));
                 }
                 Err(e) => {
@@ -621,19 +621,6 @@ impl Provider for OpenCodeFree {
                 models: ids,
             })
         }
-    }
-}
-
-/// 边界安全截断（错误信息用），与 openai.rs 同款语义。
-fn truncate(s: &str, n: usize) -> String {
-    if s.len() <= n {
-        s.to_string()
-    } else {
-        let mut end = n;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("{}…(truncated)", &s[..end])
     }
 }
 

@@ -458,8 +458,8 @@ fn cost_summary_of(recs: &[UsageRecord], range: &str, now: u64, prices: &Prices)
             }
         }
         let e = agg.entry(r.model.clone()).or_insert((0, 0));
-        e.0 += r.input_tokens;
-        e.1 += r.output_tokens;
+        e.0 = e.0.saturating_add(r.input_tokens);
+        e.1 = e.1.saturating_add(r.output_tokens);
     }
     let mut models: Vec<ModelCost> = agg
         .into_iter()
@@ -584,48 +584,52 @@ fn build_snapshot(recs: &[UsageRecord], range: &str, now: u64, prices: &Prices) 
 
     for r in recs {
         let t = r.total();
-        total_tokens += t;
-        total_input += r.input_tokens;
-        total_output += r.output_tokens;
-        total_cache_read += r.cache_read;
-        total_cache_write += r.cache_write;
-        total_turns += r.turns.max(1);
+        total_tokens = total_tokens.saturating_add(t);
+        total_input = total_input.saturating_add(r.input_tokens);
+        total_output = total_output.saturating_add(r.output_tokens);
+        total_cache_read = total_cache_read.saturating_add(r.cache_read);
+        total_cache_write = total_cache_write.saturating_add(r.cache_write);
+        total_turns = total_turns.saturating_add(r.turns.max(1));
         sessions.insert(r.session_id.as_str());
-        *session_ms.entry(r.session_id.as_str()).or_insert(0) += r.wall_ms;
-        *session_tokens.entry(r.session_id.as_str()).or_insert(0) += t;
+        let sm = session_ms.entry(r.session_id.as_str()).or_insert(0);
+        *sm = sm.saturating_add(r.wall_ms);
+        let st = session_tokens.entry(r.session_id.as_str()).or_insert(0);
+        *st = st.saturating_add(t);
         activity.add(r);
 
         let sd = session_detail.entry(r.session_id.clone()).or_default();
-        sd.total += t;
-        sd.input += r.input_tokens;
-        sd.output += r.output_tokens;
-        sd.turns += r.turns.max(1);
-        sd.wall_ms += r.wall_ms;
+        sd.total = sd.total.saturating_add(t);
+        sd.input = sd.input.saturating_add(r.input_tokens);
+        sd.output = sd.output.saturating_add(r.output_tokens);
+        sd.turns = sd.turns.saturating_add(r.turns.max(1));
+        sd.wall_ms = sd.wall_ms.saturating_add(r.wall_ms);
         if sd.first_ts == 0 || r.ts < sd.first_ts {
             sd.first_ts = r.ts;
         }
         if r.ts > sd.last_ts {
             sd.last_ts = r.ts;
         }
-        *sd.by_model.entry(r.model.clone()).or_insert(0) += t;
+        let sb = sd.by_model.entry(r.model.clone()).or_insert(0);
+        *sb = sb.saturating_add(t);
 
-        wall_sum += r.wall_ms;
+        wall_sum = wall_sum.saturating_add(r.wall_ms);
         if r.ttft_ms > 0 {
-            ttft_sum += r.ttft_ms;
-            ttft_n += 1;
+            ttft_sum = ttft_sum.saturating_add(r.ttft_ms);
+            ttft_n = ttft_n.saturating_add(1);
         }
-        failed_turns += u64::from(r.failed);
-        tool_calls_total += r.tool_calls;
-        tool_errors_total += r.tool_errors;
+        failed_turns = failed_turns.saturating_add(u64::from(r.failed));
+        tool_calls_total = tool_calls_total.saturating_add(r.tool_calls);
+        tool_errors_total = tool_errors_total.saturating_add(r.tool_errors);
         let d = days.entry(r.day.clone()).or_default();
-        d.total += t;
-        d.input += r.input_tokens;
-        d.output += r.output_tokens;
-        d.cache_read += r.cache_read;
-        d.cache_write += r.cache_write;
-        d.turns += r.turns.max(1);
-        d.tool_calls += r.tool_calls;
-        *d.by_model.entry(r.model.clone()).or_insert(0) += t;
+        d.total = d.total.saturating_add(t);
+        d.input = d.input.saturating_add(r.input_tokens);
+        d.output = d.output.saturating_add(r.output_tokens);
+        d.cache_read = d.cache_read.saturating_add(r.cache_read);
+        d.cache_write = d.cache_write.saturating_add(r.cache_write);
+        d.turns = d.turns.saturating_add(r.turns.max(1));
+        d.tool_calls = d.tool_calls.saturating_add(r.tool_calls);
+        let db = d.by_model.entry(r.model.clone()).or_insert(0);
+        *db = db.saturating_add(t);
         if d.total > peak_day {
             peak_day = d.total;
         }
@@ -695,10 +699,11 @@ fn build_snapshot(recs: &[UsageRecord], range: &str, now: u64, prices: &Prices) 
             }
         }
         let e = model_totals.entry(r.model.clone()).or_insert((0, 0, 0));
-        e.0 += r.total();
-        e.1 += r.input_tokens;
-        e.2 += r.output_tokens;
-        *model_requests.entry(r.model.clone()).or_insert(0) += 1;
+        e.0 = e.0.saturating_add(r.total());
+        e.1 = e.1.saturating_add(r.input_tokens);
+        e.2 = e.2.saturating_add(r.output_tokens);
+        let mr = model_requests.entry(r.model.clone()).or_insert(0);
+        *mr = mr.saturating_add(1);
     }
     let range_total: u64 = model_totals.values().map(|v| v.0).sum();
     // Favourite model: the model that consumed the most tokens in range.
@@ -765,9 +770,9 @@ fn build_snapshot(recs: &[UsageRecord], range: &str, now: u64, prices: &Prices) 
         }
         for (n, (c, e, ms)) in &r.tools {
             let e0 = tools_agg.entry(n.clone()).or_insert((0, 0, 0));
-            e0.0 += c;
-            e0.1 += e;
-            e0.2 += ms;
+            e0.0 = e0.0.saturating_add(*c);
+            e0.1 = e0.1.saturating_add(*e);
+            e0.2 = e0.2.saturating_add(*ms);
         }
     }
     let mut tools_rows: Vec<(String, (u64, u64, u64))> = tools_agg.into_iter().collect();

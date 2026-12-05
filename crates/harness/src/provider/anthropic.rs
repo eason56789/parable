@@ -280,7 +280,7 @@ impl Provider for AnthropicProvider {
                     }
                     return Err(HarnessError::Provider(format!(
                         "HTTP {status}: {}",
-                        truncate(&text, 2000)
+                        redact_secrets(&text)
                     )));
                 }
                 // 传输错误（连接拒绝/失败/DNS）不在这一层重试：agent 层的

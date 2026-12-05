@@ -200,3 +200,130 @@ pub fn estimate_request(req: &ChatRequest) -> (usize, usize, usize) {
     let msgs: usize = req.messages.iter().map(|m| m.estimate()).sum();
     (system, tools, msgs)
 }
+
+/// 上游错误体脱敏：把可能被中转 / 中继回显在响应里的凭据值替换成 `***`，
+/// 再按 UTF-8 字符边界截断到 1500 字节，然后才进错误链（前端 toast / 模型上下文）。
+///
+/// 覆盖形态：
+/// - 请求头：`Authorization: <value>`、`x-api-key: <value>`（大小写不敏感）；
+/// - 内联令牌：`Bearer <token>`；
+/// - 键值对：`api_key=` / `key=` / `password=` / `token=` / `secret=`
+///   （`&` 分隔的查询串 / 表单形态）。
+pub fn redact_secrets(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().min(1500));
+    for line in s.lines() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&redact_line(line));
+    }
+    truncate_boundary(&out, 1500)
+}
+
+fn redact_line(line: &str) -> String {
+    // 请求头形态：`Authorization: Bearer xxx` / `x-api-key: xxx`。
+    if let Some((name, _value)) = line.split_once(':') {
+        let name_lower = name.trim().to_ascii_lowercase();
+        if matches!(name_lower.as_str(), "authorization" | "x-api-key") {
+            return format!("{}: ***", name.trim());
+        }
+    }
+    // 键值对形态：按 `&` 分段，命中敏感键则把值打码；段内再兜底打码 bearer 令牌。
+    let mut parts: Vec<String> = Vec::new();
+    for seg in line.split('&') {
+        if let Some((k, _v)) = seg.split_once('=') {
+            let k_lower = k.trim().to_ascii_lowercase();
+            if matches!(
+                k_lower.as_str(),
+                "api_key" | "api-key" | "key" | "password" | "token" | "secret"
+            ) {
+                parts.push(format!("{k}=***"));
+                continue;
+            }
+        }
+        parts.push(redact_bearer(seg));
+    }
+    parts.join("&")
+}
+
+/// 段内大小写不敏感地找 `bearer`，把其后空白后的非空白令牌替换成 `***`。
+fn redact_bearer(seg: &str) -> String {
+    let lower = seg.to_ascii_lowercase();
+    let Some(idx) = lower.find("bearer") else {
+        return seg.to_string();
+    };
+    let after = &seg[idx + "bearer".len()..];
+    let trimmed = after.trim_start();
+    let ws_len = after.len() - trimmed.len();
+    let token_end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    let token = &trimmed[..token_end];
+    if token.is_empty() {
+        return seg.to_string();
+    }
+    let head = &seg[..idx + "bearer".len() + ws_len];
+    let rest = &trimmed[token_end..];
+    format!("{head}***{rest}")
+}
+
+/// 与各 provider 私有 `truncate` 同款的字符边界安全截断。
+fn truncate_boundary(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.to_string();
+    }
+    let mut end = n;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…(truncated)", &s[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_header_credentials() {
+        let out = redact_secrets("Authorization: Bearer sk-secret-12345");
+        assert!(!out.contains("sk-secret-12345"));
+        assert!(out.contains("***"));
+
+        let out = redact_secrets("X-Api-Key: sk-abcdef");
+        assert!(!out.contains("sk-abcdef"));
+        assert!(out.contains("***"));
+    }
+
+    #[test]
+    fn redacts_key_value_pairs() {
+        let msg = "api_key=sk-111&token=tok-222&password=hunter2&secret=shh&key=k3";
+        let out = redact_secrets(msg);
+        for secret in ["sk-111", "tok-222", "hunter2", "shh", "k3"] {
+            assert!(!out.contains(secret), "leaked {secret} in {out}");
+        }
+        assert!(out.contains("api_key=***"));
+        assert!(out.contains("token=***"));
+        assert!(out.contains("password=***"));
+        assert!(out.contains("secret=***"));
+        assert!(out.contains("key=***"));
+    }
+
+    #[test]
+    fn redacts_inline_bearer() {
+        let out = redact_secrets("upstream said bearer eyJhbGciOi9fQ at this time");
+        assert!(!out.contains("eyJhbGciOi9fQ"));
+        assert!(out.contains("***"));
+    }
+
+    #[test]
+    fn plain_text_without_secrets_is_unchanged() {
+        let msg = "model=claude-4&name=test&note=hello world, nothing sensitive here";
+        assert_eq!(redact_secrets(msg), msg);
+    }
+
+    #[test]
+    fn truncates_to_1500_bytes_on_boundary() {
+        let long = "x".repeat(2000);
+        let out = redact_secrets(&long);
+        assert!(out.len() <= 1500 + "…(truncated)".len());
+        assert!(out.contains("(truncated)"));
+    }
+}
