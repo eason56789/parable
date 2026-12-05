@@ -1404,29 +1404,34 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         );
 
         // ---- resolve model + workspace + turn 级行为开关
-        let (workspace, model_sel, ctx_limit, search_key, search_pref, anysearch_key, extra_dirs, tcfg, opts) = {
+        // CONC-9：先在配置读守卫内解析 workspace，守卫释放后再做项目 overlay
+        // 的同步文件读取，避免一次小文件 IO 卡住其它配置写者。
+        let workspace = {
             let cfg = self.config.read().await;
-            let ws = if cfg.workspace.is_empty() {
+            if cfg.workspace.is_empty() {
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
             } else {
                 PathBuf::from(&cfg.workspace)
-            };
-            // 项目级设置覆盖（.parable/settings.json → overrides，白名单键）：
-            // 项目显式声明的键压过全局；UI 未显式选择的模型让位给项目默认。
-            let overlay = crate::config::project_overlay(&ws);
-            let ov_s = |k: &str| {
-                overlay
-                    .as_ref()
-                    .and_then(|v| v.get(k))
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string())
-            };
-            let ov_n = |k: &str| {
-                overlay
-                    .as_ref()
-                    .and_then(|v| v.get(k))
-                    .and_then(|x| x.as_u64())
-            };
+            }
+        };
+        // 项目级设置覆盖（.parable/settings.json → overrides，白名单键）：
+        // 项目显式声明的键压过全局；UI 未显式选择的模型让位给项目默认。
+        let overlay = crate::config::project_overlay(&workspace);
+        let ov_s = |k: &str| {
+            overlay
+                .as_ref()
+                .and_then(|v| v.get(k))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        };
+        let ov_n = |k: &str| {
+            overlay
+                .as_ref()
+                .and_then(|v| v.get(k))
+                .and_then(|x| x.as_u64())
+        };
+        let (model_sel, ctx_limit, search_key, search_pref, anysearch_key, extra_dirs, tcfg, opts) = {
+            let cfg = self.config.read().await;
             let sel = if opts.model_sel.is_empty() {
                 ov_s("model").unwrap_or_else(|| cfg.model.clone())
             } else {
@@ -1477,7 +1482,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             if let Some(plan) = overlay.as_ref().and_then(|v| v.get("plan_mode")).and_then(|x| x.as_bool()) {
                 o.plan_mode = plan;
             }
-            (ws, sel, limit, cfg.search_key.clone(), cfg.search_pref.clone(), cfg.anysearch_key.clone(),
+            (sel, limit, cfg.search_key.clone(), cfg.search_pref.clone(), cfg.anysearch_key.clone(),
                 cfg.extra_dirs.iter().map(PathBuf::from).collect(), tcfg, o)
         };
 

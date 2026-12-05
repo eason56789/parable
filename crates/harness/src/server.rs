@@ -881,6 +881,12 @@ struct EventsQuery {
     session: Option<String>,
 }
 
+/// 解析 `Last-Event-ID` 请求头为 u64 seq；头缺失、非 UTF-8 或非数字时返回 None。
+fn parse_last_event_id(value: Option<&HeaderValue>) -> Option<u64> {
+    let text = value.and_then(|v| v.to_str().ok())?.trim();
+    text.parse::<u64>().ok()
+}
+
 async fn sse_events(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -892,9 +898,15 @@ async fn sse_events(
     // 先订阅再取快照：两步之间发布的事件会同时躺在 backlog 和 channel 里，
     // 客户端按 seq 去重，宁可重复不可丢失。
     let sid = q.session.clone().unwrap_or_default();
+    // CONC-7：query 未带 since 时，回退解析 EventSource 断线重连自动回传的
+    // `Last-Event-ID` 头；解析失败按 None（首次连接，不回放）。
+    let since = q
+        .since
+        .filter(|&s| s > 0)
+        .or_else(|| parse_last_event_id(headers.get("last-event-id")));
     // 先订阅再取快照：两步之间发布的事件会同时躺在 backlog 和 channel 里，
     // 客户端按 seq 去重，宁可重复不可丢失。
-    let (mut rx, backlog) = match q.since {
+    let (mut rx, backlog) = match since {
         Some(since) if since > 0 => {
             let (b, r) = state.hub.subscribe_since_scoped(since, if sid.is_empty() { None } else { Some(&sid) });
             (r, b)
@@ -906,7 +918,7 @@ async fn sse_events(
     // 请求的 since 比环形缓冲里最老的一条还旧：中间那段已经蒸发了，光补发
     // 剩下的会让前端以为「没丢」。单独发一条 events.lost，前端收到后会以
     // 存储为准校正尾部（reconcileTail），而不是干等一个不会来的 turn.end。
-    let gap = match (q.since, backlog.first()) {
+    let gap = match (since, backlog.first()) {
         (Some(since), Some(first)) => since + 1 < first.seq,
         (Some(since), None) => since < state.hub.latest_seq(),
         _ => false,
@@ -4258,35 +4270,40 @@ async fn create_team_task(
         return unauthorized();
     }
     let root = root_of(&state, &r.session_id).await;
-    // T-01：整板读-改-写放在 per-root 锁内，并发 create/update 不互相覆盖。
-    let board_lock = state.store.team_lock(&root).await;
-    let _board_guard = board_lock.lock().await;
-    let mut board = match state.store.get_team(&root).await {
+    // CONC-1：板锁之外读齐看板快照与目录信息——缓存未命中回源磁盘、目录
+    // RwLock 查询都不进板锁临界区；锁内只做纯内存读-改-写，落盘在释放锁之后。
+    let board = match state.store.get_team(&root).await {
         Some(b) if b.enabled => b,
         _ => return bad_request("agent teams are not enabled for this session"),
     };
-    let caller = crate::team::Caller {
-        session_id: r.session_id.clone(),
-        name: state
-            .subagents
-            .catalog
-            .find_by_session(&r.session_id)
-            .await
-            .map(|c| c.name)
-            .unwrap_or_else(|| "lead".to_string()),
-        root_id: root.clone(),
-        is_lead: r.session_id == root,
-    };
+    let caller_name = state
+        .subagents
+        .catalog
+        .find_by_session(&r.session_id)
+        .await
+        .map(|c| c.name)
+        .unwrap_or_else(|| "lead".to_string());
     let req = crate::team::CreateTask {
         subject: r.subject,
         description: r.description,
         blocked_by: r.blocked_by,
         write_scopes: r.write_scopes,
     };
+    // T-01：整板读-改-写放在 per-root 锁内，并发 create/update 不互相覆盖。
+    let board_lock = state.store.team_lock(&root).await;
+    let _board_guard = board_lock.lock().await;
+    let mut board = board;
+    let caller = crate::team::Caller {
+        session_id: r.session_id.clone(),
+        name: caller_name,
+        root_id: root.clone(),
+        is_lead: r.session_id == root,
+    };
     let view = match crate::team::create_task(&mut board, &caller, &req) {
         Ok(v) => v,
         Err(e) => return bad_request(&e.to_string()),
     };
+    drop(_board_guard);
     if let Err(e) = state.store.set_team(&root, Some(board)).await {
         return server_error(e);
     }
@@ -4330,13 +4347,8 @@ async fn update_team_task(
         None => return bad_request("unknown action; expected claim | release | edit | set_dependencies | complete | reopen | reassign | delete"),
     };
     let root = root_of(&state, &r.session_id).await;
-    // T-01：整板读-改-写放在 per-root 锁内，并发 create/update 不互相覆盖。
-    let board_lock = state.store.team_lock(&root).await;
-    let _board_guard = board_lock.lock().await;
-    let mut board = match state.store.get_team(&root).await {
-        Some(b) if b.enabled => b,
-        _ => return bad_request("agent teams are not enabled for this session"),
-    };
+    // CONC-1：owner 解析（目录树查询）与看板快照都在板锁外读齐；锁内只做
+    // 纯内存改板，落盘移到释放板锁之后。
     // The owner is named; resolve it to a session id inside this tree.
     let (owner_id, owner_name) = match r.owner.as_deref() {
         Some(name) if !name.is_empty() => match state
@@ -4351,15 +4363,24 @@ async fn update_team_task(
         },
         _ => (None, None),
     };
+    let board = match state.store.get_team(&root).await {
+        Some(b) if b.enabled => b,
+        _ => return bad_request("agent teams are not enabled for this session"),
+    };
+    let caller_name = state
+        .subagents
+        .catalog
+        .find_by_session(&r.session_id)
+        .await
+        .map(|c| c.name)
+        .unwrap_or_else(|| "lead".to_string());
+    // T-01：整板读-改-写放在 per-root 锁内，并发 create/update 不互相覆盖。
+    let board_lock = state.store.team_lock(&root).await;
+    let _board_guard = board_lock.lock().await;
+    let mut board = board;
     let caller = crate::team::Caller {
         session_id: r.session_id.clone(),
-        name: state
-            .subagents
-            .catalog
-            .find_by_session(&r.session_id)
-            .await
-            .map(|c| c.name)
-            .unwrap_or_else(|| "lead".to_string()),
+        name: caller_name,
         root_id: root.clone(),
         is_lead: r.session_id == root,
     };
@@ -4378,6 +4399,7 @@ async fn update_team_task(
         Ok(v) => v,
         Err(e) => return bad_request(&e.to_string()),
     };
+    drop(_board_guard);
     if let Err(e) = state.store.set_team(&root, Some(board)).await {
         return server_error(e);
     }
@@ -6161,6 +6183,25 @@ mod tests {
         assert!(!is_image_name("notes.txt"));
         assert!(!is_image_name("noext"));
         assert!(!is_image_name("png")); // 无扩展名,只有名字
+    }
+
+    #[test]
+    fn parse_last_event_id_header() {
+        assert_eq!(
+            parse_last_event_id(Some(&HeaderValue::from_static("123"))),
+            Some(123)
+        );
+        // 首尾空白允许 trim。
+        assert_eq!(
+            parse_last_event_id(Some(&HeaderValue::from_static(" 45 "))),
+            Some(45)
+        );
+        // 非数字 / 空 / 负数 / 小数一律按 0 处理（返回 None）。
+        assert_eq!(parse_last_event_id(Some(&HeaderValue::from_static("abc"))), None);
+        assert_eq!(parse_last_event_id(Some(&HeaderValue::from_static(""))), None);
+        assert_eq!(parse_last_event_id(Some(&HeaderValue::from_static("-1"))), None);
+        assert_eq!(parse_last_event_id(Some(&HeaderValue::from_static("12.5"))), None);
+        assert_eq!(parse_last_event_id(None), None);
     }
 }
 

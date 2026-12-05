@@ -601,7 +601,22 @@ impl SubagentService {
         let outcomes = self.outcomes.clone();
         let gens = self.gens.clone();
         let permits = self.permits.clone();
+
+        // panic 清理分支在 catch_unwind 返回后仍需这些句柄/标量，先在外层留副本。
+        let cid_c = cid.clone();
+        let cname_c = cname.clone();
+        let label_c = label.clone();
+        let parent_sid_c = parent_sid.clone();
+        let cat_c = cat.clone();
+        let hub_c = hub.clone();
+        let running_c = running.clone();
+        let outcomes_c = outcomes.clone();
+        let gens_c = gens.clone();
+        let permits_c = permits.clone();
+        let permit_slot_c = permit_slot.clone();
+
         tokio::spawn(async move {
+            let body = async move {
             let res = started;
             // A child turn is a normal turn on its own session.
             // 一律经由 trait 对象（dyn TurnStarter）启动，保持 future 类型
@@ -818,6 +833,63 @@ impl SubagentService {
                             .unwrap_or_else(crate::agent::TurnOptions::default);
                         let _ = rt.start_turn(&parent_sid, "", Vec::new(), opts).await;
                     }
+                }
+            }
+            };
+
+            // CONC-4：watcher 体内任何轮询/目录调用 panic 都不再让子代理卡
+            // Running——panic 分支走与正常收尾相同的终态清理。
+            match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(body)).await {
+                Ok(()) => {}
+                Err(panic) => {
+                    let msg = match panic.downcast_ref::<&'static str>() {
+                        Some(s) => (*s).to_string(),
+                        None => match panic.downcast_ref::<String>() {
+                            Some(s) => s.clone(),
+                            None => "unknown panic".to_string(),
+                        },
+                    };
+                    tracing::error!(agent = %cid_c, "subagent watcher panicked: {msg}");
+                    let err = format!("watcher panicked: {msg}");
+                    cat_c
+                        .update(&cid_c, |c| {
+                            c.status = ChildStatus::Failed;
+                            c.ended_at = Some(crate::event::now_ms().to_string());
+                            c.error = Some(err.clone());
+                        })
+                        .await;
+                    let outcome = ChildOutcome {
+                        status: ChildStatus::Failed,
+                        result: String::new(),
+                        error: Some(err.clone()),
+                    };
+                    {
+                        let tx = outcomes_c.read().await.get(&cid_c).cloned();
+                        if let Some(tx) = tx {
+                            let _ = tx.send(Some(outcome));
+                        }
+                    }
+                    // 代次复核与正常路径一致：revive 已装新代时不动新代的槽位/许可。
+                    if gens_c.read().await.get(&cid_c).copied() == Some(gen) {
+                        running_c.lock().await.remove(&cid_c);
+                    }
+                    if gens_c.read().await.get(&cid_c).copied() == Some(gen) {
+                        outcomes_c.write().await.remove(&cid_c);
+                        gens_c.write().await.remove(&cid_c);
+                        if let Some(permit) = permit_slot_c.lock().await.take() {
+                            drop(permit);
+                        }
+                        permits_c.lock().await.remove(&cid_c);
+                        cat_c.prune_settled(CATALOG_MAX_SETTLED).await;
+                    }
+                    hub_c.publish(
+                        &parent_sid_c,
+                        "subagent.end",
+                        json!({
+                            "agentId": cid_c, "name": cname_c, "label": label_c,
+                            "status": "failed", "result": "", "error": err,
+                        }),
+                    );
                 }
             }
         });
