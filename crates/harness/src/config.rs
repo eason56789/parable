@@ -367,6 +367,20 @@ pub struct Config {
     /// 阶段四·沙箱 v1：工作区写白名单 + 出站网络开关。默认 off，不改既有行为。
     #[serde(default)]
     pub sandbox: SandboxConfig,
+
+    // ---- 远程访问（手机端 / 第二台机器）--------------------------------
+    /// 监听地址。默认 `127.0.0.1`（只有本机能连，保留原有的 DNS rebinding
+    /// 防护面）。改成 `0.0.0.0` 或某个具体网卡 IP（如 Tailscale 的 `100.x`）
+    /// 才会对外提供服务——这是显式的用户决定，不是默认行为。
+    #[serde(default = "default_bind_addr")]
+    pub bind_addr: String,
+    /// 额外放行的 Host 头（逗号分隔的 `host:port` 或裸主机名）。
+    ///
+    /// 默认空 = 只认 `127.0.0.1:<port>` / `localhost:<port>`。远程访问时必须
+    /// 显式列出手机要用的入口（如 `100.64.1.2:7788`、`my-pc.tailnet.ts.net`），
+    /// 否则 host_guard 会 403。**留空最安全**：不列就没人能换 Host 骗过去。
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
     /// 调试：把每次发往模型的请求体（system+tools+history）追加落盘到
     /// logs/model-io.jsonl。只记请求侧（流式响应无完整原文）。
     #[serde(default)]
@@ -564,6 +578,11 @@ fn default_enter_mode() -> String {
     "enter".into()
 }
 
+/// 默认只监听本机回环：远程访问必须由用户显式打开。
+fn default_bind_addr() -> String {
+    "127.0.0.1".into()
+}
+
 fn default_search_pref() -> String {
     "auto".into()
 }
@@ -686,6 +705,8 @@ impl Default for Config {
             http_proxy: String::new(),
             http_no_proxy: String::new(),
             sandbox: SandboxConfig::default(),
+            bind_addr: default_bind_addr(),
+            allowed_hosts: Vec::new(),
             model_io_log: false,
             enter_mode: default_enter_mode(),
             session_retention_days: 0,

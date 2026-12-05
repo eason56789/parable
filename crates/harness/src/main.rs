@@ -26,6 +26,18 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     port: u16,
 
+    /// Address to bind. Defaults to 127.0.0.1 (this machine only). Set it to
+    /// 0.0.0.0 or a specific interface IP to let another device reach the
+    /// server — pair it with --allow-host and a fixed --token.
+    #[arg(long)]
+    bind: Option<String>,
+
+    /// Extra Host header accepted by the DNS-rebinding guard, e.g. the
+    /// Tailscale IP or MagicDNS name of this machine. Repeatable. Without it
+    /// only 127.0.0.1 / localhost are accepted.
+    #[arg(long = "allow-host")]
+    allow_host: Vec<String>,
+
     /// Use a fixed auth token instead of a random per-run one. Only pass this
     /// for local development — the default regenerates on every start.
     #[arg(long)]
@@ -94,7 +106,25 @@ async fn main() -> anyhow::Result<()> {
     for d in &args.add_dir {
         cfg.extra_dirs.push(d.clone());
     }
+    // 远程访问：--bind 改监听地址，--allow-host 放行 Host 头。
+    // 两者都只影响本次运行，不写进 config.toml——远程开关是一次性的决定，
+    // 不该在用户下次只想本机用时还留着。
+    if let Some(b) = &args.bind {
+        if !b.trim().is_empty() {
+            cfg.bind_addr = b.trim().to_string();
+        }
+    }
+    if !args.allow_host.is_empty() {
+        for h in &args.allow_host {
+            let h = h.trim();
+            if !h.is_empty() && !cfg.allowed_hosts.iter().any(|x| x == h) {
+                cfg.allowed_hosts.push(h.to_string());
+            }
+        }
+    }
     cfg.normalize();
+    let cfg_bind = cfg.bind_addr.clone();
+    let cfg_hosts = cfg.allowed_hosts.clone();
     if cfg.workspace.is_empty() {
         cfg.workspace = std::env::current_dir()
             .unwrap_or_default()
@@ -114,6 +144,18 @@ async fn main() -> anyhow::Result<()> {
     // --json 模式下不打印人类可读的监听横幅，stdout 只留给 NDJSON 事件。
     if !args.json {
         println!("Parable harness listening on {url}");
+        // 对外监听时把手机要用的地址也打出来，省得用户自己拼。
+        let bind = cfg_bind.clone();
+        if bind != "127.0.0.1" && bind != "localhost" {
+            println!(
+                "  remote access enabled — bind={bind}, allowed hosts: {}",
+                if cfg_hosts.is_empty() {
+                    "(none — remote requests will be rejected)".to_string()
+                } else {
+                    cfg_hosts.join(", ")
+                }
+            );
+        }
     }
 
     if let Some(prompt) = args.prompt {

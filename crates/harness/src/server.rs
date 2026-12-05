@@ -146,12 +146,46 @@ fn valid_session_id(id: &str) -> bool {
 
 /// DNS rebinding 防护:Host 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`。
 /// 恶意网页把 evil.com 解析到 127.0.0.1 时,Host 头会是 evil.com —— 直接 403。
-fn host_allowed(host: &str, port: u16) -> bool {
+///
+/// 远程访问（手机端）时用户在 `allowed_hosts` 里显式列出入口（Tailscale IP、
+/// MagicDNS 名等），只放行这些。默认空列表 = 保持原有行为，一个外部客户端
+/// 都进不来。
+fn host_allowed(host: &str, port: u16, extra: &[String]) -> bool {
     if port == 0 {
         return false;
     }
     let h = host.trim().to_ascii_lowercase();
-    h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}")
+    if h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}") {
+        return true;
+    }
+    // 裸主机名（不带端口）也放行：部分客户端（HTTP/1.0、某些代理）会省端口。
+    let bare = h.rsplit_once(':').map(|(host, p)| {
+        if p.bytes().all(|b| b.is_ascii_digit()) && !p.is_empty() {
+            host.to_string()
+        } else {
+            h.clone()
+        }
+    }).unwrap_or_else(|| h.clone());
+    for entry in extra {
+        let e = entry.trim().to_ascii_lowercase();
+        if e.is_empty() {
+            continue;
+        }
+        // 条目可以写 `host` 或 `host:port`；写了端口就必须完全一致，
+        // 没写端口则只比主机名（端口由服务端自己定，不该因端口不同就拒）。
+        if let Some((eh, ep)) = e.rsplit_once(':') {
+            if ep.bytes().all(|b| b.is_ascii_digit()) && !ep.is_empty() {
+                if h == format!("{eh}:{ep}") {
+                    return true;
+                }
+                continue;
+            }
+        }
+        if bare == e || h == e {
+            return true;
+        }
+    }
+    false
 }
 
 /// Host 校验中间件,覆盖全部路由(含 `/`、/index.html 与 fallback 注入 token
@@ -161,11 +195,13 @@ async fn host_guard(
     req: axum::extract::Request,
     next: Next,
 ) -> Response {
+    let port = state.port.load(std::sync::atomic::Ordering::Relaxed);
+    let extra = state.config.read().await.allowed_hosts.clone();
     let allowed = req
         .headers()
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| host_allowed(h, state.port.load(std::sync::atomic::Ordering::Relaxed)))
+        .map(|h| host_allowed(h, port, &extra))
         .unwrap_or(false);
     if !allowed {
         return (
@@ -180,7 +216,10 @@ async fn host_guard(
 /// Origins the desktop shell and a local browser tab may present. Everything
 /// else (a hostile page driving the user's browser against 127.0.0.1) is
 /// rejected before auth is even evaluated.
-fn origin_allowed(origin: &str, port: u16) -> bool {
+///
+/// 远程访问时（手机 WebView 会带 Origin），`extra` 里的白名单主机同样适用：
+/// Origin 的 host 部分命中白名单即放行。
+fn origin_allowed(origin: &str, port: u16, extra: &[String]) -> bool {
     const TAURI: [&str; 3] = [
         "tauri://localhost",
         "https://tauri.localhost",
@@ -192,7 +231,35 @@ fn origin_allowed(origin: &str, port: u16) -> bool {
     if port == 0 {
         return false;
     }
-    origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}")
+    if origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}") {
+        return true;
+    }
+    // Origin 形如 `http://host:port`，取 host 部分与白名单比对。
+    let host_part = origin
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(rest))
+        .unwrap_or(origin)
+        .to_ascii_lowercase();
+    if host_part.is_empty() {
+        return false;
+    }
+    for entry in extra {
+        let e = entry.trim().to_ascii_lowercase();
+        if e.is_empty() {
+            continue;
+        }
+        let eh = e.rsplit_once(':').map(|(h, p)| {
+            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+                h.to_string()
+            } else {
+                e.clone()
+            }
+        }).unwrap_or_else(|| e.clone());
+        if host_part == eh || host_part == format!("{eh}:{}", port) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reject cross-origin requests whose `Origin` is not whitelisted.
@@ -211,8 +278,9 @@ async fn origin_guard(
     let port = state
         .port
         .load(std::sync::atomic::Ordering::Relaxed);
+    let extra = state.config.read().await.allowed_hosts.clone();
     if let Some(origin) = req.headers().get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !origin_allowed(origin, port) {
+        if !origin_allowed(origin, port, &extra) {
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({"error": "origin not allowed"})),
@@ -224,7 +292,7 @@ async fn origin_guard(
         .get(axum::http::header::REFERER)
         .and_then(|v| v.to_str().ok())
     {
-        if !referer_allowed(referer, port) {
+        if !referer_allowed(referer, port, &extra) {
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({"error": "referer not allowed"})),
@@ -237,7 +305,7 @@ async fn origin_guard(
 
 /// `Referer` 守卫：取 `scheme://authority` 前缀按 Origin 白名单同一条规则校验。
 /// 解析不出 origin（如 `Referer: <about:blank>` 一类非 http URL）一律拒绝。
-fn referer_allowed(referer: &str, port: u16) -> bool {
+fn referer_allowed(referer: &str, port: u16, extra: &[String]) -> bool {
     let Some((scheme, rest)) = referer.trim().split_once("://") else {
         return false;
     };
@@ -245,7 +313,7 @@ fn referer_allowed(referer: &str, port: u16) -> bool {
     if authority.is_empty() {
         return false;
     }
-    origin_allowed(&format!("{scheme}://{authority}"), port)
+    origin_allowed(&format!("{scheme}://{authority}"), port, extra)
 }
 
 /// P1：全局响应安全头。`nosniff` 覆盖所有响应（/api/* 的 JSON、HTML 页面、
@@ -978,6 +1046,15 @@ pub async fn serve_in(
         crate::config::Config::memory_path(),
     ));
 
+    // 监听地址：默认 `127.0.0.1`（只有本机能连）。用户显式改成 `0.0.0.0`
+    // 或某个具体网卡 IP 才对外服务 —— 这是远程访问（手机端）的开关，
+    // 默认关闭。配合 `allowed_hosts` 白名单与 token 鉴权一起用。
+    // 取值必须在 `config` 被 move 进 AppState 之前。
+    let bind_addr = {
+        let cfg = config.read().await;
+        cfg.bind_addr.clone()
+    };
+
     let state: SharedState = Arc::new(AppState {
         token: token.clone(),
         hub,
@@ -995,7 +1072,10 @@ pub async fn serve_in(
         port: std::sync::atomic::AtomicU16::new(0),
     });
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    // 监听地址：默认 `127.0.0.1`（只有本机能连）。用户显式改成 `0.0.0.0`
+    // 或某个具体网卡 IP 才对外服务 —— 这是远程访问（手机端）的开关，
+    // 默认关闭。配合 `allowed_hosts` 白名单与 token 鉴权一起用。
+    let listener = tokio::net::TcpListener::bind((bind_addr.as_str(), port)).await?;
     let port = listener.local_addr()?.port();
     // Publish the resolved port before the server task starts so the Origin
     // whitelist can admit same-origin webview traffic.
@@ -1024,29 +1104,62 @@ mod tests {
 
     #[test]
     fn origin_whitelist() {
-        assert!(origin_allowed("tauri://localhost", 0));
-        assert!(origin_allowed("https://tauri.localhost", 0));
-        assert!(origin_allowed("http://tauri.localhost", 0));
-        assert!(origin_allowed("http://127.0.0.1:65113", 65113));
-        assert!(origin_allowed("http://localhost:65113", 65113));
-        assert!(!origin_allowed("http://127.0.0.1:9999", 65113));
-        assert!(!origin_allowed("http://evil.com", 65113));
+        assert!(origin_allowed("tauri://localhost", 0, &[]));
+        assert!(origin_allowed("https://tauri.localhost", 0, &[]));
+        assert!(origin_allowed("http://tauri.localhost", 0, &[]));
+        assert!(origin_allowed("http://127.0.0.1:65113", 65113, &[]));
+        assert!(origin_allowed("http://localhost:65113", 65113, &[]));
+        assert!(!origin_allowed("http://127.0.0.1:9999", 65113, &[]));
+        assert!(!origin_allowed("http://evil.com", 65113, &[]));
         // No port resolved yet: only the tauri schemes pass.
-        assert!(!origin_allowed("http://127.0.0.1:65113", 0));
+        assert!(!origin_allowed("http://127.0.0.1:65113", 0, &[]));
+    }
+
+    /// 远程访问：白名单里的主机（裸名或带端口）放行，没列的一律拒。
+    #[test]
+    fn origin_whitelist_honours_extra_hosts() {
+        let extra = vec!["100.64.1.2".to_string(), "my-pc.tailnet.ts.net".to_string()];
+        assert!(origin_allowed("http://100.64.1.2:65113", 65113, &extra));
+        assert!(origin_allowed("http://my-pc.tailnet.ts.net:65113", 65113, &extra));
+        assert!(!origin_allowed("http://evil.com:65113", 65113, &extra));
+        // 白名单空 = 什么都不多放行
+        assert!(!origin_allowed("http://100.64.1.2:65113", 65113, &[]));
     }
 
     #[test]
     fn host_header_whitelist() {
-        assert!(host_allowed("127.0.0.1:65113", 65113));
-        assert!(host_allowed("localhost:65113", 65113));
-        assert!(host_allowed("LOCALHOST:65113", 65113));
-        assert!(!host_allowed("evil.com", 65113));
+        assert!(host_allowed("127.0.0.1:65113", 65113, &[]));
+        assert!(host_allowed("localhost:65113", 65113, &[]));
+        assert!(host_allowed("LOCALHOST:65113", 65113, &[]));
+        assert!(!host_allowed("evil.com", 65113, &[]));
         // rebind 变体:子域/端口篡改都不行
-        assert!(!host_allowed("127.0.0.1.evil.com:65113", 65113));
-        assert!(!host_allowed("127.0.0.1:1", 65113));
-        assert!(!host_allowed("", 65113));
+        assert!(!host_allowed("127.0.0.1.evil.com:65113", 65113, &[]));
+        assert!(!host_allowed("127.0.0.1:1", 65113, &[]));
+        assert!(!host_allowed("", 65113, &[]));
         // 端口未解析前一律拒绝
-        assert!(!host_allowed("127.0.0.1:65113", 0));
+        assert!(!host_allowed("127.0.0.1:65113", 0, &[]));
+    }
+
+    /// 远程访问：只有 `allowed_hosts` 里列出的主机能过 host_guard。
+    #[test]
+    fn host_header_whitelist_honours_extra_hosts() {
+        let extra = vec![
+            "100.64.1.2".to_string(),
+            "my-pc.tailnet.ts.net".to_string(),
+            "100.99.9.9:7788".to_string(),
+        ];
+        // 裸主机名：带端口或不带端口都放行
+        assert!(host_allowed("100.64.1.2:65113", 65113, &extra));
+        assert!(host_allowed("100.64.1.2", 65113, &extra));
+        assert!(host_allowed("my-pc.tailnet.ts.net:65113", 65113, &extra));
+        // 条目写了端口就必须完全一致
+        assert!(host_allowed("100.99.9.9:7788", 65113, &extra));
+        assert!(!host_allowed("100.99.9.9:65113", 65113, &extra));
+        // 没列的一律拒
+        assert!(!host_allowed("evil.com:65113", 65113, &extra));
+        assert!(!host_allowed("100.64.1.3:65113", 65113, &extra));
+        // 白名单为空 = 保持只认本机
+        assert!(!host_allowed("100.64.1.2:65113", 65113, &[]));
     }
 
     #[test]
