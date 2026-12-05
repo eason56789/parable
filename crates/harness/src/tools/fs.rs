@@ -13,6 +13,18 @@ pub fn resolve_within(workspace: &Path, raw: &str) -> Result<PathBuf, HarnessErr
     if raw.is_empty() {
         return Err(HarnessError::Tool("path must not be empty".into()));
     }
+    // PATH-5：原始入参先查尾点 / 尾空格。下面的 trim 会先剥掉尾空格，等到
+    // 分量校验时已经看不到，必须在 trim 之前拦。
+    for seg in raw.split(|c: char| c == '/' || c == '\\') {
+        if seg == "." || seg == ".." {
+            continue;
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') {
+            return Err(HarnessError::Tool(format!(
+                "拒绝尾部带点号或空格的路径分量 `{seg}`（Win32 会静默剥离尾缀）"
+            )));
+        }
+    }
     let raw = raw.trim();
     let candidate = if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
@@ -36,6 +48,9 @@ pub fn resolve_within(workspace: &Path, raw: &str) -> Result<PathBuf, HarnessErr
             ws_norm.display()
         )));
     }
+
+    // PATH-4 / PATH-5：ADS 冒号、尾点尾空格、Windows 保留名在入口分量上拒绝。
+    validate_normalized(&normalized)?;
 
     // 从完整路径向上找最长已存在前缀,canonicalize 后校验仍在工作区内。
     // 只检查最终路径会漏掉中间目录里的 symlink/junction——最终分量还不存在
@@ -96,6 +111,7 @@ pub fn resolve_within_roots(
                 return Err(ws_err);
             }
             let normalized = normalize(&PathBuf::from(raw));
+            validate_normalized(&normalized)?;
             for root in roots {
                 let root_norm = normalize(root);
                 if !crate::permission::lexical_inside(&root_norm, &normalized) {
@@ -149,6 +165,40 @@ fn normalize(p: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// PATH-4 / PATH-5：入口分量校验。
+/// - 含 `:` 的普通分量拒绝（NTFS 备用数据流 `文件:流名`）；盘符是 `Prefix`
+///   分量，不会进到这里。
+/// - 尾部点号 / 空格拒绝（Win32 会静默剥离尾缀，落到另一个既有文件上）。
+/// - 命中 Windows 保留设备名拒绝（复用 `is_windows_reserved_name`）。
+fn validate_normal_component(c: &std::ffi::OsStr) -> Result<(), HarnessError> {
+    let name = c.to_string_lossy();
+    if name.contains(':') {
+        return Err(HarnessError::Tool(format!(
+            "拒绝包含冒号的路径分量 `{name}`（NTFS 备用数据流 ADS 未放行）"
+        )));
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err(HarnessError::Tool(format!(
+            "拒绝尾部带点号或空格的路径分量 `{name}`（Win32 会静默剥离尾缀）"
+        )));
+    }
+    if is_windows_reserved_name(&name) {
+        return Err(HarnessError::Tool(format!(
+            "拒绝 Windows 保留设备名分量 `{name}`"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_normalized(p: &Path) -> Result<(), HarnessError> {
+    for comp in p.components() {
+        if let std::path::Component::Normal(c) = comp {
+            validate_normal_component(c)?;
+        }
+    }
+    Ok(())
 }
 
 /// Windows 保留设备名（不区分大小写）：`CON PRN AUX NUL COM1..COM9 LPT1..LPT9`。
@@ -360,8 +410,20 @@ pub fn write_file(path: &Path, content: &str) -> Result<ToolOutcome, HarnessErro
     // TOCTOU 纵深复核：创建/覆盖前确认最终分量不是链接
     reject_symlink_target(path)?;
     let existed = path.exists();
-    let old = std::fs::read_to_string(path).ok().unwrap_or_default();
-    std::fs::write(path, content)?;
+    // PATH-3：旧文件不是合法 UTF-8 时不再静默把基线吞成空串——与 edit_file
+    // 口径一致，明确拒绝覆盖（行为变更：以前会按 UTF-8 静默覆盖）。
+    let old = if existed {
+        std::fs::read_to_string(path).map_err(|_| {
+            HarnessError::Tool(format!(
+                "{} 原文件非 UTF-8，无法安全覆盖；请用 bash（iconv 等）处理",
+                path.display()
+            ))
+        })?
+    } else {
+        String::new()
+    };
+    // PATH-2：工作区文本写入走原子落盘（同目录 tmp + rename，失败有 .bak 还原）。
+    crate::atomic_write(path, content.as_bytes())?;
     let (added, removed, lines) = diff_lines(&old, content);
     Ok(ToolOutcome {
         ok: true,
@@ -422,7 +484,8 @@ pub fn edit_file(
     // TOCTOU 纵深复核：read_to_string 跟随了链接能读到内容，但写回会打穿
     // 链接指向的外部文件——落盘前确认最终分量不是链接。
     reject_symlink_target(path)?;
-    std::fs::write(path, &updated)?;
+    // PATH-2：原子落盘，避免并发写交错 / 中断留下截断半成品。
+    crate::atomic_write(path, updated.as_bytes())?;
     let (added, removed, lines) = diff_lines(&text, &updated);
     Ok(ToolOutcome {
         ok: true,
@@ -746,6 +809,33 @@ mod tests {
         let many_ctrl: Vec<u8> = (0u8..=255).filter(|b| *b < 9 || (14u8..=31).contains(b)).collect();
         assert!(looks_binary(&many_ctrl));
         assert!(!looks_binary(b""));
+    }
+
+    #[test]
+    fn rejects_ads_colon_in_component() {
+        let ws = std::env::temp_dir().join("parable-test-ads-ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        // PATH-4：`文件:流名` 的 NTFS ADS 写法在入口分量上拒绝。
+        assert!(resolve_within(&ws, "notes.txt:secret").is_err());
+        assert!(resolve_within(&ws, "sub/report.pdf:data").is_err());
+        // 普通文件不受影响。
+        assert!(resolve_within(&ws, "notes.txt").is_ok());
+    }
+
+    #[test]
+    fn rejects_windows_reserved_and_trailing_dot_space() {
+        let ws = std::env::temp_dir().join("parable-test-reserved-ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        // PATH-5：保留设备名（不区分大小写，含扩展名变体）与尾点 / 尾空格拒绝。
+        for bad in [
+            "CON", "con", "CON.txt", "PRN", "aux", "NUL", "COM1", "com9", "LPT1", "lpt9",
+            "report.", "data ",
+        ] {
+            assert!(resolve_within(&ws, bad).is_err(), "{bad} should be rejected");
+        }
+        // 普通名字不误伤。
+        assert!(resolve_within(&ws, "contact.txt").is_ok());
+        assert!(resolve_within(&ws, "common/foo.txt").is_ok());
     }
 
     #[test]

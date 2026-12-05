@@ -129,10 +129,21 @@ fn scan(dir: &Path, scope: &str, disabled: &[String], out: &mut SkillListing) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
+    // PATH-11：junction 不被 is_symlink() 识别，canonicalize 复核目标必须
+    // 仍落在 skills 根内；根自身不可解析时保守跳过整个扫描。
+    let Some(root_real) = dir.canonicalize().ok() else {
+        return;
+    };
     for e in rd.flatten() {
         let p = e.path();
         // SK-02：跳过符号链接目录，避免链接指向 skills 根之外的文件。
         if !p.is_dir() || p.is_symlink() {
+            continue;
+        }
+        let Ok(real) = p.canonicalize() else {
+            continue;
+        };
+        if !real.starts_with(&root_real) {
             continue;
         }
         let file = p.join("SKILL.md");

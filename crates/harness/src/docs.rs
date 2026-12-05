@@ -208,9 +208,23 @@ fn atomic_rename(tmp: &Path, target: &Path) -> Result<(), HarnessError> {
     match std::fs::rename(tmp, target) {
         Ok(()) => Ok(()),
         Err(_) => {
-            // Windows：目标已存在时 rename 可能失败——先删再改名重试。
-            std::fs::remove_file(target).ok();
-            std::fs::rename(tmp, target).map_err(Into::into)
+            // PATH-6：Windows 上目标被占用 / 锁定时首次 rename 可能失败。
+            // 旧实现先删目标再改名，二次失败时原文件已丢；改为先把目标备份
+            // 成 .bak，tmp 上位失败则把 .bak 还原回目标位，不留残局。
+            let mut b = target.as_os_str().to_os_string();
+            b.push(".bak");
+            let bak = PathBuf::from(b);
+            match std::fs::rename(target, &bak).and_then(|_| std::fs::rename(tmp, target)) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&bak);
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = std::fs::rename(&bak, target);
+                    let _ = std::fs::remove_file(&tmp);
+                    Err(e).map_err(Into::into)
+                }
+            }
         }
     }
 }
@@ -1272,8 +1286,12 @@ fn create_pdf_file(path: &Path, blocks: &[Block]) -> Result<String, HarnessError
         }
         i += 1;
     }
-    doc.render_to_file(path)
+    // PATH-7：先渲染到同目录临时文件，成功后再 atomic_rename 上位；中途
+    // 失败 / 磁盘满不会把既有目标覆盖成截断的半成品 PDF。
+    let tmp = tmp_path(path);
+    doc.render_to_file(&tmp)
         .map_err(|e| HarnessError::Tool(format!("pdf 生成失败: {e}")))?;
+    atomic_rename(&tmp, path)?;
     Ok(format!("{} 块", blocks.len()))
 }
 

@@ -125,7 +125,9 @@ fn git(workspace: &Path, args: &[&str]) -> Result<String, HarnessError> {
 /// 校验相对路径落在 workspace 内（G-01）：拒绝绝对路径与 `..` 段；词法
 /// 规范化后仍须以 workspace 为前缀，防止 `../../etc/...` 越界读文件。
 fn check_within(workspace: &Path, path: &str) -> Result<PathBuf, HarnessError> {
-    let trimmed = path.trim();
+    // PATH-9：入口先把反斜杠归一成 `/`，`..` 段检查收口在被调函数内，
+    // 不依赖调用方预先归一。
+    let trimmed = path.trim().replace('\\', "/");
     if trimmed.is_empty() {
         return Err(HarnessError::Tool("path is required".into()));
     }
@@ -138,29 +140,47 @@ fn check_within(workspace: &Path, path: &str) -> Result<PathBuf, HarnessError> {
             "拒绝 git pathspec 魔法串（以 `:` 开头，可越出工作区锚定仓库根）: {trimmed}"
         )));
     }
-    if Path::new(trimmed).is_absolute() {
+    if Path::new(&trimmed).is_absolute() {
         return Err(HarnessError::Tool(format!("拒绝绝对路径: {trimmed}")));
     }
     if trimmed.split('/').any(|seg| seg == "..") {
         return Err(HarnessError::Tool(format!("路径含 `..`，已拒绝: {trimmed}")));
     }
-    let joined = workspace.join(trimmed);
+    let joined = workspace.join(&trimmed);
     let ws_norm = lexical_normalize(workspace);
     let joined_norm = lexical_normalize(&joined);
     if !joined_norm.starts_with(&ws_norm) {
         return Err(HarnessError::Tool(format!("路径越出工作区: {trimmed}")));
     }
-    // G-01：词法规范化挡不住工作区内指向外部的符号链接。直读分支会跟随
-    // 链接读文件，这里在存在时拒绝链接，并 canonicalize 后复核仍在工作区内。
-    if let Ok(md) = std::fs::symlink_metadata(&joined) {
-        if md.file_type().is_symlink() {
-            return Err(HarnessError::Tool(format!(
-                "拒绝跟随符号链接: {trimmed}"
-            )));
-        }
-        if let (Ok(ws_real), Ok(abs_real)) = (workspace.canonicalize(), joined.canonicalize()) {
-            if !abs_real.starts_with(&ws_real) {
-                return Err(HarnessError::Tool(format!("路径越出工作区: {trimmed}")));
+    // PATH-1：与 fs::resolve_within 同款逐级上探。最终分量不存在时，逃逸
+    // 可能藏在中间目录的外向 junction / 失效重解析点里；从最长已存在前缀
+    // 起逐个 canonicalize 复核。canonicalize 失败按拒绝，不静默跳过整段复核。
+    if let Some(ws_real) = workspace.canonicalize().ok() {
+        let mut probe = joined_norm.clone();
+        loop {
+            match std::fs::symlink_metadata(&probe) {
+                Ok(_) => {
+                    match probe.canonicalize() {
+                        Ok(real) => {
+                            if !real.starts_with(&ws_real) {
+                                return Err(HarnessError::Tool(format!(
+                                    "路径越出工作区: {trimmed}"
+                                )));
+                            }
+                        }
+                        Err(_) => {
+                            return Err(HarnessError::Tool(format!(
+                                "路径 {trimmed} 包含无法解析的符号链接/联接点，已拒绝"
+                            )));
+                        }
+                    }
+                    break; // 最长已存在前缀检查完毕
+                }
+                Err(_) => {
+                    if !probe.pop() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -829,6 +849,19 @@ mod tests {
         }
         // 普通路径不受影响（非 repo 只影响 diff 内容，不影响路径校验报错）。
         assert!(diff(&dir, "a.txt").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// PATH-9：`check_within` 自身把 `\` 当分隔符，反斜杠写法的 `..` 段
+    /// 不能绕过 `..` 检查（不依赖调用方预先归一）。
+    #[test]
+    fn check_within_rejects_backslash_parent_escape() {
+        let dir = std::env::temp_dir().join(format!("parable-git-bs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(check_within(&dir, r"..\evil.txt").is_err());
+        assert!(check_within(&dir, r"sub\..\..\evil.txt").is_err());
+        assert!(check_within(&dir, "a.txt").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

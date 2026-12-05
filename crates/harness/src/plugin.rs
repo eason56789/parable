@@ -146,9 +146,20 @@ impl PluginStore {
         let Ok(rd) = std::fs::read_dir(&self.root) else {
             return out;
         };
+        // PATH-11：junction 的 is_symlink() 返回 false，单靠符号链接判断拦不住
+        // 外向目录联接；逐个 canonicalize 复核目标必须仍在插件根内，解析失败跳过。
+        let Some(root_real) = self.root.canonicalize().ok() else {
+            return out;
+        };
         for e in rd.flatten() {
             let dir = e.path();
             if !dir.is_dir() {
+                continue;
+            }
+            let Ok(real) = dir.canonicalize() else {
+                continue;
+            };
+            if !real.starts_with(&root_real) {
                 continue;
             }
             let id = dir
@@ -294,7 +305,8 @@ impl PluginStore {
         } else {
             code.as_bytes().to_vec()
         };
-        std::fs::write(&path, bytes)
+        // PATH-8：脚本写入走原子落盘（同目录 tmp + rename），中断不留半截脚本。
+        crate::atomic_write(&path, &bytes)
             .map_err(|e| HarnessError::Tool(format!("写入脚本 {} 失败: {e}", path.display())))?;
         let script_path = path.to_string_lossy().to_string();
         Ok((format!("{runner} \"{}\"", path.display()), script_path))
@@ -821,10 +833,19 @@ fn script_within_plugin_dir(plugin_dir: &Path, script: &str) -> bool {
         return false;
     }
     // 文件真实存在时 canonicalize 复核：拦掉目录内符号链接指向外部的写法。
-    if let Ok(real) = candidate.canonicalize() {
-        return comps_inside(plugin_dir, &real);
+    match candidate.canonicalize() {
+        Ok(real) => comps_inside(plugin_dir, &real),
+        Err(_) => {
+            // PATH-12：canonicalize 失败要区分两种情况——候选尚不存在
+            // （材料化脚本落盘前，词法校验已通过，放行）；存在（含悬空链接 /
+            // 损坏重解析点）但不可解析，按保守口径拒绝，不再统一回退 true。
+            if std::fs::symlink_metadata(&candidate).is_ok() {
+                false
+            } else {
+                true
+            }
+        }
     }
-    true
 }
 
 /// PL-07（运行前复核）：脚本必须位于插件区 `root/<合法插件id>/…` 之下的
