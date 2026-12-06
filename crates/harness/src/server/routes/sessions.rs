@@ -281,11 +281,29 @@ pub(crate) async fn truncate_messages(
 pub(crate) async fn session_messages(
     State(state): State<SharedState>,
     Path(id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let msgs = state.store.neutral_messages(&id).await;
-    // hidden 消息（子代理完成通报）随消息流下发：前端把它渲染成回答上方
-    // 的细标识行，而不是普通气泡；模型历史照常包含。
-    let stored = state.store.messages(&id).await;
+    // `limit` 只取最近的消息（手机端首屏用）：一段对话里可能攒着几十 MB 的
+    // 工具输出与内嵌图片，全量下发会让打开会话要好几秒。
+    let limit: Option<usize> = q.get("limit").and_then(|v| v.parse().ok());
+    let mut stored = state.store.messages(&id).await;
+    if let Some(limit) = limit {
+        if stored.len() > limit {
+            stored = stored.split_off(stored.len() - limit);
+        }
+    }
+    // `neutral` 必须由已经裁过的 `stored` 来算：让 store 自己再读一遍全文
+    // 会把刚省下的几十 MB 又发一次。
+    let msgs = stored
+        .iter()
+        .filter_map(|m| match serde_json::from_value::<crate::provider::Msg>(m.parts.clone()) {
+            Ok(msg) => Some(msg),
+            Err(e) => {
+                tracing::warn!("session {id}: dropping unparseable message (role {}): {e}", m.role);
+                None
+            }
+        })
+        .collect::<Vec<_>>();
     Json(json!({"messages": stored, "neutral": msgs})).into_response()
 }
 
