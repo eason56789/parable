@@ -794,6 +794,9 @@ body.has-bg #modal.open{background:var(--bg);backdrop-filter:none;-webkit-backdr
 /* 滑块行：滑块 + 右侧数值（数值不放在标签列，"字号16px" 会被拆成两行） */
 .sr .ct:has(input[type=range]){display:flex;align-items:center;gap:12px;max-width:300px}
 .sr .ct input[type=range]{flex:1;min-width:0}
+.sr .ct.color{display:flex;align-items:center;gap:12px;max-width:220px}
+.sr .ct.color input[type=color]{width:34px;height:26px;padding:0;border:.5px solid var(--line);
+  border-radius:7px;background:var(--input);cursor:pointer;flex:none}
 .sr .ct .rv{flex:none;min-width:44px;text-align:right;font:12px var(--mono);color:var(--fg2)}
 /* 权限规则编辑 */
 .rsec{margin-bottom:16px}
@@ -2988,6 +2991,7 @@ const L = {
     bgOn:'启用底图', bgOnH:'关闭后保留设置，界面回到纯色背景', bg_choose:'选择图片', bg_rechoose:'更换图片',
     bg_none:'尚未选择图片', bg_clear:'移除', bg_notimage:'请选择图片文件（PNG / JPG / WebP）',
     bg_fail:'图片读取失败，请换一张试试', bg_big:'图片较大，已压缩存储',
+    bgSolid:'纯色背景', bgSolidH:'选择应用背景色（无图片底图时生效）', bgSolidPick:'选择颜色',
     bgOpacity:'透明度', bgBlur:'模糊', bgBright:'亮度', bgZoom:'缩放', bgX:'裁剪横向位置', bgY:'裁剪纵向位置',
     s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于',
     s_mem:'记忆', s_sk:'技能', s_bh:'Agent 行为', s_net:'网络与隐私', s_d:'数据', s_arch:'归档对话',
@@ -3353,6 +3357,7 @@ const L = {
     bg_choose:'Choose image', bg_rechoose:'Replace image', bg_none:'No image selected', bg_clear:'Remove',
     bg_notimage:'Please choose an image file (PNG / JPG / WebP)', bg_fail:'Could not read that image — try another one',
     bg_big:'Large image — stored compressed',
+    bgSolid:'Solid background', bgSolidH:'Pick an app background color (used when no wallpaper image is set)', bgSolidPick:'Choose color',
     bgOpacity:'Opacity', bgBlur:'Blur', bgBright:'Brightness', bgZoom:'Zoom', bgX:'Crop horizontal', bgY:'Crop vertical',
     s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About',
     s_mem:'Memory', s_sk:'Skills', s_bh:'Agent behavior', s_net:'Network & privacy', s_d:'Data', s_arch:'Archived chats',
@@ -3702,6 +3707,8 @@ const DEF = {
   // 个性化背景（底图）：bgImg 为 dataURL；透明度/模糊/亮度/缩放/裁剪位置
   // 分别控制层不透明度、模糊、滤镜亮度、cover 之上的尺寸系数与背景定位。
   bgImg:'', bgOn:true, bgOpacity:55, bgBlur:0, bgBright:100, bgZoom:100, bgX:50, bgY:50, bgFixed:true,
+  // 纯色背景：无图片底图（或未开启底图）时作为整页背景色。与深色主题底接近。
+  bgColor:'#1e1e1e',
   speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
@@ -3801,18 +3808,52 @@ async function api(path, opts) {
 
 let saveTimer = null;
 /**
- * 应用个性化底图：透明度/模糊/亮度/缩放/裁剪位置。
- * 只动 #bg-img 这一个节点，绘制成本低；无图或关闭时整层 hidden，
- * 界面回到纯色背景（不承担任何合成开销）。
+ * 应用个性化背景：有图片底图时显示图片（透明度/模糊/亮度/缩放/裁剪位置），
+ * 否则显示用户选的纯色 bgColor。图片优先：只有 bgOn 且 bgImg 存在时才用图片，
+ * 纯色作为"无图片时"的背景，两者不会打架。
+ * 只动 #bg / #bg-img 这两个节点，绘制成本低。
  */
 function applyBg() {
   const layer = document.getElementById('bg');
   const img = document.getElementById('bg-img');
   if (!layer || !img) return;
+  const root = document.documentElement;
   const on = !!(S.bgOn && S.bgImg);
-  layer.hidden = !on;
-  document.body.classList.toggle('has-bg', on);
-  if (!on) return;
+  // 纯色值做一遍最基本的 #rrggbb 校验，避免把非法字符串写进 style。
+  const solid = /^#[0-9a-fA-F]{6}$/.test(S.bgColor) ? S.bgColor : '#1e1e1e';
+  root.style.setProperty('--bg-solid', solid);
+  // 图片底图开启：#bg-img 承载图片，#bg 自身透明。
+  // 否则：#bg 自身铺纯色，界面各面（has-bg）透出这层纯色。
+  layer.hidden = false;
+  layer.style.background = on ? 'transparent' : solid;
+  // has-bg 让顶栏/侧栏/主区/设置页半透明，透出背景层。纯色模式也打开，
+  // 但把不透明度提到更接近全实（见下），保证文字对比度不塌。
+  document.body.classList.toggle('has-bg', true);
+  // 界面各面共用这一档混合比例：调高「透明度」时面板一起变透。
+  // 映射：opacity 0 → 面板几乎全实（96%），100 → 面板较透（46%）。
+  const o = Math.max(0, Math.min(100, +S.bgOpacity || 0));
+  const a = Math.round(96 - o * 0.5);
+  root.style.setProperty('--bg-a', a + '%');
+  root.style.setProperty('--bg-a-fill',
+    'color-mix(in srgb,var(--bg) ' + a + '%,transparent)');
+
+  if (!on) {
+    // 纯色模式：清掉图片残留与设置页的底图重绘变量，让设置页也铺纯色。
+    img.style.backgroundImage = '';
+    img.style.opacity = '0';
+    img.style.filter = '';
+    img.style.transform = 'none';
+    root.style.setProperty('--bg-img', 'none');
+    // 纯色下不让面板太透（至少 88% 实色），否则文字压在深色纯色上仍可读，
+    // 但选了浅色纯色时面板会几乎消失。统一压住透明度下限。
+    const sa = Math.max(88, a);
+    root.style.setProperty('--bg-a', sa + '%');
+    root.style.setProperty('--bg-a-fill',
+      'color-mix(in srgb,var(--bg) ' + sa + '%,transparent)');
+    return;
+  }
+
+  img.style.opacity = '';
   img.style.backgroundImage = 'url("' + S.bgImg + '")';
   // 恒用 cover：任何视口比例下都铺满、绝不留黑边。旧实现用 `N% auto`
   // （按宽铺满），视口比图更"方"时上下就会露出底色。
@@ -3826,21 +3867,13 @@ function applyBg() {
   // 裁切语义（留边）。放大时多给一点余量，避免模糊后边缘透出底色。
   const z = Math.max(100, Math.min(300, +S.bgZoom || 100)) / 100;
   img.style.transform = z !== 1 ? 'scale(' + z.toFixed(3) + ')' : 'none';
-  // 界面各面（顶栏/侧栏/主区/设置页）共用这一档混合比例：用户调高
-  // 「透明度」时面板一起变透，而不是只有图片变亮图片跟界面对不上。
-  // 映射：opacity 0 → 面板几乎全实（96%），100 → 面板较透（46%）。
   // 设置页自己重画底图用：把当前底图与裁剪位置/滤镜写进自定义属性。
   // （设置页遮住了聊天区，需要独立呈现「底图 + 设置」而不是透出后方内容。）
-  document.documentElement.style.setProperty('--bg-img', 'url("' + S.bgImg + '")');
-  document.documentElement.style.setProperty('--bg-pos', (S.bgX | 0) + '% ' + (S.bgY | 0) + '%');
-  document.documentElement.style.setProperty('--bg-filter',
+  root.style.setProperty('--bg-img', 'url("' + S.bgImg + '")');
+  root.style.setProperty('--bg-pos', (S.bgX | 0) + '% ' + (S.bgY | 0) + '%');
+  root.style.setProperty('--bg-filter',
     'blur(' + Math.max(0, Math.min(40, +S.bgBlur || 0)) + 'px) brightness(' +
     Math.max(20, Math.min(200, +S.bgBright || 100)) + '%)');
-  const o = Math.max(0, Math.min(100, +S.bgOpacity || 0));
-  const a = Math.round(96 - o * 0.5);
-  document.documentElement.style.setProperty('--bg-a', a + '%');
-  document.documentElement.style.setProperty('--bg-a-fill',
-    'color-mix(in srgb,var(--bg) ' + a + '%,transparent)');
   // 底图固定（不随内容滚动）时背景始终贴着视口——层本身就是 fixed，无需额外处理。
 }
 
@@ -3927,6 +3960,7 @@ function settingsPatch() {
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
         sf: S.sf, anim: S.anim, animOff: S.animOff, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
+        bgColor: S.bgColor,
         prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
         compactionEnabled: S.compactionEnabled, compactionPct: S.compactionPct, maxSteps: S.maxSteps,
         askAutoResolve: S.askAutoResolve, keepAwake: S.keepAwake, ctxWarnPct: S.ctxWarnPct,
@@ -13849,6 +13883,7 @@ const SC = {
   bg:[
     { k:'bgOn', t:'tg', l:'bgOn', h:'bgOnH' },
     { t:'bg' },
+    { k:'bgColor', t:'color', l:'bgSolid', h:'bgSolidH' },
     { k:'bgOpacity', t:'rg', l:'bgOpacity', min:0, max:100, step:1, u:'%' },
     { k:'bgBlur', t:'rg', l:'bgBlur', min:0, max:40, step:1, u:'px' },
     { k:'bgBright', t:'rg', l:'bgBright', min:20, max:200, step:5, u:'%' },
@@ -14213,6 +14248,17 @@ function panel() {
           const b = e.target.closest('button');
           if (b) { S.accent = b.dataset.v; apply(); f(); }
         };
+      } else if (c.t === 'color') {
+        // 自定义纯色：原生取色器 + 当前色值。改动即时 apply 并持久化。
+        ct.className = 'ct color';
+        ct.innerHTML = '<input type="color" class="clr" value="' + esc(v || '#1e1e1e') +
+          '" title="' + esc(t('bgSolidPick')) + '" aria-label="' + esc(t('bgSolidPick')) + '">' +
+          '<span class="rv">' + esc(v || '') + '</span>';
+        ct.querySelector('input').oninput = e => {
+          S[c.k] = e.target.value;
+          ct.querySelector('.rv').textContent = S[c.k];
+          apply();
+        };
       } else if (c.t === 'rg') {
         // 数值放在滑块右侧（内容列），标签列只留标题
         if (!ct.firstChild) {
@@ -14260,10 +14306,13 @@ function panel() {
         };
         ct.querySelector('#bg-choose').onclick = () => ct.querySelector('#bg-file').click();
         ct.querySelector('#bg-file').onchange = ev => {
-          const f = ev.target.files && ev.target.files[0];
+          // 注意：这里的 File 变量不能叫 f，否则会遮蔽外层设置渲染回调 f，
+          // 导致下面成功后的 f() 变成"调用一个 File 对象"而抛 TypeError，
+          // 压缩分支的 catch 会把它误报成 bg_fail（实测成功却弹失败）。
+          const file = ev.target.files && ev.target.files[0];
           ev.target.value = '';
-          if (!f) return;
-          if (!/^image\//.test(f.type)) { toast(t('bg_notimage')); return; }
+          if (!file) return;
+          if (!/^image\//.test(file.type)) { toast(t('bg_notimage')); return; }
           // 大图先压到 2560 长边再存：localStorage 有 ~5MB 配额，原图
           // 动辄 8–20MB，直接存会写失败导致设置整份回滚。
           const rd = new FileReader();
@@ -14291,7 +14340,7 @@ function panel() {
             im.src = src;
           };
           rd.onerror = () => toast(t('bg_fail'));
-          rd.readAsDataURL(f);
+          rd.readAsDataURL(file);
         };
         ct.querySelector('#bg-clear').onclick = () => {
           S.bgImg = ''; S.bgOn = false; apply(); paintPrev();
