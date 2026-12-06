@@ -2972,7 +2972,7 @@ const L = {
     task_list:'任务列表', view_projects:'项目', view_grouped:'分组', view_timeline:'时间线',
     ungrouped:'未分组', show_more:'显示更多', sb_all:'全部会话', sb_more_srv:'加载更多',
     working:'工作中', worked_done:'已工作 {t}', sec_unit:'秒',
-    dur_s:'{n} 秒', dur_m:'{n} 分', dur_h:'{n} 小时',
+    dur_d:'{n} 天', dur_s:'{n} 秒', dur_m:'{n} 分', dur_h:'{n} 小时',
     copy:'复制', copied:'已复制', save:'保存', saved:'已保存', rd:'已读取', rdn:'{n} 行', ed:'已编辑',
     tnav_jump:'跳到第 {n} 轮', tnav_run:'正在工作中…', tnav_empty:'（本轮还没有正文）', tnav_noq:'（只有附件）',
     fetched:'已获取', searched:'已搜索',
@@ -3336,7 +3336,7 @@ const L = {
     task_list:'Task list', view_projects:'Projects', view_grouped:'Groups', view_timeline:'Recent',
     ungrouped:'Ungrouped', show_more:'Show more', sb_all:'All chats', sb_more_srv:'Load more',
     working:'Working', worked_done:'Worked for {t}', sec_unit:'s',
-    dur_s:'{n}s', dur_m:'{n}m', dur_h:'{n}h',
+    dur_d:'{n}d', dur_s:'{n}s', dur_m:'{n}m', dur_h:'{n}h',
     copy:'Copy', copied:'Copied', save:'Save', saved:'Saved', rd:'Read', rdn:'{n} lines', ed:'Edited',
     tnav_jump:'Jump to turn {n}', tnav_run:'Working…', tnav_empty:'(no reply text yet)', tnav_noq:'(attachments only)',
     fetched:'Fetched', searched:'Searched',
@@ -6544,10 +6544,10 @@ function wkPaint(a) {
   if (!a) return;
   const el = a.querySelector('.wktop');
   if (!el || el.classList.contains('done')) return;
-  const sec = wkStart ? Math.max(1, Math.round((Date.now() - wkStart) / 1000)) : 1;
+  // 与收尾定格统一走 fmtDur：天/时/分/秒只显示已到的单位（<1 分钟不显示「0 分」）。
   const tx = el.querySelector('.wkx');
   if (tx) {
-    tx.textContent = t('working') + ' ' + sec + ' ' + t('sec_unit');
+    tx.textContent = t('working') + ' ' + fmtDur(Date.now() - (wkStart || Date.now()));
     // 运行中的状态行用文字走光替代旧的转圈小球（用户要求：去掉小球）。
     // .shim 是 ZCode 那套「背景扫光」；这里只挂类名，驱动由全局 shimTick 负责。
     if (!tx.classList.contains('shim')) {
@@ -6736,15 +6736,16 @@ function setActs(a, on) {
 
 function fmtDur(ms) {
   const s = Math.max(1, Math.round(ms / 1000));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  // 一律输出到秒：「1 小时 5 分 3 秒」「5 分 3 秒」「3 秒」。
-  // 旧实现在满一小时后丢掉秒位（按「服务运行时长」的思路当噪音处理），
-  // 但轮次时长也走这个函数——用户会看到「已工作 1 小时 5 分」，无法判断
-  // 到底是 5 分 0 秒还是 5 分 59 秒。
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600),
+    m = Math.floor((s % 3600) / 60), r = s % 60;
+  // 按「到了那个单位才显示」：天/时/分/秒各只在数值 >0 时出现，0 的单位
+  // 不占位（小于 1 分钟只显示「x 秒」，不显示「0 分」）。全部为 0 时兜底
+  // 显示 1 秒，避免空白。
   const parts = [];
+  if (d) parts.push(t('dur_d').replace('{n}', d));
   if (h) parts.push(t('dur_h').replace('{n}', h));
-  if (h || m) parts.push(t('dur_m').replace('{n}', m));
-  parts.push(t('dur_s').replace('{n}', h ? r : (m ? r : s)));
+  if (m) parts.push(t('dur_m').replace('{n}', m));
+  if (r) parts.push(t('dur_s').replace('{n}', r));
   return parts.join(' ');
 }
 
@@ -8566,6 +8567,10 @@ function shadowPush(sid, ev) {
  *  流时 SHADOW 里没有条目，切回来要靠它恢复流式 UI（否则 sig 还挂着 stop，
  *  后续正文字符会被逐字写入循环全部丢弃）。 */
 const INFLIGHT = {};
+/** 每个会话「在途那一轮的 id」：turn.start 记、turn.end 清。重放时用它精确
+ *  跳过还没结束的轮次——检查点是写工具当场记录的，比 turn.end 先到，
+ *  光靠 INFLIGHT 的布尔值无法知道是哪一轮，会把在途变更条提前画出来。 */
+const INFLIGHT_TURN = {};
 /** 每个会话「最后一轮已结束」的记账：{ turnId, ms }。
  *
  *  一轮在**别的会话**里跑完时，turn.end 到达时 curA 指向的是当前会话的
@@ -8642,6 +8647,7 @@ function dispatch(ev) {
     TURN_T0[ev.sessionId] = Date.now();
     delete WK_START[ev.sessionId];
     delete DONE_TURNS[ev.sessionId];
+    INFLIGHT_TURN[ev.sessionId] = ev.turnId || '';
   }
   if (ev.type === 'turn.start' || ev.type === 'turn.end') {
     // 侧栏状态小球跟随轮次起止（运行中转圈 / 结束上色），去抖刷新。
@@ -8652,6 +8658,7 @@ function dispatch(ev) {
   }
   if (ev.type === 'turn.end') {
     INFLIGHT[ev.sessionId] = false;
+    delete INFLIGHT_TURN[ev.sessionId];
     // 记下「这一轮在哪个会话跑完、跑了多久」。当前会话走下面的正常收尾
     // 路径（stopSpin 定格计时条并隐藏时间戳）；别的会话没有可定格的气泡，
     // 先记账，等用户切回去时补出定格态。
@@ -11737,6 +11744,11 @@ async function openSession(id, focusMsg) {
   // 执行过：界面只会说这一轮从没跑过。
   const gen = convGen;
   convGen++;
+  // 本会话正在跑的那一轮的 id：变更摘要条只能在 turn.end 之后出现，而检查点
+  // 是写文件工具当场记录的（turn.end 之前就已存在）。若不过滤，切到「还在
+  // 输出/工具还在跑」的会话时，回放会把在途这一轮的检查点也画成变更条，
+  // 表现为「还没结束就提前出现 1 个文件已更改」（用户实测的 bug）。
+  const runningTurn0 = INFLIGHT_TURN[id] || '';
   qsReset(true);
   stopTurnProbe();   // 上一个会话的轮询不能再对新会话下结论
   // 切会话时一并清掉「等待首条会话回执」的在途标记，避免旧会话的 sessionId
@@ -11820,7 +11832,12 @@ async function openSession(id, focusMsg) {
       if (!a) return;
       // 轮末改动摘要条：优先用气泡内消息自带的 turn 字段精确匹配；
       // 旧数据（消息无 turn）由后面的时间范围兜底处理。
-      const ck = [...aTurns].reverse().map(t => ckByTurn[t]).find(Boolean);
+      // 在途那一轮的 turnId 必须跳过：检查点是写文件工具当场记录的，turn.end
+      // 之前就已存在；切到「还在输出」的会话时若不过滤，它的变更条会被提前
+      // 画出来（用户实测的 bug）。历史轮次照常挂。
+      const inFlightTurn = runningTurn0;
+      const ck = [...aTurns].reverse().map(t =>
+        (t === inFlightTurn ? null : ckByTurn[t])).find(Boolean);
       if (ck) {
         ckPlaced.add(ck.turn);
         const bar = buildChangeBar(ck, conv.id);
@@ -11964,7 +11981,7 @@ async function openSession(id, focusMsg) {
     // 消息时间范围定位 —— 检查点 ts 是本轮首次写盘时刻，落在该轮消息的
     // 时间跨度内（工具结果批次总在写盘之后落库）。
     for (const ck of ckFallback) {
-      if (ckPlaced.has(ck.turn) || !ck.turn) continue;
+      if (ckPlaced.has(ck.turn) || !ck.turn || ck.turn === runningTurn0) continue;
       const tol = 1000;
       const bub = [...feed.children].reverse().find(el =>
         el.classList.contains('a') &&
@@ -12163,6 +12180,19 @@ async function openSession(id, focusMsg) {
       if (lastB && !lastB.querySelector('.wktop.done')) {
         const dn = DONE_TURNS[id];
         finishTurnBubble(lastB, dn && typeof dn.ms === 'number' ? dn.ms : null);
+      }
+    }
+    // 上面按「在途」跳过的那一轮若在此期间已经收尾，补挂它的变更条：
+    // 用结束记账里的 turnId 精确定位，避免把别的轮次的检查点画进来。
+    // turn.end 正常到达时 curA 若已指向本会话，会走 attachChangeBar；这里只
+    // 兜住「结束事件在回放期间才到、openSession 没接住」的窗口。
+    const dn2 = DONE_TURNS[id];
+    if (runningTurn0 && dn2 && dn2.turnId === runningTurn0 &&
+        ![...feed.querySelectorAll('.chgbar')].some(b => b.dataset.turn === dn2.turnId)) {
+      const bubs3 = [...feed.querySelectorAll(':scope > .a')];
+      const lastB = bubs3[bubs3.length - 1];
+      if (lastB && lastB.dataset.turns && lastB.dataset.turns.split(',').includes(dn2.turnId)) {
+        attachChangeBar(lastB, id, convGen, dn2.turnId);
       }
     }
     qLoad();
