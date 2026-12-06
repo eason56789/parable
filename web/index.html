@@ -358,7 +358,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .tgrp-b{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.55s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.45s * var(--animd-keep))}
 .tgrp.open .tgrp-b{grid-template-rows:1fr;opacity:1}
 .tgrp-b>div{overflow:hidden}
-.tgrp-bin{position:relative;border-left:2px solid var(--line);padding:2px 0 2px 12px;margin-left:4px;display:flex;flex-direction:column;max-height:480px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.tgrp-bin{position:relative;border-left:2px solid var(--line);padding:2px 0 2px 12px;margin-left:4px;display:flex;flex-direction:column}
 .tgrp-bin .ec{margin:3px 0;animation:none}
 .tgrp-bin .ec>.eh{padding-top:3px;padding-bottom:3px}
 /* ---- 轮末改动摘要条（对标 ZCode files-changed bar）----
@@ -1071,7 +1071,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .ec.collapsed .dc{grid-template-rows:0fr;opacity:0;margin-top:0;box-shadow:none}
 .dc>.df,.dc>.dc-in{min-height:0}
 .dc-in{overflow:hidden;min-height:0}
-.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;max-height:46vh;overflow:auto;color:var(--code-fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
+.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--code-fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .df{padding-top:0;padding-bottom:0}
 /* 滚动条融入深色主题，去掉 Chrome 默认亮灰的“撕裂感” */
 *::-webkit-scrollbar{width:10px;height:10px}
