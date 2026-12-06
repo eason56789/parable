@@ -1335,11 +1335,12 @@ mod tests {
     /// 手机端收到 403 "host not allowed"。
     #[test]
     fn refresh_from_disk_keeps_the_runtime_only_switches() {
-        let dir = std::env::temp_dir().join(format!("parable-cfg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // PARABLE_HOME 是进程级的，别的测试也在用它：走共享的 TestHome
+        // （它持有 env 锁并在退出时还原），否则两个测试会串目录。
+        let home = crate::testutil::TestHome::new("cfg-reload");
         // 盘上的一份，没有运行期的开关。
         std::fs::write(
-            dir.join("config.toml"),
+            home.root().join("config.toml"),
             "[[providers]]
 id = \"keep\"
 name = \"Keep\"
@@ -1347,11 +1348,6 @@ base_url = \"http://x\"
 ",
         )
         .unwrap();
-
-        // 进程级的环境变量：测试自己独占一个 PARABLE_HOME。
-        let previous = std::env::var_os("PARABLE_HOME");
-        // SAFETY: 单线程的测试里临时换掉它，读回原值。
-        unsafe { std::env::set_var("PARABLE_HOME", &dir) };
 
         let mut cfg: Config = serde_json::from_value(serde_json::json!({
             "bind_addr": "0.0.0.0",
@@ -1371,12 +1367,6 @@ base_url = \"http://x\"
             cfg.providers.iter().any(|p| p.id == "keep"),
             "the on-disk config must still be picked up"
         );
-
-        match previous {
-            Some(v) => unsafe { std::env::set_var("PARABLE_HOME", v) },
-            None => unsafe { std::env::remove_var("PARABLE_HOME") },
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
