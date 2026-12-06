@@ -993,6 +993,11 @@ impl Config {
     /// **整份快照**写回去——不先取盘，就会用旧快照覆盖别的进程刚写进去的
     /// 供应商/模型，表现为「配好的供应商一重启就没了」。所有写配置的入口
     /// 都先调本方法，再做自己的增量修改。
+    ///
+    /// `--bind` 与 `--allow-host` 是**只在本次运行里生效**的开关，命令行给
+    /// 的值不落盘。如果这里整份换成盘上的配置，就会把它们抹掉：远程访问
+    /// 会在启动几秒后（后台补免费模型目录触发本方法）静默失效，手机端
+    /// 收到 403 "host not allowed"。所以这两个字段按运行期的值保留。
     pub fn refresh_from_disk(&mut self) {
         let path = Self::config_path();
         let Ok(s) = std::fs::read_to_string(&path) else {
@@ -1001,7 +1006,12 @@ impl Config {
         let Ok(disk) = toml::from_str::<Config>(&s) else {
             return;
         };
+        // 运行期的开关不落盘，换配置时必须留着。
+        let bind_addr = std::mem::take(&mut self.bind_addr);
+        let allowed_hosts = std::mem::take(&mut self.allowed_hosts);
         *self = disk;
+        self.bind_addr = bind_addr;
+        self.allowed_hosts = allowed_hosts;
         self.normalize();
     }
 
@@ -1316,6 +1326,57 @@ mod tests {
             cfg.fallback_chain,
             vec!["p/a", "p/b", "q/c", "q/d", "q/e"]
         );
+    }
+
+    /// 运行期的远程开关（--bind / --allow-host）不落盘，换配置时必须留着。
+    ///
+    /// 少了这条，后台补免费模型目录（server.rs 里的 refresh_from_disk）
+    /// 会把整份内存配置换成盘上的那份，远程访问在启动几秒后静默失效：
+    /// 手机端收到 403 "host not allowed"。
+    #[test]
+    fn refresh_from_disk_keeps_the_runtime_only_switches() {
+        let dir = std::env::temp_dir().join(format!("parable-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 盘上的一份，没有运行期的开关。
+        std::fs::write(
+            dir.join("config.toml"),
+            "[[providers]]
+id = \"keep\"
+name = \"Keep\"
+base_url = \"http://x\"
+",
+        )
+        .unwrap();
+
+        // 进程级的环境变量：测试自己独占一个 PARABLE_HOME。
+        let previous = std::env::var_os("PARABLE_HOME");
+        // SAFETY: 单线程的测试里临时换掉它，读回原值。
+        unsafe { std::env::set_var("PARABLE_HOME", &dir) };
+
+        let mut cfg: Config = serde_json::from_value(serde_json::json!({
+            "bind_addr": "0.0.0.0",
+            "allowed_hosts": ["10.0.2.2", "100.64.1.2"]
+        }))
+        .unwrap();
+        cfg.refresh_from_disk();
+
+        assert_eq!(cfg.bind_addr, "0.0.0.0", "--bind must survive a config reload");
+        assert_eq!(
+            cfg.allowed_hosts,
+            vec!["10.0.2.2", "100.64.1.2"],
+            "--allow-host must survive a config reload"
+        );
+        // 盘上的内容确实换进来了。
+        assert!(
+            cfg.providers.iter().any(|p| p.id == "keep"),
+            "the on-disk config must still be picked up"
+        );
+
+        match previous {
+            Some(v) => unsafe { std::env::set_var("PARABLE_HOME", v) },
+            None => unsafe { std::env::remove_var("PARABLE_HOME") },
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
