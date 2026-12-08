@@ -29,6 +29,13 @@ pub(crate) struct ChatReq {
     /// assistant reply.
     #[serde(default)]
     retry: bool,
+    /// 客户端给这一条提示词起的 id。
+    ///
+    /// dsh-Go（以及说它那套协议的任何前端）先本地画一条"发送中"的气泡，
+    /// 收到带同一个 id 的落库消息才把它消掉。这里把 id 记进 user 消息的
+    /// `rpcId`；不带就只是少一个回显，消息本身照常落库。
+    #[serde(default, alias = "request_id")]
+    rpc_id: String,
 }
 
 pub(crate) async fn chat(
@@ -81,6 +88,7 @@ pub(crate) async fn chat(
         // 前端永远发送 0-3:0=显式关闭,不再把 0 当"未指定"回退配置值
         thinking_level: req.thinking_level.min(3),
         plan_mode: req.plan_mode,
+        rpc_id: req.rpc_id.clone(),
         ..TurnOptions::default()
     };
 

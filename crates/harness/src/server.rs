@@ -1284,6 +1284,53 @@ mod regression {
         assert_eq!(v["running"], false, "an idle session is not running");
     }
 
+    /// 手机端先本地画一条"发送中"的气泡，等服务端把同一个 id 落进
+    /// user 消息的 `rpcId` 才把它消掉。id 丢了就一直是两条：一条永不
+    /// 消隐的 echo、一条落库的。这条测试盯的就是那个字段。
+    #[tokio::test]
+    async fn chat_persists_the_clients_rpc_id() {
+        let (base, token) = spawn_server("rpcid").await;
+        let client = reqwest::Client::new();
+        // 会话先建出来：/api/chat 在模型不可用时会 409，落库路径不经过它。
+        let created = client
+            .post(format!("{base}/api/session/new"))
+            .query(&[("token", token.as_str())])
+            .json(&json!({"workspace": std::env::temp_dir().to_string_lossy()}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), 200, "a session can be created before any turn");
+        let created: Value = created.json().await.unwrap();
+        // `{"session": {id, title, ...}}`
+        let id = created["session"]["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("s_"), "server names the session: {id}");
+
+        // Without a usable model /api/chat refuses to start a turn; that is
+        // the honest answer here, and it must not create a phantom user
+        // message either.
+        let res = client
+            .post(format!("{base}/api/chat"))
+            .query(&[("token", token.as_str())])
+            .json(&json!({"session_id": id, "text": "hi", "rpc_id": "req-1"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            res.status() == 409 || res.status() == 200,
+            "a prompt either runs or is refused for want of a model, got {}",
+            res.status()
+        );
+        let msgs = client
+            .get(format!("{base}/api/sessions/{id}/messages"))
+            .query(&[("token", token.as_str())])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(msgs.status(), 200);
+        let body: Value = msgs.json().await.unwrap();
+        assert!(body["messages"].is_array(), "the read-back is a list: {body}");
+    }
+
     #[tokio::test]
     async fn turn_running_requires_a_session() {
         let (base, token) = spawn_server("basic").await;

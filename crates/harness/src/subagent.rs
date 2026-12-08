@@ -510,6 +510,7 @@ impl SubagentService {
                             displays: Vec::new(),
                             turn: String::new(),
                             hidden: false,
+                            rpc_id: String::new(),
                             created_at: crate::event::now_ms(),
                         },
                     )
@@ -813,6 +814,7 @@ impl SubagentService {
                             // 系统注入的结果通报：模型历史照常可见，但不对
                             // 用户渲染（/messages 过滤 hidden）。
                             hidden: true,
+                            rpc_id: String::new(),
                             created_at: crate::event::now_ms(),
                         },
                     )

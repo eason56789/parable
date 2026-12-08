@@ -33,6 +33,7 @@ fn synth_message() -> StoredMessage {
         displays: vec![],
         turn: String::new(),
         hidden: false,
+        rpc_id: String::new(),
         created_at: 1,
     }
 }

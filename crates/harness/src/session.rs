@@ -32,6 +32,12 @@ pub struct StoredMessage {
     /// 照常包含它；/api/sessions/{id}/messages 对前端过滤掉。
     #[serde(default)]
     pub hidden: bool,
+    /// 发起这条 user 消息的客户端 id（`ChatReq::rpc_id`）。
+    ///
+    /// dsh-Go 那类前端先本地画一条"发送中"的气泡，收到 `rpcId` 相同的
+    /// 落库消息才把它消掉；命令行与定时任务不带，留空。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rpc_id: String,
     #[serde(default)]
     pub created_at: u64,
 }
@@ -971,6 +977,7 @@ impl SessionStore {
                     // 旧数据迁移合并出的消息：原始 turn 已不可考
                     turn: String::new(),
                     hidden: false,
+                    rpc_id: String::new(),
                     created_at,
                 });
                 if let Some(list) = groups.get(&old) {
@@ -1004,6 +1011,7 @@ impl SessionStore {
                         displays: d,
                         turn: String::new(),
                         hidden: false,
+                        rpc_id: String::new(),
                         created_at,
                     });
                 }
@@ -1054,6 +1062,7 @@ impl SessionStore {
                 displays: Vec::new(),
                 turn: String::new(),
                 hidden: false,
+                rpc_id: String::new(),
                 created_at: crate::event::now_ms(),
             });
         }
@@ -1167,6 +1176,7 @@ impl SessionStore {
                 // 压缩摘要不属于任何执行回合
                 turn: String::new(),
                 hidden: false,
+                rpc_id: String::new(),
                 created_at: crate::event::now_ms(),
             },
         );
@@ -1625,6 +1635,8 @@ mod tests {
             displays: Vec::new(),
             turn: String::new(),
             hidden: false,
+
+            rpc_id: String::new(),
             created_at: 1,
         };
         let s = Session {
@@ -1681,6 +1693,7 @@ mod tests {
             displays: Vec::new(),
             turn: String::new(),
             hidden: false,
+            rpc_id: String::new(),
             created_at: 1,
         };
         let err = store.append_message(&sid, msg).await;
@@ -2013,6 +2026,7 @@ mod tests {
             displays: Vec::new(),
             turn: String::new(),
             hidden: false,
+            rpc_id: String::new(),
             created_at: 1,
         }
     }
@@ -2024,6 +2038,7 @@ mod tests {
                 {"ToolUse": {"id": id, "name": "bash", "args": {}}}
             ]}),
             displays: Vec::new(),
+            rpc_id: String::new(),
             turn: String::new(),
             hidden: false,
             created_at: 1,
@@ -2037,6 +2052,7 @@ mod tests {
                 {"ToolResult": {"id": id, "content": "ok", "is_error": false}}
             ]}),
             displays: Vec::new(),
+            rpc_id: String::new(),
             turn: String::new(),
             hidden: false,
             created_at: 1,

@@ -381,6 +381,11 @@ pub struct TurnOptions {
     /// 本轮实际使用的模型名（`provider/model` 或显示名）。只用于系统提示词里
     /// 的「Current model」一行——模型需要知道自己是谁才能给出一致的自述。
     pub model_label: String,
+    /// 发起这条提示词的客户端 id（见 `ChatReq::rpc_id`）。
+    ///
+    /// 只落进 user 消息的 `rpcId`，让客户端用它消掉本地那条乐观气泡。
+    /// 空 = 客户端没给（命令行、定时任务、重试都不给）。
+    pub rpc_id: String,
 }
 
 impl Default for TurnOptions {
@@ -393,6 +398,7 @@ impl Default for TurnOptions {
             system_extra: String::new(),
             tool_filter: Vec::new(),
             model_label: String::new(),
+            rpc_id: String::new(),
         }
     }
 }
@@ -651,6 +657,7 @@ impl AgentRuntime {
                         displays: Vec::new(),
                         turn: turn_id.to_string(),
                         hidden: false,
+                        rpc_id: String::new(),
                         created_at: crate::event::now_ms(),
                     },
                 )
@@ -1568,6 +1575,8 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                     displays: Vec::new(),
                     turn: turn_id.to_string(),
                     hidden: false,
+                    // 客户端用它对掉本地那条"发送中"的气泡。
+                    rpc_id: opts.rpc_id.clone(),
                     created_at: crate::event::now_ms(),
                 })
                 .await
@@ -1579,6 +1588,14 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                     json!({"turnId": turn_id, "role": "user", "error": e.to_string()}),
                 );
             }
+            // 告诉客户端"用户消息已落库"，让它立刻回读并拿 rpcId 对掉
+            // 本地那条"发送中"的气泡。以前只在 assistant 落库时发一次
+            // step.persisted，模型思考慢 or 要工具确认时用户气泡会一直挂着。
+            self.hub.publish(
+                session_id,
+                "step.persisted",
+                json!({"turnId": turn_id, "role": "user"}),
+            );
             history.push(Msg::User(user_parts));
         }
 
@@ -1740,6 +1757,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         displays: Vec::new(),
                         turn: turn_id.to_string(),
                         hidden: false,
+                        rpc_id: String::new(),
                         created_at: crate::event::now_ms(),
                     })
                     .await;
@@ -2194,6 +2212,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         displays: Vec::new(),
                         turn: turn_id.to_string(),
                         hidden: false,
+                        rpc_id: String::new(),
                         created_at: crate::event::now_ms(),
                     })
                     .await;
@@ -2317,6 +2336,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                             displays: cancel_displays,
                             turn: turn_id.to_string(),
                             hidden: false,
+                            rpc_id: String::new(),
                             created_at: crate::event::now_ms(),
                         })
                         .await;
@@ -2549,6 +2569,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         displays,
                         turn: turn_id.to_string(),
                         hidden: false,
+                        rpc_id: String::new(),
                         created_at: crate::event::now_ms(),
                     })
                     .await;
