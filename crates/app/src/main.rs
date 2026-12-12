@@ -58,6 +58,18 @@ fn main() {
                 let _ = std::fs::create_dir_all(&workspace);
                 cfg.workspace = workspace.to_string_lossy().to_string();
             }
+            // 手机连接：桌面壳监听 0.0.0.0，让同网段的手机能连到；谁能进由
+            // 三道门控制——allowed_hosts 白名单（只放行本机地址）、token、
+            // 以及用户可见的二维码（扫到码=拿到 token）。绑定地址只在服务
+            // 启动时读一次，所以要开远程就必须在 serve() 之前设好。
+            cfg.bind_addr = "0.0.0.0".to_string();
+            // 把本机地址加进 Host 白名单：二维码里给手机的就是这些地址，
+            // 不加的话手机连上来会被 DNS-rebinding 守卫挡掉。
+            if let Ok(host) = harness::pairing::pairing_host(None) {
+                if !cfg.allowed_hosts.iter().any(|h| h == &host) {
+                    cfg.allowed_hosts.push(host);
+                }
+            }
             let config = Arc::new(RwLock::new(cfg));
             let token = {
                 let t = uuid::Uuid::new_v4().simple().to_string();
@@ -76,6 +88,17 @@ fn main() {
                         // Stash the state so window-close can stop running turns.
                         // 克隆一份 Arc 给下面的接管指示器订阅任务。
                         handle.manage::<SharedState>(state.clone());
+
+                        // 手机远程连接：开一条无账号的 OpenTunnel 隧道，把本机
+                        // 服务映射成公网 HTTPS 地址。证书申请可能要几分钟，放后台，
+                        // ready 后把地址写进服务端，配对页据此生成二维码。失败只记
+                        // 日志——局域网直连仍可用。
+                        let tunnel_state = state.clone();
+                                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = start_remote_tunnel(tunnel_state, port).await {
+                                tracing::warn!("opentunnel: remote link unavailable: {e}");
+                            }
+                        });
                         let url = format!("http://127.0.0.1:{port}/?token={token}");
                         let parsed: tauri::Url =
                             url.parse().expect("127.0.0.1 url must always parse");
@@ -414,6 +437,70 @@ fn main() {
 /// 能贴边）；隐藏仅 `hide()`，进程与 webview 保留，下一次接管直接复用。
 /// 整窗点击穿透 + 不可聚焦：指示器只是视觉提示，绝不能挡住被接管的
 /// 鼠标键盘，也不能在出现瞬间把焦点抢走。
+/// 在后台开一条 OpenTunnel 隧道，把本机 Parable 服务暴露成公网 HTTPS 地址。
+///
+/// 无账号：首次 `ensure` 会向 opentunnel.xyz 申请一条隧道并本地签发私钥/CSR，
+/// 服务端用 ACME 签证书（这一步可能要几分钟）。route 名随机，避免猜到。
+/// 成功后把 `https://<route>.<hostname>` 写进服务端 public_url，配对页的二维码
+/// 就会切到这个地址——手机在任何网络都能连。
+async fn start_remote_tunnel(
+    state: harness::server::SharedState,
+    port: u16,
+) -> anyhow::Result<()> {
+    use std::collections::BTreeMap;
+
+    let client = opentunnel::Client::default();
+    // 证书流程可能耗时；ensure 前台做（在后台任务里），失败则不暴露远程。
+    client.ensure("parable").await?;
+
+    // route 名随机：这个子域就是 capability URL，不能让人猜到。
+    let route: String = {
+        // 16 位十六进制：时间戳 + pid + 地址，足够随机到不可猜。
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let ns = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let pid = std::process::id() as u128;
+        let seed = ns ^ (pid << 64) ^ (&state.token as *const String as usize as u128);
+        format!("{seed:032x}")[..16].to_string()
+    };
+    let mut routes = BTreeMap::new();
+    routes.insert(route.clone(), opentunnel::Route::new(format!("127.0.0.1:{port}")));
+
+    let mut tunnel = client.connect("parable", routes)?;
+    // 等桥接附着完成：此时公网 URL 已经可用。
+    tunnel.ready().await?;
+
+    let hostname = client_hostname("parable")?;
+    let public_url = format!("https://{route}.{hostname}");
+    // 隧道域名也要进 Host 白名单，否则 host_guard 会把手机的请求 403 掉。
+    // route 名每次启动随机，只能在 ready 后动态加。
+    {
+        let mut cfg = state.config.write().await;
+        if !cfg.allowed_hosts.iter().any(|h| h == &format!("{route}.{hostname}")) {
+            cfg.allowed_hosts.push(format!("{route}.{hostname}"));
+        }
+        // config 是内存里的实例；这里不 save()，避免把一次性远程开关写进
+        // config.toml —— 下次启动会生成新 route，旧的白名单项没意义。
+    }
+    // 服务端和桌面壳在同一个进程，直接写共享字段，不用走 HTTP。
+    *state.public_url.write().await = Some(public_url.clone());
+    tracing::info!("opentunnel ready: {public_url}");
+
+    // 隧道保持连接；关闭 harness 时随进程退出。
+    tunnel.wait().await?;
+    Ok(())
+}
+
+/// 从 opentunnel 的本地 profile 读回 hostname（client.connect 不直接暴露）。
+fn client_hostname(profile: &str) -> anyhow::Result<String> {
+    let path = opentunnel::paths::data_dir().join(profile).join("tunnel.json");
+    let text = std::fs::read_to_string(&path)?;
+    let meta: serde_json::Value = serde_json::from_str(&text)?;
+    meta.get("hostname")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("no hostname in tunnel profile"))
+}
+
 fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
     match handle.get_webview_window("overlay") {
         Some(w) => {

@@ -63,6 +63,9 @@ pub struct AppState {
     /// Actual bound port (0 until `serve` resolves it); used by the Origin
     /// whitelist. Requests cannot arrive before it is set.
     pub port: std::sync::atomic::AtomicU16,
+    /// 公网 HTTPS 地址（桌面壳开了 OpenTunnel 隧道后写入）。
+    /// `/api/pairing` 优先用它生成二维码，让手机在任何网络都能连。
+    pub public_url: RwLock<Option<String>>,
 }
 
 pub type SharedState = Arc<AppState>;
@@ -515,6 +518,9 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/term/list", get(term_list))
         .route("/term/kill", post(term_kill))
         .route("/term/clear", post(term_clear))
+        // 手机配对：深链 + SVG 二维码（桌面壳「手机连接」页用）。
+        .route("/pairing", get(pairing))
+        .route("/pairing/public-url", post(set_public_url))
         .route("/health", get(health))
         // 统一鉴权：`/api/*` 下的每条路由都由 auth_guard 校验 token，
         // handler 里不再各自手写守卫。放在 nest 之前，404 也一并走鉴权。
@@ -1082,6 +1088,7 @@ pub async fn serve_in(
         terms,
         started_at: crate::event::now_ms(),
         port: std::sync::atomic::AtomicU16::new(0),
+        public_url: RwLock::new(None),
     });
 
     // 监听地址：默认 `127.0.0.1`（只有本机能连）。用户显式改成 `0.0.0.0`

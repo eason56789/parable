@@ -1,0 +1,7 @@
+{
+  "git": {
+    "sha1": "7e3f276b5c16cd060821109dcd130e8e59da47e9",
+    "dirty": true
+  },
+  "path_in_vcs": "crates/opentunnel"
+}

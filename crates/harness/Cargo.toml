@@ -48,7 +48,7 @@ shell-words = "1"
 # 手机配对二维码：终端里用 Unicode 块字符画出来，手机扫一下就连上。
 # 关掉默认 feature——image/svg/pic 那几个输出格式这里用不上，而 image
 # 会拖进一整条图像处理依赖链。
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.14", features = ["svg"] }
 # Windows 控制台/cmd 输出是系统 ANSI 码页（中文是 GBK/GB18030），
 # 按 UTF-8 解会整段乱码。encoding_rs 提供 GBK 与 UTF-8 的严格解码。
 encoding_rs = "0.8"

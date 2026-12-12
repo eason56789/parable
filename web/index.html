@@ -798,6 +798,28 @@ body.has-bg #modal.open{background:var(--bg);backdrop-filter:none;-webkit-backdr
 .sr .ct.color input[type=color]{width:34px;height:26px;padding:0;border:.5px solid var(--line);
   border-radius:7px;background:var(--input);cursor:pointer;flex:none}
 .sr .ct .rv{flex:none;min-width:44px;text-align:right;font:12px var(--mono);color:var(--fg2)}
+/* 手机连接页：二维码 + 配对信息，卡片横向布局（窄屏堆叠）。 */
+.phpg{padding:2px 0 8px}
+.phhd{display:flex;flex-direction:column;gap:4px;margin-bottom:16px}
+.phhd b{font:600 13.5px var(--sans);color:var(--fg)}
+.phhd span{font:12px var(--sans);color:var(--fg2);line-height:1.55}
+.phcard{display:flex;gap:20px;padding:18px;border:.5px solid var(--line);border-radius:12px;background:var(--input)}
+.phqr{width:264px;height:264px;flex:none;display:grid;place-items:center;background:#fff;
+  border-radius:10px;padding:8px;overflow:hidden}
+.phqr svg{width:100%;height:100%;display:block}
+.phinfo{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.phinfo .ph-on{font:600 12px var(--sans);color:var(--accent)}
+.phinfo .ph-off{font:600 12px var(--sans);color:var(--fg2)}
+.phscan{font:12px var(--sans);color:var(--fg2);line-height:1.5}
+.phrow{display:flex;gap:8px;align-items:baseline;font:12px var(--sans)}
+.phrow b{color:var(--fg2);flex:none;min-width:52px}
+.phrow code{font:12px var(--mono);color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phlink{margin-top:auto}
+.phlink code{display:block;font:11.5px var(--mono);color:var(--fg2);word-break:break-all;margin-bottom:6px}
+.phloading{padding:80px 10px;text-align:center;color:var(--fg2);font-size:12.5px}
+.phwarn{margin-top:12px;font:11.5px var(--sans);color:var(--fg2);line-height:1.5}
+@media(max-width:760px){.phcard{flex-direction:column;align-items:center}.phinfo{width:100%}}
+
 /* 内置目录浏览器（#wsm）：原生系统对话框不可用时的兜底。
    卡片材料与门禁弹窗同族，独立一套 open 状态规则。 */
 #wsm{position:fixed;inset:0;z-index:121;display:grid;place-items:center;padding:20px;
@@ -3098,7 +3120,7 @@ const L = {
     bg_fail:'图片读取失败，请换一张试试', bg_big:'图片较大，已压缩存储',
     bgSolid:'纯色背景', bgSolidH:'选择应用背景色（无图片底图时生效）', bgSolidPick:'选择颜色',
     bgOpacity:'透明度', bgBlur:'模糊', bgBright:'亮度', bgZoom:'缩放', bgX:'裁剪横向位置', bgY:'裁剪纵向位置',
-    s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于', s_ws:'工作区',
+    s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于', s_ws:'工作区', s_phone:'手机连接',
     s_mem:'记忆', s_sk:'技能', s_bh:'Agent 行为', s_net:'网络与隐私', s_d:'数据', s_arch:'归档对话',
     s_mcp:'MCP 服务器', s_hk:'钩子', s_ab:'关于',
     cmpEn:'上下文自动压缩', cmpEnH:'上下文将满时自动把较早历史交给模型做结构化摘要（关闭后超限的轮次直接报错）',
@@ -3186,6 +3208,12 @@ const L = {
     wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
     wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
     wsTitle2:'选择工作区', wsCancel2:'取消',
+    phoneT:'手机连接', phoneH:'用手机扫下面的二维码，就能远程控制这台电脑上的 Parable。',
+    phoneScan:'用手机「设置 → 扫描配对码」扫这个二维码。',
+    phoneLink:'或手动输入', phoneCopy:'复制链接', phoneCopied:'已复制',
+    phoneRemoteOn:'远程访问已开启', phoneRemoteOff:'仅本机可访问（浏览器调试模式）',
+    phoneRefresh:'重新生成', phoneErr:'读取配对信息失败', phoneWarn:'二维码里含本机的访问令牌，别给别人看。',
+    phoneHost:'地址', phonePort:'端口', phoneName:'设备名', phoneLoading:'正在生成二维码…',
     wsRootsLbl:'快捷入口', wsUpBtn:'上级目录', wsLoading2:'正在读取目录…', wsErr2:'读取目录失败', wsNoDirs2:'此目录没有子文件夹',
     wsCancel:'取消', wsLoading:'正在读取目录…', wsErr:'读取目录失败', wsNoDirs:'此目录没有子文件夹',
     wsSaved:'工作区已更新', wsNoProjSet:'已设为不在项目中工作', wsPathPh:'输入或粘贴绝对路径', wsGo:'前往',
@@ -3481,7 +3509,7 @@ const L = {
     bg_big:'Large image — stored compressed',
     bgSolid:'Solid background', bgSolidH:'Pick an app background color (used when no wallpaper image is set)', bgSolidPick:'Choose color',
     bgOpacity:'Opacity', bgBlur:'Blur', bgBright:'Brightness', bgZoom:'Zoom', bgX:'Crop horizontal', bgY:'Crop vertical',
-    s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About', s_ws:'Workspaces',
+    s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About', s_ws:'Workspaces', s_phone:'Phone link',
     s_mem:'Memory', s_sk:'Skills', s_bh:'Agent behavior', s_net:'Network & privacy', s_d:'Data', s_arch:'Archived chats',
     s_mcp:'MCP servers', s_hk:'Hooks', s_ab:'About',
     cmpEn:'Auto compaction', cmpEnH:'Summarise older history into the model when the context nears its limit (off = over-limit turns fail loudly)',
@@ -3569,6 +3597,12 @@ const L = {
     wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
     wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
     wsTitle2:'Choose workspace', wsCancel2:'Cancel',
+    phoneT:'Phone link', phoneH:'Scan the code below with your phone to control Parable on this computer remotely.',
+    phoneScan:'Scan this code from Settings → Scan pairing code on the phone.',
+    phoneLink:'Or enter manually', phoneCopy:'Copy link', phoneCopied:'Copied',
+    phoneRemoteOn:'Remote access is on', phoneRemoteOff:'Local only (browser dev mode)',
+    phoneRefresh:'Regenerate', phoneErr:'Failed to load pairing info', phoneWarn:'This code contains your access token — do not share it.',
+    phoneHost:'Address', phonePort:'Port', phoneName:'Device name', phoneLoading:'Generating QR code…',
     wsRootsLbl:'Shortcuts', wsUpBtn:'Parent folder', wsLoading2:'Loading directories…', wsErr2:'Failed to load directory', wsNoDirs2:'No subfolders here',
     wsCancel:'Cancel', wsLoading:'Loading directories…', wsErr:'Failed to load directory', wsNoDirs:'No subfolders here',
     wsSaved:'Workspace updated', wsNoProjSet:'Working outside a project', wsPathPh:'Type or paste an absolute path', wsGo:'Go',
@@ -13981,12 +14015,12 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
   // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
   // 「怎么想」（思考强度）不是一回事，挤在 Agent 能力里会互相干扰。
-  { k: 's_base', tabs: ['g', 's', 'net', 'ws'] },
+  { k: 's_base', tabs: ['g', 's', 'net', 'ws', 'phone'] },
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
@@ -14135,6 +14169,7 @@ const TAB_KW = {
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
   p:'权限 文件 工具 命令 规则 允许 禁止 permission mode 接管 电脑 desktop takeover 鼠标 键盘',
   ws:'工作区 目录 文件夹 项目 切换 添加 workspace directory folder project switch add',
+  phone:'手机 配对 二维码 远程 连接 扫码 phone pairing qr remote connect',
   n:'动画 流式 速度 模糊 animation stream blur',
   bg:'背景 底图 壁纸 图片 模糊 亮度 透明度 缩放 wallpaper background image blur brightness opacity',
   net:'网络 代理 proxy http https 证书',
@@ -14325,6 +14360,8 @@ function panel() {
   if (tab === 'arch') { renderArchivePage(p); return; }
   // 工作区栏目自绘：多工作区列表 + 系统文件夹选择框，通用行渲染表达不了。
   if (tab === 'ws') { renderWorkspacePage(p); return; }
+  // 手机连接页自绘：二维码 + 配对链接。
+  if (tab === 'phone') { renderPhonePage(p); return; }
   // 提示词页与注入页自绘：需要变量胶囊、全屏编辑、CRUD 列表，
   // 通用 SC 行渲染表达不了。
   if (tab === 'sp') { $('#card').classList.add('wide'); renderPromptPage(p); return; }
@@ -20939,6 +20976,52 @@ function wsPaint() {
 }
 
 /** 渲染「工作区」栏目。 */
+/** 手机连接页：显示配对二维码与地址，供手机「扫描配对码」扫。 */
+async function renderPhonePage(host) {
+  host.innerHTML =
+    '<div class="phpg">' +
+      '<div class="phhd"><b>' + esc(t('phoneT')) + '</b><span>' + esc(t('phoneH')) + '</span></div>' +
+      '<div class="phcard" id="ph-card">' +
+        '<div class="phloading">' + esc(t('phoneLoading')) + '</div>' +
+      '</div>' +
+      '<div class="phwarn">' + esc(t('phoneWarn')) + '</div>' +
+    '</div>';
+
+  const card = host.querySelector('#ph-card');
+  const paint = data => {
+    const state = data.remoteEnabled
+      ? '<span class="ph-on">' + esc(t('phoneRemoteOn')) + '</span>'
+      : '<span class="ph-off">' + esc(t('phoneRemoteOff')) + '</span>';
+    card.innerHTML =
+      '<div class="phqr">' + (data.svg || '') + '</div>' +
+      '<div class="phinfo">' +
+        '<div>' + state + '</div>' +
+        '<div class="phscan">' + esc(t('phoneScan')) + '</div>' +
+        '<div class="phrow"><b>' + esc(t('phoneHost')) + '</b><code>' + esc(data.host) + '</code></div>' +
+        '<div class="phrow"><b>' + esc(t('phonePort')) + '</b><code>' + esc(String(data.port)) + '</code></div>' +
+        '<div class="phrow"><b>' + esc(t('phoneName')) + '</b><code>' + esc(data.name || '') + '</code></div>' +
+        '<div class="phlink"><code id="ph-link">' + esc(data.link) + '</code>' +
+          '<button class="btn ghost" id="ph-copy">' + esc(t('phoneCopy')) + '</button></div>' +
+        '<button class="btn ghost" id="ph-refresh">' + esc(t('phoneRefresh')) + '</button>' +
+      '</div>';
+    const copy = card.querySelector('#ph-copy');
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(data.link); copy.textContent = t('phoneCopied'); } catch (e) {}
+    };
+    const refresh = card.querySelector('#ph-refresh');
+    if (refresh) refresh.onclick = () => load();
+  };
+  const load = async () => {
+    card.innerHTML = '<div class="phloading">' + esc(t('phoneLoading')) + '</div>';
+    try {
+      paint(await api('/pairing'));
+    } catch (e) {
+      card.innerHTML = '<div class="phloading">' + esc(t('phoneErr')) + ': ' + esc(e.message) + '</div>';
+    }
+  };
+  await load();
+}
+
 function renderWorkspacePage(host) {
   host.innerHTML =
     '<div class="wspg">' +

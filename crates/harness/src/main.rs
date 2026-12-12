@@ -182,7 +182,7 @@ async fn main() -> anyhow::Result<()> {
 
     // --qr：把连接信息画成二维码，手机扫一下就能填好连接页。
     if args.qr {
-        let host = pairing_host(args.qr_host.as_deref())
+        let host = harness::pairing::pairing_host(args.qr_host.as_deref())
             .map_err(|e| anyhow::anyhow!(e))?;
         let info = harness::pairing::PairingInfo {
             host: host.clone(),
@@ -336,82 +336,6 @@ fn generate_token() -> String {
     let mut token = uuid::Uuid::new_v4().simple().to_string();
     token.push_str(&uuid::Uuid::new_v4().simple().to_string());
     token
-}
-
-/// 挑一个手机够得着的地址。
-///
-/// 优先级：用户指定的 `--qr-host` > Tailscale 的 100.x 网段 > 其它非回环
-/// IPv4。Tailscale 排第一是因为组网里的地址只在你自己的 tailnet 内可达，
-/// 暴露面比局域网地址小。
-fn pairing_host(explicit: Option<&str>) -> Result<String, String> {
-    if let Some(h) = explicit {
-        let h = h.trim();
-        if !h.is_empty() {
-            return Ok(h.to_string());
-        }
-    }
-    // Tailscale's CGNAT range (100.64.0.0/10) is the giveaway.
-    if let Some(ts) = tailscale_ipv4() {
-        return Ok(ts);
-    }
-    // Fall back to the first non-loopback IPv4 on this machine.
-    if let Some(ip) = first_non_loopback_ipv4() {
-        return Ok(ip);
-    }
-    Err(
-        "cannot tell which address the phone should use — pass --qr-host <ip> explicitly"
-            .to_string(),
-    )
-}
-
-/// Read Tailscale's IPv4 by asking its local API, then the CLI.
-///
-/// The API is a local unix socket / named pipe; on Windows it is a named
-/// pipe. The CLI is the fallback and needs no platform-specific code.
-fn tailscale_ipv4() -> Option<String> {
-    let out = std::process::Command::new("tailscale")
-        .args(["ip", "-4"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let ip = text.split_whitespace().next()?.trim().to_string();
-    if ip.is_empty() {
-        return None;
-    }
-    // Only the CGNAT range counts: a Tailscale node's address is always in
-    // 100.64.0.0/10.
-    let octets: Vec<&str> = ip.split('.').collect();
-    if octets.len() != 4 {
-        return None;
-    }
-    let a: u32 = octets[0].parse().ok()?;
-    let b: u32 = octets[1].parse().ok()?;
-    if (100..=127).contains(&a) && (64..=191).contains(&b) {
-        Some(ip)
-    } else {
-        None
-    }
-}
-
-/// The first non-loopback IPv4 on this machine, from the OS.
-///
-/// Bind to "any" and then reach out: the socket's local address after a
-/// connect is the address of the interface the OS would actually route
-/// through — which is the address a phone on the same network would use.
-/// Binding to 0.0.0.0 and reading local_addr does not work: it always
-/// reports the unspecified address.
-fn first_non_loopback_ipv4() -> Option<String> {
-    let sock = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
-    // No packets are sent by UDP connect, but it still picks the route.
-    sock.connect(("192.0.2.1", 9)).ok()?;
-    let ip = sock.local_addr().ok()?.ip();
-    if ip.is_loopback() || ip.is_unspecified() {
-        return None;
-    }
-    Some(ip.to_string())
 }
 
 #[cfg(test)]

@@ -396,3 +396,97 @@ pub(crate) fn parse_last_event_id(value: Option<&HeaderValue>) -> Option<u64> {
     let text = value.and_then(|v| v.to_str().ok())?.trim();
     text.parse::<u64>().ok()
 }
+
+
+/// GET /api/pairing?host=<optional> — 手机配对信息：深链 + SVG 二维码。
+///
+/// 桌面壳自己绑在 127.0.0.1，手机连不上；要配对时用户先在「手机连接」页
+/// 点「开启远程访问」，服务端会把 bind_addr/allowed_hosts 改成对局域网开放，
+/// 然后这里用同样的地址生成二维码。token 用本次运行的那个——能扫到码的人
+/// 就能连，所以这张码只对当前这次运行有效。
+pub(crate) async fn pairing(
+    State(state): State<SharedState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let cfg = state.config.read().await;
+    // 桌面壳开了 OpenTunnel 隧道时，直接用它的公网 HTTPS 地址——手机在任何
+    // 网络都能连，且 host_guard 已放行这个域名（见下方 allowed_hosts 注入）。
+    let public_url = state.public_url.read().await.clone();
+    if let Some(url) = public_url {
+        // 隧道 URL 已带 https:// 和域名。深链里额外带一个 url 参数，
+        // 手机端优先用它做 baseUrl（现有 host/port 是 http 直连，撑不住 https）。
+        let link = format!(
+            "parable://connect?host={}&port=443&token={}&name={}&url={}",
+            crate::pairing::urlencode(&url),
+            crate::pairing::urlencode(&state.token),
+            crate::pairing::urlencode(&cfg.name),
+            crate::pairing::urlencode(&url),
+        );
+        let svg = match crate::pairing::render_svg(&link) {
+            Ok(s) => s,
+            Err(e) => return server_error(e),
+        };
+        return Json(json!({
+            "host": url,
+            "port": 443,
+            "name": cfg.name,
+            "link": link,
+            "svg": svg,
+            "remoteEnabled": true,
+            "allowedHosts": cfg.allowed_hosts,
+        }))
+        .into_response();
+    }
+
+    // 没有隧道时退回局域网地址（同一 WiFi 可用）。
+    let host = q.get("host").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        .or_else(|| {
+            let b = cfg.bind_addr.trim();
+            if b.is_empty() || b == "0.0.0.0" || b == "::" || b == "127.0.0.1" || b == "localhost" {
+                None
+            } else {
+                Some(b.to_string())
+            }
+        })
+        .or_else(|| crate::pairing::pairing_host(None).ok());
+    let Some(host) = host else {
+        return bad_request("cannot determine a host for the phone; pass ?host=<ip>");
+    };
+    // 没开远程访问时给出明确提示，而不是给一张手机扫了也连不上的码。
+    let remote = cfg.bind_addr != "127.0.0.1" && cfg.bind_addr != "localhost";
+    let info = crate::pairing::PairingInfo {
+        host: host.clone(),
+        port: state.port.load(std::sync::atomic::Ordering::Relaxed),
+        token: state.token.clone(),
+        name: cfg.name.clone(),
+    };
+    let link = info.deep_link();
+    let svg = match crate::pairing::render_svg(&link) {
+        Ok(s) => s,
+        Err(e) => return server_error(e),
+    };
+    Json(json!({
+        "host": host,
+        "port": state.port.load(std::sync::atomic::Ordering::Relaxed),
+        "name": cfg.name,
+        "link": link,
+        "svg": svg,
+        "remoteEnabled": remote,
+        "allowedHosts": cfg.allowed_hosts,
+    }))
+    .into_response()
+}
+
+
+/// POST /api/pairing/public-url — 桌面壳把 OpenTunnel 的公网地址写进来。
+///
+/// 隧道在桌面壳进程里建立，服务端在 harness 里，两者通过这一个字段交接。
+/// body `{"url": "https://<route>.<hostname>"}`；`{"url": null}` 表示关闭远程。
+pub(crate) async fn set_public_url(
+    State(state): State<SharedState>,
+    Json(v): Json<Value>,
+) -> Response {
+    let url = v.get("url").and_then(|x| x.as_str()).map(|s| s.trim().to_string());
+    *state.public_url.write().await = url.filter(|s| !s.is_empty());
+    Json(json!({"ok": true})).into_response()
+}
