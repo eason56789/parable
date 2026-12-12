@@ -190,6 +190,56 @@ pub(crate) async fn fs_file(
     }
 }
 
+/// POST /api/fs/pick-folder — 弹系统原生的「选择文件夹」对话框。
+///
+/// 返回 `{"path": "..."}`；用户取消返回 `{"path": null}`。
+///
+/// 对话框是模态且阻塞的（用户要挑目录，可能几十秒），所以放到阻塞线程池上跑，
+/// 不能占住 axum 的 worker —— 否则这段时间里整个 HTTP 服务都少一个可用连接。
+/// 父窗口 hwnd 由前端传（桌面壳能拿到 Tauri 窗口句柄），让对话框挂在
+/// Parable 窗口上而不是漂在任务栏里。
+pub(crate) async fn fs_pick_folder(
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let parent = q.get("parent").and_then(|v| v.parse::<i64>().ok());
+    let picked = tokio::task::spawn_blocking(move || crate::pick_folder::pick_folder(parent)).await;
+    match picked {
+        Ok(Ok(path)) => Json(json!({"path": path})).into_response(),
+        // 用户取消 = 对话框返回 HRESULT 取消码，不是错误：安静地回 null。
+        Ok(Err(e)) if e.to_string().contains("dismissed") => {
+            Json(json!({"path": null})).into_response()
+        }
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
+    }
+}
+
+/// GET /api/fs/pick-folder/available — 这个进程能不能弹原生文件夹对话框。
+///
+/// 浏览器直连时没有桌面壳（没有主窗口），弹出来的系统对话框没人能操作，
+/// 请求会一直挂着。前端据此决定用系统对话框还是退回内置的目录浏览器。
+pub(crate) async fn fs_pick_folder_available() -> Response {
+    Json(json!({"available": crate::pick_folder::available()})).into_response()
+}
+
+/// GET /api/fs/browse/roots — starting points for the workspace picker.
+/// Read-only and token-guarded by the api layer like every other /api route.
+pub(crate) async fn fs_browse_roots() -> Response {
+    Json(json!({"roots": crate::wsfs::browse_roots()})).into_response()
+}
+
+/// GET /api/fs/browse?path=<absolute dir> — one level of an arbitrary directory,
+/// for choosing a workspace before one exists. Empty/`~` means home.
+pub(crate) async fn fs_browse(
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let path = q.get("path").cloned().unwrap_or_default();
+    match crate::wsfs::browse(&path) {
+        Ok((current, entries)) => Json(json!({"current": current, "entries": entries})).into_response(),
+        Err(e) => ws_error(&e),
+    }
+}
+
 /// GET /api/fs/search — find files by name.
 pub(crate) async fn fs_search(
     State(state): State<SharedState>,

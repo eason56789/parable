@@ -237,8 +237,13 @@ pub struct Config {
     pub permission_mode: String,
     #[serde(default = "default_lvl")]
     pub thinking_level: u32,
+    /// 当前生效的工作区（绝对路径）。空串表示「不在项目中」，Agent 回退到进程 cwd。
     #[serde(default)]
     pub workspace: String,
+    /// 用户添加的工作区列表（绝对路径）。`workspace` 指向其中之一时才算
+    /// 「已选定工作区」；列表可以为空，也可以有多个，用户随时切换。
+    #[serde(default)]
+    pub workspaces: Vec<String>,
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
     /// Extra system prompt appended after the built-in one.
@@ -605,6 +610,35 @@ fn default_size() -> u32 {
 fn default_ui_size() -> u32 {
     13
 }
+
+/// 工作区去重用的规范化键：小写 + 统一斜杠 + 去掉尾斜杠。
+///
+/// Windows 路径不区分大小写，`D:/Work` 与 `d:\work` 是同一个目录；
+/// 去掉尾斜杠让 `D:/Work/` 与 `D:/Work` 也算同一个。不做 canonicalize：
+/// 目录可能还不存在（用户先登记、后创建），而且它会跟随符号链接，
+/// 把用户登记的路径悄悄换成真实目标。
+pub(crate) fn workspace_key(path: &str) -> String {
+    let mut s = path.trim().replace('\\', "/").to_lowercase();
+    while s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    s
+}
+
+/// 工作区路径的显示/存储写法：统一正斜杠、去掉尾斜杠。
+///
+/// 只改分隔符，不改大小写也不解析符号链接——用户登记的是他看到的那个
+/// 路径，转成别的样子反而认不出是自己选的那个目录。
+pub(crate) fn workspace_display(path: &str) -> String {
+    let mut s = path.trim().replace('\\', "/");
+    // 盘符根（`C:/`）不能削成 `C:`——那在 Windows 里是「当前目录」而不是
+    // 盘根，是另一个地方。其它目录去掉尾斜杠。
+    let is_drive_root = s.len() == 3 && s.ends_with('/') && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':';
+    while !is_drive_root && s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    s
+}
 fn default_line_height() -> f32 {
     1.5
 }
@@ -670,6 +704,7 @@ impl Default for Config {
             permission_mode: default_perm(),
             thinking_level: default_lvl(),
             workspace: String::new(),
+            workspaces: Vec::new(),
             providers: {
                 let mut ps = default_providers();
                 ps.push(free_provider());
@@ -899,6 +934,33 @@ impl Config {
             let s = s.trim();
             !s.is_empty() && seen_dirs.insert(s.to_string())
         });
+        // 工作区列表：去重保序、空串剔除。同一目录的不同写法（大小写、尾
+        // 斜杠、正反斜杠）也算同一个——存进列表的是统一成正斜杠的写法，
+        // 否则 `D:\Work` 与 `D:/Work` 会在界面上显示成两条，用户看着像
+        // 两个工作区，其实是一个。当前工作区不在列表里时补进去——用户可能
+        // 先用命令行 `--workspace` 或手改 config 选了目录，那也是他选的工作区。
+        let mut seen_ws = std::collections::HashSet::new();
+        let mut kept: Vec<String> = Vec::new();
+        for s in std::mem::take(&mut self.workspaces) {
+            let s = s.trim();
+            if s.is_empty() {
+                continue;
+            }
+            if !seen_ws.insert(workspace_key(s)) {
+                continue;
+            }
+            kept.push(workspace_display(s));
+        }
+        let current = self.workspace.trim().to_string();
+        if !current.is_empty() && seen_ws.insert(workspace_key(&current)) {
+            kept.push(workspace_display(&current));
+        }
+        self.workspaces = kept;
+        // 当前工作区同样统一写法：界面显示、提示词里的 {{workspace}}、
+        // Agent 的 cwd 都用同一个字符串，省得各处再各转一遍。
+        if !self.workspace.is_empty() {
+            self.workspace = workspace_display(&self.workspace);
+        }
         self.ensure_free_provider();
         // 注入：补齐 id、规范位置/角色、夹住深度。
         //
@@ -1416,5 +1478,48 @@ base_url = \"http://x\"
         assert!(overlay_mode_tightens("bogus", "ask"));
         assert!(!overlay_mode_tightens("bogus", "ws"));
         assert!(!overlay_mode_tightens("bogus", "full"));
+    }
+
+    #[test]
+    fn workspace_list_dedupes_and_drops_blanks() {
+        let mut cfg = Config::default();
+        // 同一个目录的几种写法只能留一条；空串剔除。
+        cfg.workspaces = vec![
+            "D:/Work".into(),
+            "d:\\work\\".into(),
+            "  ".into(),
+            "D:/Other".into(),
+        ];
+        cfg.normalize();
+        assert_eq!(cfg.workspaces, vec!["D:/Work".to_string(), "D:/Other".to_string()]);
+    }
+
+    #[test]
+    fn workspace_display_unifies_slashes() {
+        // 同一个目录不能因为分隔符不同就在界面上显示成两条。
+        let mut cfg = Config::default();
+        cfg.workspaces = vec!["D:\\Work".into(), "d:/work/".into()];
+        cfg.normalize();
+        assert_eq!(cfg.workspaces, vec!["D:/Work".to_string()]);
+        assert_eq!(workspace_display("D:\\Work\\"), "D:/Work");
+        assert_eq!(workspace_display("C:/"), "C:/");
+    }
+
+    #[test]
+    fn current_workspace_joins_the_list() {
+        // 用户可能先用命令行 --workspace 或手改 config 选了目录，
+        // 那也是他选的工作区，不能因为没登记就「丢失」。
+        let mut cfg = Config::default();
+        cfg.workspace = "D:/Solo".into();
+        cfg.normalize();
+        assert_eq!(cfg.workspaces, vec!["D:/Solo".to_string()]);
+    }
+
+    #[test]
+    fn workspace_key_normalizes_case_and_trailing_slash() {
+        assert_eq!(workspace_key("D:\\Work\\"), workspace_key("d:/work"));
+        assert_eq!(workspace_key("  D:/Work  "), workspace_key("D:/Work"));
+        // 根目录不能被削成空串。
+        assert_eq!(workspace_key("C:/"), "c:");
     }
 }

@@ -469,6 +469,18 @@ pub fn build_router(state: SharedState) -> Router {
         // 侧边栏(side pane):文件浏览 / git 审查 / 浏览器 / 终端
         .route("/fs/tree", get(fs_tree))
         .route("/fs/file", get(fs_file))
+        // 工作区选择器：列出根目录与任意目录（选工作区发生在工作区存在之前）。
+        .route("/fs/browse/roots", get(fs_browse_roots))
+        .route("/fs/browse", get(fs_browse))
+        // 系统原生「选择文件夹」对话框（Windows）。模态阻塞，放阻塞线程池。
+        .route("/fs/pick-folder", post(fs_pick_folder))
+        .route("/fs/pick-folder/available", get(fs_pick_folder_available))
+        // 工作区列表：增删切换。单独一组端点而不是塞进 /config，
+        // 因为「添加」要校验目录存在、「移除」有联动语义（清空激活项）。
+        .route("/workspaces", get(list_workspaces))
+        .route("/workspaces/add", post(add_workspace))
+        .route("/workspaces/select", post(select_workspace))
+        .route("/workspaces/remove", post(remove_workspace))
         .route("/fs/search", get(fs_search))
         // 图片三件套：灯箱查看 / 附件下载 / 远程图代理 + 粘贴图片落盘
         .route("/fs/raw", get(fs_raw))

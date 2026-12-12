@@ -79,6 +79,101 @@ pub(crate) async fn patch_config(
     Json(json!({"ok": true})).into_response()
 }
 
+/// GET /api/workspaces — 已登记的工作区列表与当前激活项。
+pub(crate) async fn list_workspaces(State(state): State<SharedState>) -> Response {
+    let cfg = state.config.read().await;
+    Json(json!({
+        "workspaces": cfg.workspaces,
+        "current": cfg.workspace,
+    }))
+    .into_response()
+}
+
+/// POST /api/workspaces/add — 登记一个新工作区目录。
+///
+/// 目录必须真实存在：登记一个不存在的目录会让之后的每次读写都失败，
+/// 而失败点在工具层，报错离「你刚才选错了目录」很远。
+pub(crate) async fn add_workspace(State(state): State<SharedState>, Json(v): Json<Value>) -> Response {
+    let path = v.get("path").and_then(|p| p.as_str()).unwrap_or("").trim().to_string();
+    if path.is_empty() {
+        return bad_request("path is required");
+    }
+    if !std::path::PathBuf::from(&path).is_dir() {
+        return bad_request(&format!("not a directory: {path}"));
+    }
+    let mut cfg = state.config.write().await;
+    cfg.refresh_from_disk();
+    let key = crate::config::workspace_key(&path);
+    if !cfg
+        .workspaces
+        .iter()
+        .any(|w| crate::config::workspace_key(w) == key)
+    {
+        cfg.workspaces.push(path.clone());
+    }
+    cfg.workspace = path.clone();
+    cfg.normalize();
+    if let Err(e) = cfg.save() {
+        return server_error(e);
+    }
+    Json(json!({"ok": true, "workspaces": cfg.workspaces, "current": cfg.workspace})).into_response()
+}
+
+/// POST /api/workspaces/select — 切换当前工作区。
+pub(crate) async fn select_workspace(
+    State(state): State<SharedState>,
+    Json(v): Json<Value>,
+) -> Response {
+    let path = v.get("path").and_then(|p| p.as_str()).unwrap_or("").trim().to_string();
+    // 空串 = 明确选择「不在项目中」：Agent 回退到进程 cwd。
+    if !path.is_empty() && !std::path::PathBuf::from(&path).is_dir() {
+        return bad_request(&format!("not a directory: {path}"));
+    }
+    let mut cfg = state.config.write().await;
+    cfg.refresh_from_disk();
+    if !path.is_empty() {
+        let key = crate::config::workspace_key(&path);
+        if !cfg
+            .workspaces
+            .iter()
+            .any(|w| crate::config::workspace_key(w) == key)
+        {
+            cfg.workspaces.push(path.clone());
+        }
+    }
+    cfg.workspace = path.clone();
+    cfg.normalize();
+    if let Err(e) = cfg.save() {
+        return server_error(e);
+    }
+    Json(json!({"ok": true, "workspaces": cfg.workspaces, "current": cfg.workspace})).into_response()
+}
+
+/// POST /api/workspaces/remove — 从列表里移除一个工作区。
+///
+/// 移除当前激活项时把激活项置空（回到「不在项目中」），不能留一个指向
+/// 已删除目录的激活项——那会让 Agent 的每一次工具调用都失败。
+pub(crate) async fn remove_workspace(
+    State(state): State<SharedState>,
+    Json(v): Json<Value>,
+) -> Response {
+    let path = v.get("path").and_then(|p| p.as_str()).unwrap_or("").trim().to_string();
+    if path.is_empty() {
+        return bad_request("path is required");
+    }
+    let mut cfg = state.config.write().await;
+    cfg.refresh_from_disk();
+    let key = crate::config::workspace_key(&path);
+    cfg.workspaces.retain(|w| crate::config::workspace_key(w) != key);
+    if crate::config::workspace_key(&cfg.workspace) == key {
+        cfg.workspace = String::new();
+    }
+    cfg.normalize();
+    if let Err(e) = cfg.save() {
+        return server_error(e);
+    }
+    Json(json!({"ok": true, "workspaces": cfg.workspaces, "current": cfg.workspace})).into_response()
+}
 /// Merge a partial config update. `key` is only replaced when it is non-empty,
 /// so the masked echo coming back from the UI never clobbers the real secret.
 pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
@@ -130,6 +225,18 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                     cfg.thinking_level = val.as_u64().unwrap_or(2).min(3) as u32
                 }
                 "workspace" => cfg.workspace = val.as_str().unwrap_or("").to_string(),
+                // 整个工作区列表一次性替换（设置页的增删改用专用端点，
+                // 这里让 PATCH 也能整体写入，方便手工/脚本配置）。
+                "workspaces" => {
+                    if let Some(arr) = val.as_array() {
+                        cfg.workspaces = arr
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
                 // Same masking rule as provider keys: an echo containing the
                 // mask marker never overwrites the stored secret.
                 "searchKey" | "search_key" => {

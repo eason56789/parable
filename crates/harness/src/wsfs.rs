@@ -443,6 +443,144 @@ pub fn search(workspace: &Path, query: &str) -> Result<Vec<Match>, HarnessError>
     Ok(out)
 }
 
+/// One entry in an arbitrary-directory listing. `path` is the absolute path
+/// (with `/` separators), so a picker can navigate into it without a workspace
+/// prefix. Kept as a separate DTO from [`Entry`] to make the absolute-vs-relative
+/// contract explicit at the type level.
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowseEntry {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Common roots a workspace picker can start from (home plus mounted drives).
+/// Windows drive letters come from `dirs`-independent probing so a missing
+/// floppy/SD slot never shows up.
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowseRoots {
+    pub home: String,
+    pub roots: Vec<BrowseEntry>,
+}
+
+fn abs_display(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// List one level of an arbitrary directory, for the workspace picker.
+///
+/// Unlike [`tree`] this takes an absolute path rather than a workspace-relative
+/// one: picking a workspace happens *before* a workspace exists. Empty/`~`
+/// resolves to the user's home. Secret names stay hidden for the same reason as
+/// [`tree`] — the HTTP layer has no tool-permission gate.
+pub fn browse_roots() -> BrowseRoots {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let mut roots: Vec<BrowseEntry> = Vec::new();
+
+    roots.push(BrowseEntry {
+        path: abs_display(&home),
+        name: home
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| home.display().to_string()),
+        is_dir: true,
+        size: 0,
+    });
+
+    #[cfg(windows)]
+    {
+        // 25 is the last possible drive letter; probing is cheap and only runs
+        // when the picker opens.
+        for letter in b'A'..=b'Z' {
+            let root = PathBuf::from(format!("{}:\\", letter as char));
+            if root.exists() {
+                roots.push(BrowseEntry {
+                    path: abs_display(&root),
+                    name: format!("{}:", letter as char),
+                    is_dir: true,
+                    size: 0,
+                });
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let root = PathBuf::from("/");
+        if root.exists() {
+            roots.push(BrowseEntry {
+                path: abs_display(&root),
+                name: "/".to_string(),
+                is_dir: true,
+                size: 0,
+            });
+        }
+    }
+
+    BrowseRoots {
+        home: abs_display(&home),
+        roots,
+    }
+}
+
+/// List one level of an arbitrary absolute `path`. Returns the resolved
+/// absolute path alongside its entries so the picker can normalize what the
+/// user typed (e.g. `~` or a trailing slash).
+pub fn browse(path: &str) -> Result<(String, Vec<BrowseEntry>), HarnessError> {
+    let raw = path.trim();
+    let dir = if raw.is_empty() || raw == "~" {
+        dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        home.join(rest.replace('/', std::path::MAIN_SEPARATOR_STR))
+    } else {
+        PathBuf::from(raw)
+    };
+
+    let meta = std::fs::metadata(&dir).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            HarnessError::NotFound(dir.display().to_string())
+        } else {
+            HarnessError::Io(e)
+        }
+    })?;
+    if !meta.is_dir() {
+        return Err(HarnessError::Tool(format!(
+            "{} is not a directory",
+            dir.display()
+        )));
+    }
+
+    let mut out: Vec<BrowseEntry> = Vec::new();
+    for e in std::fs::read_dir(&dir)? {
+        let Ok(e) = e else { continue };
+        let name = e.file_name().to_string_lossy().to_string();
+        if is_secret_name(&name) || name.starts_with('.') {
+            continue;
+        }
+        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        out.push(BrowseEntry {
+            path: abs_display(&e.path()),
+            name,
+            is_dir,
+            size,
+        });
+    }
+    out.sort_by(|a, b| {
+        (!a.is_dir, a.name.to_lowercase(), a.name.clone()).cmp(&(
+            !b.is_dir,
+            b.name.to_lowercase(),
+            b.name.clone(),
+        ))
+    });
+    out.truncate(MAX_ENTRIES);
+    Ok((abs_display(&dir), out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +615,29 @@ mod tests {
         assert!(entries[0].is_dir);
         assert!(entries.iter().all(|e| e.name != ".secret"));
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn browse_lists_absolute_dirs_first_and_skips_hidden() {
+        let ws = tmp_ws("browse");
+        std::fs::write(ws.join(".secret"), "x").unwrap();
+        let (current, entries) = browse(&abs_display(&ws)).unwrap();
+        assert_eq!(current, abs_display(&ws));
+        assert_eq!(entries[0].name, "sub");
+        assert!(entries[0].is_dir);
+        assert!(entries.iter().all(|e| e.name != ".secret"));
+        assert!(entries.iter().all(|e| e.path.contains('/')));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn browse_empty_means_home_and_roots_include_home() {
+        let (current, _entries) = browse("").unwrap();
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(current, abs_display(&home));
+        let roots = browse_roots();
+        assert_eq!(roots.home, abs_display(&home));
+        assert!(roots.roots.iter().any(|r| r.path == abs_display(&home)));
     }
 
     #[test]
