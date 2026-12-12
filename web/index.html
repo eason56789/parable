@@ -798,6 +798,86 @@ body.has-bg #modal.open{background:var(--bg);backdrop-filter:none;-webkit-backdr
 .sr .ct.color input[type=color]{width:34px;height:26px;padding:0;border:.5px solid var(--line);
   border-radius:7px;background:var(--input);cursor:pointer;flex:none}
 .sr .ct .rv{flex:none;min-width:44px;text-align:right;font:12px var(--mono);color:var(--fg2)}
+/* 内置目录浏览器（#wsm）：原生系统对话框不可用时的兜底。
+   卡片材料与门禁弹窗同族，独立一套 open 状态规则。 */
+#wsm{position:fixed;inset:0;z-index:121;display:grid;place-items:center;padding:20px;
+  background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
+  opacity:0;pointer-events:none;
+  transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
+#wsm.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#wsm.open .wsmb{opacity:1;transform:none}
+#wsm .wsmb{width:min(520px,94vw);max-height:84vh;display:flex;flex-direction:column;padding:0;
+  background:var(--bg);border:.5px solid var(--line);border-radius:14px;
+  box-shadow:0 24px 64px rgba(0,0,0,.34);opacity:0;transform:translateY(10px) scale(.97);
+  transition:opacity calc(.26s * var(--animd)) ease,transform calc(.34s * var(--animd)) cubic-bezier(.16,.84,.3,1)}
+.wsm-hd{display:flex;align-items:center;gap:10px;padding:18px 20px 10px}
+.wsm-hd b{font:600 15.5px var(--sans);color:var(--fg)}
+.wsm-x{margin-left:auto;width:26px;height:26px;border:0;border-radius:7px;background:transparent;
+  color:var(--fg2);font-size:17px;line-height:1;cursor:pointer}
+.wsm-x:hover{background:var(--hov);color:var(--fg)}
+.wsm-body{padding:0 20px 4px;overflow:auto;min-height:0}
+.wsm-lbl{font:600 11.5px var(--sans);color:var(--fg2);margin:6px 0}
+.wsm-roots{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.wsm-roots button{border:.5px solid var(--line);background:var(--input);border-radius:8px;
+  padding:5px 10px;color:var(--fg2);font:12px var(--sans);cursor:pointer}
+.wsm-roots button:hover{border-color:var(--accent);color:var(--accent)}
+.wsm-nav{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.wsm-nav button{border:.5px solid var(--line);background:var(--input);border-radius:8px;
+  padding:4px 9px;color:var(--fg2);font:11.5px var(--sans);cursor:pointer}
+.wsm-nav button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.wsm-nav button:disabled{opacity:.45;cursor:default}
+.wsm-cur{font:11.5px var(--mono);color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsm-list{border:.5px solid var(--line);border-radius:10px;background:var(--input);
+  max-height:46vh;overflow:auto;padding:4px}
+.wsm-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 10px;
+  border:0;border-radius:7px;background:transparent;color:var(--fg);font:12.5px var(--sans);cursor:pointer}
+.wsm-row:hover{background:var(--hov)}
+.wsm-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsm-empty{padding:22px 10px;text-align:center;color:var(--fg2);font-size:12.5px}
+.wsm-ft{display:flex;align-items:center;gap:8px;justify-content:flex-end;
+  padding:12px 20px 16px;border-top:.5px solid var(--line);margin-top:10px}
+.wsm-ft .wsm-sel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:11.5px var(--mono);color:var(--fg2)}
+.wsm-ft .btn{min-width:84px;justify-content:center}
+
+/* 开会话前的工作区门禁弹窗（#wsg）：三选一——选工作区 / 不在项目中 / 取消。
+   遮罩与卡片沿用 #cfm 的材料，但独立一套 open 状态规则（#cfm.open 只管
+   确认框自己）。 */
+#wsg{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;
+  background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
+  opacity:0;pointer-events:none;
+  transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
+#wsg.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#wsg.open .cfmb{opacity:1;transform:none}
+#wsg .cfmb{width:min(460px,92vw)}
+#wsg .cfma{flex-wrap:wrap}
+/* 工作区栏目（设置 → 工作区）：多工作区的列表 + 系统文件夹选择入口。
+   行用等宽字体显示完整路径（长路径省略中段，完整路径进 title）。 */
+.wspg{padding:2px 0 8px}
+.wssec{margin-bottom:18px}
+.wssech{display:flex;flex-direction:column;gap:3px;margin-bottom:12px}
+.wssech b{font:600 13.5px var(--sans);color:var(--fg)}
+.wssech span{font:12px var(--sans);color:var(--fg2);line-height:1.55}
+.wsadds{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wsadds .btn{flex:none}
+.wsaddh{font:11.5px var(--sans);color:var(--fg2);line-height:1.5}
+.wsrow{display:flex;align-items:center;gap:10px;padding:9px 12px;margin-bottom:6px;
+  border:.5px solid var(--line);border-radius:11px;background:var(--input)}
+.wsrow.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--input))}
+.wsrow .wsmeta{flex:1;min-width:0}
+.wsrow .wsname{font:500 13px var(--sans);color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsrow .wspath{font:11.5px var(--mono);color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.wsrow .btn{flex:none}
+.wsrow .wstag{flex:none;font:11.5px var(--sans);color:var(--accent);padding:4px 9px;
+  border:.5px solid var(--accent);border-radius:999px}
+.wsnone{display:flex;align-items:center;gap:10px;padding:9px 12px;margin-top:10px;cursor:pointer;
+  border:.5px solid var(--line);border-radius:11px;background:var(--input)}
+.wsnone:hover{border-color:var(--accent)}
+.wsnone.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--input))}
+.wsnone .wsname{font:500 13px var(--sans);color:var(--fg)}
+.wsnone .wsdesc{font:11.5px var(--sans);color:var(--fg2);margin-top:2px}
+.wsempty{padding:26px 12px;text-align:center;color:var(--fg2);font-size:12.5px;
+  border:.5px dashed var(--line);border-radius:11px}
 /* 权限规则编辑 */
 .rsec{margin-bottom:16px}
 .rsec>b{display:block;font:500 13px var(--sans);color:var(--fg2);margin-bottom:8px}
@@ -2719,6 +2799,31 @@ body.r2-ws-drag #r2-ws{transition:none}
   <div class="cfmt"></div>
   <div class="cfma"><button class="btn ghost" data-cf="0"></button><button class="btn danger" data-cf="1"></button></div>
 </div></div>
+<!-- 内置目录浏览器：服务端弹不了系统文件夹对话框时的兜底（浏览器直连）。
+     系统对话框可用时前端根本不会用到这个。 -->
+<div id="wsm" role="dialog" aria-modal="true"><div class="wsmb">
+  <div class="wsm-hd"><b></b><button type="button" class="wsm-x" aria-label="Close">×</button></div>
+  <div class="wsm-body">
+    <div class="wsm-lbl"></div>
+    <div class="wsm-roots"></div>
+    <div class="wsm-nav"><button type="button" class="wsm-up"></button><span class="wsm-cur"></span></div>
+    <div class="wsm-list"></div>
+  </div>
+  <div class="wsm-ft"><span class="wsm-sel"></span>
+    <button type="button" class="btn ghost wsm-cancel"></button>
+    <button type="button" class="btn wsm-choose"></button>
+  </div>
+</div></div>
+<!-- 开会话前的工作区门禁：必须先选工作区，或明确选「不在项目中」。
+     卡片材料沿用 .cfmb 风格。 -->
+<div id="wsg"><div class="cfmb">
+  <div class="cfmt" id="wsg-msg"></div>
+  <div class="cfma">
+    <button class="btn ghost" data-wsg="cancel"></button>
+    <button class="btn" data-wsg="none"></button>
+    <button class="btn" data-wsg="pick"></button>
+  </div>
+</div></div>
 <!-- 自动化任务弹窗（新建/编辑共用）：卡片样式与动效沿用 .cfmb -->
 <div id="aum"><div class="cfmb aumb">
   <div class="aum-hd"><b id="aum-title"></b><button type="button" class="aum-x" id="aum-x" aria-label="Close">×</button></div>
@@ -2993,7 +3098,7 @@ const L = {
     bg_fail:'图片读取失败，请换一张试试', bg_big:'图片较大，已压缩存储',
     bgSolid:'纯色背景', bgSolidH:'选择应用背景色（无图片底图时生效）', bgSolidPick:'选择颜色',
     bgOpacity:'透明度', bgBlur:'模糊', bgBright:'亮度', bgZoom:'缩放', bgX:'裁剪横向位置', bgY:'裁剪纵向位置',
-    s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于',
+    s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于', s_ws:'工作区',
     s_mem:'记忆', s_sk:'技能', s_bh:'Agent 行为', s_net:'网络与隐私', s_d:'数据', s_arch:'归档对话',
     s_mcp:'MCP 服务器', s_hk:'钩子', s_ab:'关于',
     cmpEn:'上下文自动压缩', cmpEnH:'上下文将满时自动把较早历史交给模型做结构化摘要（关闭后超限的轮次直接报错）',
@@ -3067,6 +3172,23 @@ const L = {
     sk_er_desc:'请填写描述', sk_created:'已创建', sk_saved:'已保存', sk_deleted:'已删除',
     sk_del_n:'确定删除技能 “{n}”？', sk_enabled:'启用',
     rulesT:'权限规则', rulesH:'命中允许规则就放行，命中拒绝规则就拒绝；规则优先于上面的权限模式。',
+    wsT:'工作区', wsH:'Parable 读写文件的根目录。开始新对话前必须选定工作区，或明确选择「不在项目中」。',
+    wsPick:'选择工作区', wsChange:'更改', wsNone:'不在项目中', wsNoneOn:'已选择：不在项目中工作',
+    wsCur:'当前工作区', wsEmpty:'尚未选择工作区（将回退到服务启动目录）',
+    wsGate:'开始对话前请先选择工作区，或选择「不在项目中工作」。',
+    wsTitle:'选择工作区', wsRoots:'快捷入口', wsUp:'上级目录', wsChoose:'选择此目录',
+    // 工作区栏目（v2）：多工作区的增删切换。
+    wsListT:'我的工作区', wsListH:'Parable 读写文件的根目录。可以添加多个目录，随时切换当前使用的那个。',
+    wsAdd:'添加工作区', wsAddPick:'用系统对话框选择文件夹', wsAddPickH:'打开系统自带的文件夹选择窗口，可以新建文件夹。',
+    wsCur2:'正在使用', wsSetCur:'设为当前', wsRemove:'移除', wsRemoveConfirm:'从列表里移除这个工作区？',
+    wsNoneBtn:'不在项目中工作', wsNoneBtnH:'不绑定任何目录，Parable 回退到服务启动目录工作。',
+    wsEmptyList:'还没有添加工作区。点上面的按钮选一个文件夹开始。',
+    wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
+    wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
+    wsTitle2:'选择工作区', wsCancel2:'取消',
+    wsRootsLbl:'快捷入口', wsUpBtn:'上级目录', wsLoading2:'正在读取目录…', wsErr2:'读取目录失败', wsNoDirs2:'此目录没有子文件夹',
+    wsCancel:'取消', wsLoading:'正在读取目录…', wsErr:'读取目录失败', wsNoDirs:'此目录没有子文件夹',
+    wsSaved:'工作区已更新', wsNoProjSet:'已设为不在项目中工作', wsPathPh:'输入或粘贴绝对路径', wsGo:'前往',
     ug_title:'使用统计', ug_desc:'Parable 的 Token 用量、活跃天数与模型分布。',
     ug_tools:'工具调用', ug_tools_none:'所选范围内没有工具调用。',
     ug_tools_n:'共 {n} 次调用', ug_tools_err:'错误率 {r}',
@@ -3359,7 +3481,7 @@ const L = {
     bg_big:'Large image — stored compressed',
     bgSolid:'Solid background', bgSolidH:'Pick an app background color (used when no wallpaper image is set)', bgSolidPick:'Choose color',
     bgOpacity:'Opacity', bgBlur:'Blur', bgBright:'Brightness', bgZoom:'Zoom', bgX:'Crop horizontal', bgY:'Crop vertical',
-    s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About',
+    s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About', s_ws:'Workspaces',
     s_mem:'Memory', s_sk:'Skills', s_bh:'Agent behavior', s_net:'Network & privacy', s_d:'Data', s_arch:'Archived chats',
     s_mcp:'MCP servers', s_hk:'Hooks', s_ab:'About',
     cmpEn:'Auto compaction', cmpEnH:'Summarise older history into the model when the context nears its limit (off = over-limit turns fail loudly)',
@@ -3433,6 +3555,23 @@ const L = {
     sk_er_desc:'Please fill in a description', sk_created:'Created', sk_saved:'Saved', sk_deleted:'Deleted',
     sk_del_n:'Delete skill “{n}”?', sk_enabled:'Enabled',
     rulesT:'Permission rules', rulesH:'A matching allow rule wins, a matching deny rule wins; rules override the permission mode above.',
+    wsT:'Workspace', wsH:'The root directory Parable reads and writes. Pick a workspace or explicitly choose "Not in a project" before starting a chat.',
+    wsPick:'Choose workspace', wsChange:'Change', wsNone:'Not in a project', wsNoneOn:'Set: working outside a project',
+    wsCur:'Current workspace', wsEmpty:'No workspace selected (falls back to the service start directory)',
+    wsGate:'Choose a workspace or select "Not in a project" before starting a chat.',
+    wsTitle:'Choose workspace', wsRoots:'Shortcuts', wsUp:'Parent folder', wsChoose:'Choose this folder',
+    // Workspaces section (v2): add / switch / remove among several workspaces.
+    wsListT:'My workspaces', wsListH:'The root directory Parable reads and writes. Add several folders and switch between them at any time.',
+    wsAdd:'Add workspace', wsAddPick:'Pick a folder with the system dialog', wsAddPickH:'Opens the system folder picker, where you can also create new folders.',
+    wsCur2:'In use', wsSetCur:'Use this one', wsRemove:'Remove', wsRemoveConfirm:'Remove this workspace from the list?',
+    wsNoneBtn:'Work outside a project', wsNoneBtnH:'Bind no directory; Parable falls back to the service start directory.',
+    wsEmptyList:'No workspaces yet. Pick a folder with the button above.',
+    wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
+    wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
+    wsTitle2:'Choose workspace', wsCancel2:'Cancel',
+    wsRootsLbl:'Shortcuts', wsUpBtn:'Parent folder', wsLoading2:'Loading directories…', wsErr2:'Failed to load directory', wsNoDirs2:'No subfolders here',
+    wsCancel:'Cancel', wsLoading:'Loading directories…', wsErr:'Failed to load directory', wsNoDirs:'No subfolders here',
+    wsSaved:'Workspace updated', wsNoProjSet:'Working outside a project', wsPathPh:'Type or paste an absolute path', wsGo:'Go',
     ug_title:'Usage', ug_desc:'Token usage, active days and model breakdown in Parable.',
     ug_tools:"Tool calls", ug_tools_none:"No tool calls in this range.",
     ug_tools_n:"{n} calls total", ug_tools_err:"error rate {r}",
@@ -9339,6 +9478,18 @@ async function run(q) {
   }
   if (ATTS.some(a => a.loading)) { toast(t('att_uploading')); return; }
 
+  // 开会话前门禁（DESKTOP UI）：只对「新建 / 无 session_id 的首发」生效。
+  // 已有会话续聊（conv.id / mySid 非空）不受阻拦。
+  const isNewTurn = !conv || !conv.id;
+  if (isNewTurn && !(await wsGate())) {
+    // 门禁拦下时把草稿还回输入框，用户选完工作区后不必重打第一条消息。
+    ta.value = q;
+    fit();
+    sync();
+    toast(t('wsGate'));
+    return;
+  }
+
   // 编辑用户消息时只在本地藏起尾部；真正 DELETE 放到发送这一刻。删除失败
   // 就把节点和草稿都还回去，历史不会因为“点了编辑又取消”而永久截断。
   if (pendingEdit) {
@@ -13830,10 +13981,12 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'net', 'a', 'bg', 'n', 'm', 'p', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
-  { k: 's_base', tabs: ['g', 's', 'net'] },
+  // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
+  // 「怎么想」（思考强度）不是一回事，挤在 Agent 能力里会互相干扰。
+  { k: 's_base', tabs: ['g', 's', 'net', 'ws'] },
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
@@ -13981,6 +14134,7 @@ const TAB_KW = {
   a:'主题 深色 浅色 字体 字号 宽度 强调色 配色 侧栏 theme font size width accent',
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
   p:'权限 文件 工具 命令 规则 允许 禁止 permission mode 接管 电脑 desktop takeover 鼠标 键盘',
+  ws:'工作区 目录 文件夹 项目 切换 添加 workspace directory folder project switch add',
   n:'动画 流式 速度 模糊 animation stream blur',
   bg:'背景 底图 壁纸 图片 模糊 亮度 透明度 缩放 wallpaper background image blur brightness opacity',
   net:'网络 代理 proxy http https 证书',
@@ -14169,6 +14323,8 @@ function panel() {
   if (tab === 'sk') { renderSkillsPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
+  // 工作区栏目自绘：多工作区列表 + 系统文件夹选择框，通用行渲染表达不了。
+  if (tab === 'ws') { renderWorkspacePage(p); return; }
   // 提示词页与注入页自绘：需要变量胶囊、全屏编辑、CRUD 列表，
   // 通用 SC 行渲染表达不了。
   if (tab === 'sp') { $('#card').classList.add('wide'); renderPromptPage(p); return; }
@@ -17372,6 +17528,13 @@ async function restorePending() {
 async function loadServerStatus() {
   try {
     const r = await api('/status');
+    // 同步工作区（DESKTOP UI 门禁 / 选择器），与 r2StatusRoot 走同一权威来源。
+    WS.workspace = r.workspace || '';
+    WS.ready = true;
+    if (r.workspace && WS.explicitNone) wsNone(false);
+    // 工作区列表另拉一次：/api/status 只给当前项，列表要走 /api/workspaces。
+    wsRefresh();
+    wsPaint();
     let dirty = false;
     if (r.model && r.model !== S.model) { S.model = r.model; dirty = true; }
     if (r.permissionMode && r.permissionMode !== S.perm) { S.perm = r.permissionMode; dirty = true; }
@@ -20455,17 +20618,398 @@ function r2CloseAll() {
   r2ApplyBody();
 }
 
+/* ==================================================================
+   工作区栏目 + 开会话前门禁（DESKTOP UI）
+   ------------------------------------------------------------------
+   WS.workspaces 是用户添加的工作区列表，WS.workspace 是当前生效的那个
+   （空串 = 「不在项目中」，Agent 回退到进程 cwd）。两者都来自服务端
+   /api/workspaces —— 服务端是唯一所有者，前端不自己猜。
+   添加工作区走系统原生的文件夹选择框（/api/fs/pick-folder）：那是用户
+   熟悉的东西，有地址栏、搜索框，还能在里面新建文件夹。
+   门禁只拦「新建会话 / 无 session_id 的首发」，已有会话续聊不受影响。
+   ================================================================== */
+const WS_NONE_KEY = 'parable.ws.none';
+const WS = {
+  workspace: '',
+  workspaces: [],
+  ready: false,
+  explicitNone: localStorage.getItem(WS_NONE_KEY) === '1',
+  // 系统文件夹对话框是否可用：null = 还没探测
+  systemPicker: null
+};
+
+/** 「不在项目中」只写本地标记，不写 config：它只影响前端门禁，
+ *  服务端仍按自己的 fallback 走。 */
+function wsNone(on) {
+  WS.explicitNone = !!on;
+  try { on ? localStorage.setItem(WS_NONE_KEY, '1') : localStorage.removeItem(WS_NONE_KEY); } catch (e) {}
+}
+
+/** 把工作区同步进左栏显示与文件树。 */
+function wsApplyCurrent(path) {
+  WS.workspace = path || '';
+  WS.ready = true;
+  if (WS.workspace && WS.explicitNone) wsNone(false);
+  if (WS.workspace) {
+    R2.root = WS.workspace;
+    const el = $('#r2-ws-root');
+    if (el) { el.textContent = r2ShortPath(WS.workspace); el.title = WS.workspace + '\n点击复制完整路径'; }
+    if (R2.treeCache && R2.treeCache.clear) R2.treeCache.clear();
+    if (R2.expanded && R2.expanded.clear) R2.expanded.clear();
+    r2WsLoad(''); r2GitLoad(); r2LoadEnv();
+  }
+  wsPaint();
+}
+
+/** 从服务端拉工作区列表与当前项。 */
+async function wsRefresh() {
+  try {
+    const r = await api('/workspaces');
+    WS.workspaces = Array.isArray(r && r.workspaces) ? r.workspaces : [];
+    wsApplyCurrent((r && r.current) || '');
+  } catch (e) {
+    WS.ready = true;
+  }
+  wsPaint();
+}
+
+/** 已选工作区且非「不在项目中」才放行。 */
+function wsHasWorkspace() {
+  return !!(WS.workspace || WS.explicitNone);
+}
+
+/**
+ * 门禁：没有工作区、用户也没说「不在项目中」时，先让他选一个。
+ *
+ * 用系统文件夹选择框：直接一步到位，不需要用户在 Parable 自己的目录
+ * 浏览器里一层层点。选完就登记并设为当前，然后放行。
+ */
+async function wsGate() {
+  // 每次门禁都重新拉一次：服务端 config.toml 可能被外部进程（桌面壳 /
+  // 另一个标签页）改过，只用初始化时的缓存会把用户挡在门外。
+  await wsRefresh();
+  if (wsHasWorkspace()) return true;
+  const choice = await wsGateDialog();
+  if (choice === 'none') {
+    // 明确选择「不在项目中」：激活项置空，Agent 回退到服务启动目录。
+    await wsSelect('');
+    wsNone(true);
+    return true;
+  }
+  if (choice !== 'pick') return false;
+  const picked = await wsPickSystem();
+  if (!picked) return false;
+  await wsAdd(picked);
+  return wsHasWorkspace();
+}
+
+/**
+ * 开会话前的工作区门禁：三选一。
+ *   'pick'   —— 选一个目录当工作区
+ *   'none'   —— 明确在项目之外工作
+ *   'cancel' —— 先不开始这次对话
+ */
+function wsGateDialog() {
+  const wrap = $('#wsg');
+  if (!wrap) return Promise.resolve('cancel');
+  const box = wrap.querySelector('.cfmb');
+  box.querySelector('#wsg-msg').textContent = t('wsGate');
+  const pickBtn = box.querySelector('[data-wsg="pick"]');
+  const noneBtn = box.querySelector('[data-wsg="none"]');
+  const cancelBtn = box.querySelector('[data-wsg="cancel"]');
+  pickBtn.textContent = t('wsAddPick');
+  noneBtn.textContent = t('wsNoneBtn');
+  cancelBtn.textContent = t('wsCancel2');
+
+  return new Promise(resolve => {
+    let done = false;
+    const prevFocus = document.activeElement;
+    const finish = v => {
+      if (done) return;
+      done = true;
+      wrap.classList.remove('open');
+      document.body.classList.remove('modal-open');
+      document.removeEventListener('keydown', onKey, true);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      resolve(v);
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish('cancel'); }
+    };
+    pickBtn.onclick = () => finish('pick');
+    noneBtn.onclick = () => finish('none');
+    cancelBtn.onclick = () => finish('cancel');
+    wrap.onclick = e => { if (e.target === wrap) finish('cancel'); };
+    document.addEventListener('keydown', onKey, true);
+    document.body.classList.add('modal-open');
+    wrap.classList.add('open');
+    setTimeout(() => pickBtn.focus(), 40);
+  });
+}
+
+/** 服务端能不能弹原生文件夹对话框（桌面壳里可以，浏览器直连不行）。 */
+async function wsSystemPickerAvailable() {
+  if (WS.systemPicker !== null) return WS.systemPicker;
+  try {
+    const r = await api('/fs/pick-folder/available');
+    WS.systemPicker = !!(r && r.available);
+  } catch (e) {
+    WS.systemPicker = false;
+  }
+  return WS.systemPicker;
+}
+
+/**
+ * 选一个目录。
+ *
+ * 有原生对话框就用系统的——那是用户熟悉的东西，有地址栏、搜索框，还能在
+ * 对话框里新建文件夹。没有（浏览器直连服务）就退回内置的目录浏览器，
+ * 按需浏览各层目录。
+ */
+async function wsPickSystem() {
+  if (await wsSystemPickerAvailable()) {
+    try {
+      const r = await api('/fs/pick-folder', { method: 'POST' });
+      return (r && r.path) || null;
+    } catch (e) {
+      toast(t('wsPickFail'));
+      return null;
+    }
+  }
+  return await wsPickBuiltin();
+}
+
+/**
+ * 内置目录浏览器（没有系统对话框时的兜底）。
+ *
+ * 列出根目录快捷入口与当前层子目录，进入子目录后可确认当前目录本身。
+ * 目录优先、只列目录——这里只解决「挑一个文件夹」。
+ */
+function wsPickBuiltin() {
+  return new Promise(resolve => {
+    const wrap = $('#wsm');
+    if (!wrap) return resolve(null);
+    const list = wrap.querySelector('.wsm-list');
+    const cur = wrap.querySelector('.wsm-cur');
+    const up = wrap.querySelector('.wsm-up');
+    const rootsBox = wrap.querySelector('.wsm-roots');
+    const chosen = wrap.querySelector('.wsm-sel');
+    let done = false;
+    let current = '';
+
+    const finish = v => {
+      if (done) return;
+      done = true;
+      wrap.classList.remove('open');
+      document.body.classList.remove('modal-open');
+      document.removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
+
+    const load = async path => {
+      list.innerHTML = '<div class="wsm-empty">' + esc(t('wsLoading2')) + '</div>';
+      try {
+        const r = await api('/fs/browse' + (path ? '?path=' + encodeURIComponent(path) : ''));
+        current = (r && r.current) || path || '';
+        const dirs = ((r && r.entries) || []).filter(e => e && e.is_dir);
+        cur.textContent = current;
+        chosen.textContent = current;
+        up.disabled = !current;
+        list.innerHTML = (current
+          ? '<button type="button" class="wsm-row" data-ws-self="1"><span class="nm">' + esc(t('wsCur')) + ' · ' + esc(current) + '</span></button>'
+          : '') + (dirs.length ? dirs.map((e, i) =>
+              '<button type="button" class="wsm-row" data-ws-dir="' + i + '"><span class="nm">' + esc(e.name) + '</span></button>'
+            ).join('') : '<div class="wsm-empty">' + esc(t('wsNoDirs2')) + '</div>');
+        list.querySelectorAll('[data-ws-dir]').forEach(b => {
+          b.onclick = () => load(dirs[+b.dataset.wsDir].path);
+        });
+      } catch (e) {
+        list.innerHTML = '<div class="wsm-empty">' + esc(t('wsErr2')) + '</div>';
+      }
+    };
+
+    wrap.querySelector('.wsm-hd b').textContent = t('wsTitle2');
+    wrap.querySelector('.wsm-lbl').textContent = t('wsRootsLbl');
+    up.textContent = '↑ ' + t('wsUpBtn');
+    wrap.querySelector('.wsm-cancel').textContent = t('wsCancel2');
+    wrap.querySelector('.wsm-choose').textContent = t('wsChoose');
+    up.onclick = () => {
+      // 上级目录：截到最后一个斜杠。服务端返回的路径统一是正斜杠，
+      // 这里也只按正斜杠切，避免正则里出现反斜杠转义。
+      const p = current.replace(/\/+$/, '');
+      const i = p.lastIndexOf('/');
+      if (i > 0) load(p.slice(0, i));
+    };
+    wrap.querySelector('.wsm-choose').onclick = () => finish(current || null);
+    wrap.querySelector('.wsm-cancel').onclick = () => finish(null);
+    wrap.querySelector('.wsm-x').onclick = () => finish(null);
+    wrap.onclick = e => { if (e.target === wrap) finish(null); };
+    document.addEventListener('keydown', onKey, true);
+    document.body.classList.add('modal-open');
+    wrap.classList.add('open');
+
+    api('/fs/browse/roots').then(r => {
+      const roots = (r && r.roots && r.roots.roots) || [];
+      const home = (r && r.roots && r.roots.home) || '';
+      const items = [];
+      if (home) items.push({ path: home, name: S.lang === 'zh' ? '主目录' : 'Home' });
+      roots.forEach(x => { if (x && x.path) items.push({ path: x.path, name: x.name || x.path }); });
+      rootsBox.innerHTML = items.map((it, i) =>
+        '<button type="button" data-ws-root="' + i + '">' + esc(it.name) + '</button>').join('');
+      rootsBox.querySelectorAll('[data-ws-root]').forEach(b => {
+        b.onclick = () => load(items[+b.dataset.wsRoot].path);
+      });
+    }).catch(() => {});
+    load('');
+  });
+}
+
+/** 登记一个工作区并设为当前。 */
+async function wsAdd(path) {
+  try {
+    const r = await api('/workspaces/add', { method: 'POST', body: { path } });
+    WS.workspaces = Array.isArray(r && r.workspaces) ? r.workspaces : WS.workspaces;
+    wsApplyCurrent((r && r.current) || path);
+    toast(t('wsAdded'));
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+}
+
+/** 切换当前工作区。 */
+async function wsSelect(path) {
+  try {
+    const r = await api('/workspaces/select', { method: 'POST', body: { path } });
+    WS.workspaces = Array.isArray(r && r.workspaces) ? r.workspaces : WS.workspaces;
+    wsApplyCurrent((r && r.current) || '');
+    toast(t('wsSwitched'));
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+}
+
+/** 从列表移除一个工作区。 */
+async function wsRemove(path) {
+  if (!(await confirmBox(t('wsRemoveConfirm'), { danger: true }))) return false;
+  try {
+    const r = await api('/workspaces/remove', { method: 'POST', body: { path } });
+    WS.workspaces = Array.isArray(r && r.workspaces) ? r.workspaces : WS.workspaces;
+    const cur = (r && r.current) || '';
+    wsApplyCurrent(cur);
+    if (!cur) toast(t('wsRemovedCur'));
+    else toast(t('wsRemoved'));
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+}
+
+/* ---------- 设置页「工作区」栏目 ---------- */
+
+/** 重绘设置页的工作区栏目（可能不在前台，也可能刚被切换过）。 */
+function wsPaint() {
+  const host = document.getElementById('ws-list');
+  if (!host) return;
+  const cur = WS.workspace || '';
+  const items = WS.workspaces.map(w => {
+    const isCur = w.toLowerCase() === cur.toLowerCase();
+    return '<div class="wsrow' + (isCur ? ' on' : '') + '">' +
+      '<div class="wsmeta"><div class="wsname" title="' + esc(w) + '">' + esc(w.split(/[\\/]/).filter(Boolean).pop() || w) + '</div>' +
+      '<div class="wspath" title="' + esc(w) + '">' + esc(w) + '</div></div>' +
+      (isCur
+        ? '<span class="wstag">' + esc(t('wsCur2')) + '</span>'
+        : '<button class="btn ghost" data-ws-cur="' + esc(w) + '">' + esc(t('wsSetCur')) + '</button>') +
+      '<button class="btn ghost" data-ws-del="' + esc(w) + '">' + esc(t('wsRemove')) + '</button>' +
+      '</div>';
+  }).join('');
+  host.innerHTML = items || '<div class="wsempty">' + esc(t('wsEmptyList')) + '</div>';
+
+  const none = document.getElementById('ws-none');
+  if (none) {
+    const isNone = !cur;
+    none.classList.toggle('on', isNone);
+    none.querySelector('.wsdesc').textContent = isNone ? t('wsNoneOn') : t('wsNoneBtnH');
+  }
+}
+
+/** 渲染「工作区」栏目。 */
+function renderWorkspacePage(host) {
+  host.innerHTML =
+    '<div class="wspg">' +
+      '<div class="wssec"><div class="wssech"><b>' + esc(t('wsListT')) + '</b><span>' + esc(t('wsListH')) + '</span></div>' +
+      '<div class="wsadds">' +
+        '<button class="btn" id="ws-pick">' + esc(t('wsAddPick')) + '</button>' +
+        '<span class="wsaddh">' + esc(t('wsAddPickH')) + '</span>' +
+      '</div></div>' +
+      '<div id="ws-list"></div>' +
+      '<div class="wsnone' + (WS.workspace ? '' : ' on') + '" id="ws-none">' +
+        '<div class="wsmeta"><div class="wsname">' + esc(t('wsNoneBtn')) + '</div>' +
+        '<div class="wsdesc">' + esc(WS.workspace ? t('wsNoneBtnH') : t('wsNoneOn')) + '</div></div>' +
+      '</div>' +
+    '</div>';
+
+  const pick = host.querySelector('#ws-pick');
+  if (pick) {
+    pick.onclick = async () => {
+      const p = await wsPickSystem();
+      if (p) await wsAdd(p);
+      wsPaint();
+    };
+  }
+
+  const none = host.querySelector('#ws-none');
+  if (none) {
+    none.onclick = async () => {
+      // 「不在项目中」= 激活项置空，服务端仍按 fallback 走。
+      await wsSelect('');
+      wsNone(true);
+      wsPaint();
+    };
+  }
+
+  host.onclick = async e => {
+    const cur = e.target.closest('[data-ws-cur]');
+    if (cur) {
+      await wsSelect(cur.dataset.wsCur);
+      wsPaint();
+      return;
+    }
+    const del = e.target.closest('[data-ws-del]');
+    if (del) {
+      await wsRemove(del.dataset.wsDel);
+      wsPaint();
+    }
+  };
+
+  wsPaint();
+  // 列表是异步的（服务端是唯一所有者）：进栏目时拉一次，回来再重绘。
+  // 不等它的话首屏会是一张空列表，用户以为没工作区。
+  wsRefresh().then(() => wsPaint());
+}
+
 /* ---------- 左：工作区文件树 ---------- */
 async function r2StatusRoot() {
   try {
     const r = await api('/status');
+    // 工作区状态同时喂给选择器与门禁（DESKTOP UI）；/api/status 是权威来源。
+    WS.workspace = r.workspace || '';
+    WS.ready = true;
     if (r.workspace) {
       R2.root = r.workspace;
       const el = $('#r2-ws-root');
       if (el) { el.textContent = r2ShortPath(r.workspace); el.title = r.workspace + '\n点击复制完整路径'; }
+      // 服务端已有工作区时清掉「不在项目中」的临时标记。
+      if (WS.explicitNone) wsNone(false);
       // env 面板若已在 /status 之前展开，回退工作区路径需要随 root 回填重绘一次。
       if (!R2.env) r2PaintEnv(null);
     }
+    wsPaint();
   } catch (e) { /* 保持 — */ }
 }
 
