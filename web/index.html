@@ -680,6 +680,8 @@ textarea::placeholder{color:var(--fg2)}
 #mm{position:fixed;left:auto;right:auto;bottom:auto;min-width:0;transform-origin:bottom right;z-index:70}
 .send{width:32px;height:32px;border-radius:8px;border:0;background:var(--accent-strong);color:#fff;display:grid;place-items:center;cursor:pointer;margin-left:4px;transition:opacity calc(.3s * var(--animd)),transform calc(.3s * var(--animd)),filter calc(.2s * var(--animd))}
 .send svg{width:18px;height:18px}.send:disabled{opacity:.35;cursor:default}
+/* 已按停止、等服务端收尾：按钮退成暗态，点击已生效这件事必须一眼可见 */
+.send.stopping{opacity:.42;cursor:progress}
 .send:not(:disabled):hover{filter:brightness(1.05)}.send:not(:disabled):active{transform:scale(.9)}
 .chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;max-height:90px;margin-top:18px;overflow:hidden;transition:max-height calc(.7s * var(--animd)),opacity calc(.45s * var(--animd)),margin calc(.7s * var(--animd))}
 .chips button{background:none;border:.5px solid var(--line);color:var(--fg2);border-radius:10px;padding:7px 14px;cursor:pointer;transition:background-color calc(.25s * var(--animd)),color calc(.25s * var(--animd)),transform calc(.3s * var(--animd))}
@@ -9303,6 +9305,8 @@ function dispatch(ev) {
       break;
 
     case 'reasoning.delta':
+      // 已按下停止：后续增量一律丢弃（等 turn.end 用存储校正正文）
+      if (sig && sig.mute) break;
       // 思考强度设为「关闭」时，供应商仍会吐 reasoning_content；直接丢弃，
       // 不要造出一个既点不开又没内容的思考块。
       if (S.lvl === 0) { hideRetryLine(); break; }
@@ -9311,6 +9315,9 @@ function dispatch(ev) {
       break;
 
     case 'text.delta':
+      // 已按下停止：正文增量就地丢弃。列表/表格/代码块走整块重渲，不认
+      // sig.stop，只靠打字机停笔挡不住，必须在这里断掉。
+      if (sig && sig.mute) break;
       // 正文开始 = 思考结束。这里必须把开着的思考块收尾，否则它的头部会
       // 一直显示「思考中…」，直到 turn.end 才有机会收——而 turn.end 可能
       // 因为断线根本收不到（这就是「回答结束还显示在思考中」的来源之一）。
@@ -9555,8 +9562,11 @@ function dispatch(ev) {
         // 而 error 事件已经把真实错误写进气泡（一条带 ⚠ 的红色段落）时，
         // 这里仍会再追加一句「模型没有返回内容」——用户看到的是自相矛盾的
         // 两句，且后一句把真正的错误原因盖住。所以额外排除已含错误提示的行。
+        // 用户主动打断的那一轮不该被当成「上游异常」：自己在 0.05s 内掐掉的
+        // 回答当然可能一个字都没吐出来，这时候再补一句「模型没有返回内容」
+        // 属于误判，还盖住了「已停止」这件事本身。
         const abEmpty = curA.querySelector('.ab');
-        if (abEmpty && !turnSawError && !abEmpty.textContent.trim() && !abEmpty.querySelector('.ec,.th')) {
+        if (abEmpty && !turnSawError && !(sig && sig.mute) && !abEmpty.textContent.trim() && !abEmpty.querySelector('.ec,.th')) {
           const p = document.createElement('p');
           p.style.opacity = '.55';
           p.textContent = S.lang === 'zh'
@@ -9754,11 +9764,16 @@ document.addEventListener('click', e => {
    ================================================================== */
 function sync() {
   const has = !!(ta.value.trim() || ATTS.length);
+  // 已按下停止、但服务端还没回 turn.end：按钮先退成「停止中」的暗态，
+  // 让人一眼看到点击生效了，而不是傻等一轮往返。
+  const stopping = !!(busy && sig && sig.mute);
   const stop = !!(busy && !has);
   sd.innerHTML = ic(stop ? 'stop' : 'send');
+  sd.classList.toggle('stopping', stopping);
   // 附件还在上传时也禁用发送（上传失败的会被移出列表）
   sd.disabled = (!stop && !has) || ATTS.some(a => a.loading);
-  sd.title = stop ? (S.lang === 'zh' ? '终止本轮' : 'Stop this turn')
+  sd.title = stopping ? (S.lang === 'zh' ? '正在停止…' : 'Stopping…')
+    : stop ? (S.lang === 'zh' ? '终止本轮' : 'Stop this turn')
     : (S.lang === 'zh' ? '发送' : 'Send');
 }
 
@@ -10157,12 +10172,28 @@ async function refreshGoalBadge() {
 
 /** Stop the in-flight turn; first-message turns defer until the session id exists. */
 function stopTurn() {
-  if (sig) sig.stop = true;
-  // 立刻收回运行态走光与「正在运行」标签，不等 abort 往返；否则用户按下
-  // 停止后，正在执行的那条命令还在扫光，看着像没打断成功。
-  if (curA) tgSettle(curA);
+  // 停止是纯本地动作，一按就必须见效：
+  //  - mute：之后到达的正文/思考增量直接丢弃，不再进缓冲、不再重渲块
+  //  - stop：逐字打字机当场停笔
+  //  - dropText：已经合进队列、还没吐到屏幕上的字符一并扔掉
+  //  - 计时条与工具卡当场定格，不等 /interrupt 往返
+  // 以前只置 stop，列表/表格/代码块走的是「整块重渲」路径，不看 stop，
+  // 于是按下停止后画面还会继续跳字，看起来像没停住。
+  if (sig) { sig.stop = true; sig.mute = true; }
+  dropText();
+  freezeStream();
+  if (curA) stopSpin(curA, wkStart ? Date.now() - wkStart : 0);
+  sync();
   if (conv && conv.id) api('/interrupt', { method: 'POST', body: { session_id: conv.id } }).catch(() => {});
   else pendingInterrupt = true;
+}
+
+/** 冻结当前流式块：丢掉还没执行的整块重渲，保留屏幕上已经画出来的部分。 */
+function freezeStream() {
+  const st = curStream;
+  if (!st) return;
+  if (st.timer) { try { cancelAnimationFrame(st.timer); } catch (e) {} try { clearTimeout(st.timer); } catch (e) {} st.timer = 0; }
+  st.dirty = false;
 }
 
 function send(force) {
