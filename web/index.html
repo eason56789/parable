@@ -2710,6 +2710,134 @@ body.glass.page-open #comp,body.glass.page-open #jump{visibility:hidden}
 body.glass #bg-img{transition:none!important;transform-origin:0 0}
 body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent);
   backdrop-filter:none;-webkit-backdrop-filter:none}
+/* ==================================================================
+   手机端（≤760px）：把「桌面窗口壳」收成一屏对话
+   ------------------------------------------------------------------
+   此前的 @media(max-width:760px) 散落在基础样式之前，同权重会被后面的
+   基础规则顶掉（.sr 的 200px 标签列把设置页控件挤出右边缘、#sdp 的
+   max-width:72vw 让工作台只铺到 281px，都是这个顺序问题）。手机规则
+   因此统一收口到样式表最末，一次生效。
+   ================================================================== */
+#tbttl{display:none;flex:1;min-width:0;padding:0 2px;text-align:center;
+  font:500 15px/1.2 var(--sans);color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+@media (max-width:760px),(max-height:520px) and (max-width:1024px){
+  /* ---- 顶栏：只留 抽屉 / 标题 / 工作台 ---- */
+  #tb{height:52px;padding:0 2px;gap:0}
+  #tb>.ib{width:42px;height:42px;border-radius:11px}
+  #tb>.ib svg{width:20px;height:20px}
+  #tb #cmdbtn,#tb #r2-ws-btn,#tb #r2-env-btn{display:none}
+  #tb .ib[data-ic="back"],#tb .ib[data-ic="fwd"]{display:none}
+  #tbttl{display:block}
+  /* #mh 是桌面那条浮在正文上的居中标题，手机上由 #tbttl 接管 */
+  #mh{display:none}
+  /* 后台智能体 / 终端 / 目标三颗药丸浮在右上角，390px 下正好压住正文第一行 */
+  #dock{display:none}
+
+  /* ---- 会话抽屉：半透明玻璃可以，但文字必须先读得清 ---- */
+  #side{position:absolute;z-index:var(--z-side);top:0;bottom:0;left:0}
+  #side,body.has-bg #side{width:min(84vw,320px)!important;
+    background:color-mix(in srgb,var(--side) 96%,transparent)!important;
+    -webkit-backdrop-filter:blur(28px) saturate(1.15);backdrop-filter:blur(28px) saturate(1.15);
+    box-shadow:0 0 60px rgba(0,0,0,.35)}
+  /* 桌面的收起是「宽度归零 + 内容淡出」，手机/横屏改成整块滑出屏幕：
+     宽度留着才能让抽屉滑回来，内容也不会在滑入途中是空的。 */
+  body.sc #side{width:min(84vw,320px)!important;transform:translateX(-102%)}
+  body.sc #sin{opacity:1}
+  #sin{width:100%;padding-bottom:env(safe-area-inset-bottom,0px)}
+  #scr{display:block;position:absolute;inset:0;z-index:29;background:rgba(0,0,0,.42);
+    transition:opacity calc(.5s * var(--animd))}
+  body.sc #scr{opacity:0;pointer-events:none}
+
+  /* ---- 工作台面板：整屏铺满（原来被 max-width:72vw 卡在 281px） ---- */
+  #sdp,body.has-bg #sdp{position:absolute;inset:0;width:100vw!important;max-width:none!important;
+    border-left:0;
+    background:color-mix(in srgb,var(--side) 97%,transparent)!important;
+    -webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px)}
+  body.spmax #sdp{position:absolute;inset:0}
+  body.sp0 #sdp{width:0!important;opacity:0;pointer-events:none}
+  #spdrag{display:none}
+  .spbody{padding-bottom:env(safe-area-inset-bottom,0px)}
+  /* 面板开着时顶栏那颗按钮要有个按下态，否则看不出「再点一次 = 关闭」 */
+  body:not(.sp0) #tb #spbtn{background:var(--hov);color:var(--fg)}
+  /* 启动器：一列铺满。原来 minmax(178px,1fr) 的 1fr 会被 nowrap 的描述
+     顶到 650px（min-content 撑的），整张卡从右边缘溢出去。 */
+  .splg{grid-template-columns:minmax(0,1fr)!important}
+  .spl{padding:18px 16px 24px}
+  .spcard{min-width:0;gap:10px}
+  .spic{width:40px;height:40px}
+  .spcd small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+  /* ---- 对话：两侧 14px，顶部不再给浮层标题留一条 ---- */
+  #chat{padding:10px 14px calc(var(--ch,150px) + 6px)}
+  #chat .col{max-width:none}
+  .u{margin:16px 0 6px}
+  .ub{max-width:88%;padding:9px 13px;font-size:15.5px}
+  .a{font-size:15.5px;margin:12px 0 16px}
+  /* 触屏没有 hover：复制 / 重发 / 编辑 / 删除必须常显，否则等于不存在 */
+  .macts,.uacts{opacity:.9;transform:none}
+  .macts{min-height:26px}
+
+  /* ---- 输入区：贴底 + 安全区，控件给足指头面积 ---- */
+  #comp{padding:0 10px calc(8px + env(safe-area-inset-bottom,0px))}
+  .box{border-radius:18px;padding:12px 10px 8px 12px}
+  .tools{margin-top:6px;gap:2px}
+  .ms{padding:6px 6px}
+  .ms>span{max-width:8.5rem}
+  .send{width:34px;height:34px;border-radius:9px}
+  .tools .ib{width:32px;height:32px}
+  #jump{right:12px;bottom:calc(var(--ch,150px) + 10px)}
+  .chips{gap:6px;margin-top:14px}
+  .chips button{padding:8px 13px}
+  /* 底部状态栏（Token / 上下文）是桌面调试向的信息，手机上只是把输入框顶高。
+     工作台里的「辅助对话」有自己的 .sbar 副本，一并收掉。 */
+  #sbar,#spbody .sbar{display:none}
+  /* 辅助对话的输入框比主输入框多一颗「思考强度」，390px 下挤成「完全…」「关…」。
+     让 .fl 撑满一行强制换行：第一行 附件 + 权限，第二行 强度 + 模型 + 发送。 */
+  #spbody .box .tools{flex-wrap:wrap;row-gap:4px}
+  #spbody .box .tools .fl{flex:1 1 100%;height:0;margin:0}
+  #spbody .box .tools .ms>span{max-width:none}
+  .disc{font-size:10.5px;max-height:20px}
+  body.chat .disc{margin-top:6px;max-height:20px}
+
+  /* ---- 设置页：标签与控件竖排，分段控件铺满一行 ---- */
+  .sr{grid-template-columns:1fr;gap:8px;align-items:start;padding:13px 0}
+  .sr>div:first-child{min-width:0}
+  .sr .ct{width:100%;max-width:100%;justify-self:stretch}
+  .sr .ct:has(input[type=range]),.sr .ct.color{max-width:100%}
+  /* 开关行：标签在上一行、开关贴右缘（iOS 设置页的习惯位置） */
+  .sr .ct:has(.tg){display:flex;justify-content:flex-end}
+  .seg{width:100%;overflow-x:auto;scrollbar-width:none}
+  .seg::-webkit-scrollbar{display:none}
+  .seg button{flex:1 1 auto;min-width:0;padding:7px 10px}
+  .sphd{padding:18px 18px 2px}
+  .sphd h2{font-size:22px}
+  .setbody{padding:8px 18px calc(48px + env(safe-area-inset-bottom,0px))}
+  /* 插件 / 自动化 / 团队这几个整页：桌面那套 44px 边距在手机上太浪费 */
+  #pg .page{padding:20px 16px calc(44px + env(safe-area-inset-bottom,0px))}
+  #pg .page h2{font-size:22px}
+  /* iOS 聚焦字号 <16px 的输入框会整页放大，设置页输入统一抬到 16px */
+  #card input[type=text],#card input[type=search],#card input[type=number],
+  #card input[type=password],#card input[type=url],#card input:not([type]),
+  #card textarea,#card select{font-size:16px}
+
+  body{touch-action:manipulation;-webkit-text-size-adjust:100%}
+}
+/* 键盘顶起时（visualViewport 变矮）：整个壳缩到真实可见高度，
+   输入框才不会被键盘压到屏幕外。--vvh 由 mobile shell 的 fitVv() 写入。 */
+body.kbopen{height:var(--vvh,100%)}
+@media(max-width:420px){
+  #tb>.ib{width:40px;height:40px}
+  .ub{max-width:90%}
+}
+/* 横过来的手机（高 390~430）：竖向空间比宽度更紧，顶栏和问候语都收一档 */
+@media(max-height:520px) and (max-width:1024px){
+  #tb{height:44px}
+  #tb>.ib{width:36px;height:36px;border-radius:9px}
+  .gr{font-size:22px;margin-bottom:14px}
+  .chips{margin-top:10px}
+  #chat{padding-top:6px}
+}
 </style>
 </head>
 <body>
@@ -2719,6 +2847,9 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
 <div id="win">
   <header id="tb" aria-label="顶部工具栏" data-tauri-drag-region="deep">
     <button class="ib" id="tgl" data-ic="side"></button><button class="ib off" data-ic="back"></button><button class="ib off" data-ic="fwd"></button>
+    <!-- 手机端标题：桌面用 #mh 的居中浮层标题，手机把它挪进顶栏，
+         给正文腾出整整一条高度（并在收起抽屉时仍能看见当前会话）。 -->
+    <div id="tbttl"><span></span></div>
     <button class="ib" id="cmdbtn" data-ic="search" title="命令面板 Ctrl K"></button>
     <button class="ib" id="spbtn" data-ic="panel" title="侧边栏"></button>
     <button class="ib" id="r2-ws-btn" data-ic="folder" title="工作区面板" aria-expanded="false" aria-controls="r2-ws"></button>
@@ -3019,6 +3150,11 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+// 「手机形态」的统一判据：竖屏窄于 760，或者横过来的手机（高 390~430、
+// 宽却超过 760）。CSS 里同一串条件写在样式表末尾的手机块上，两边必须
+// 一字不差，否则会出现「布局切成手机、抽屉却按桌面展开」的错位。
+const MOBILE_Q = '(max-width:760px),(max-height:520px) and (max-width:1024px)';
+const mqNarrow = window.matchMedia ? matchMedia(MOBILE_Q) : { matches: innerWidth < 760 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------------------------------------------------------------- icons */
@@ -4064,7 +4200,12 @@ function greet() {
    ================================================================== */
 const TOKEN = window.__PARABLE_TOKEN
   || new URLSearchParams(location.search).get('token')
-  || '';
+  // 手机浏览器刷新会重新请求 `/`，而服务端只给「已鉴权」的请求注入
+  // __PARABLE_TOKEN（防本机其他进程抓裸页），于是刷新后的页面拿不到凭证，
+  // 整页变成「连接断开，重连中」。这里存一份到 localStorage 兜底：
+  // 下次刷新读回来照样能用；token 每次启动会换，换新链接时新版会覆盖它。
+  || (() => { try { return localStorage.getItem('parable.token') || ''; } catch (e) { return ''; } })();
+try { if (TOKEN) localStorage.setItem('parable.token', TOKEN); } catch (e) {}
 // 凭证只留在内存：读完即从地址栏/历史记录里抹掉 ?token=…，避免截图、
 // 浏览器历史与外部转发把本机访问凭证带出去。页面后续请求一律走
 // X-Parable-Token 请求头，不再把 token 拼进 URL。
@@ -4577,7 +4718,7 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-pg]');
   if (g) {
     go(g.dataset.pg || null);
-    if (innerWidth < 760) document.body.classList.add('sc');
+    if (mqNarrow.matches) document.body.classList.add('sc');
   }
   const p = e.target.closest('[data-p]');
   if (p) {
@@ -4595,7 +4736,7 @@ document.addEventListener('click', e => {
 let pg = null, gt = 0;
 async function go(name, force) {
   const el = $('#pg'), my = ++gt;
-  if (innerWidth < 760) document.body.classList.add('sc');
+  if (mqNarrow.matches) document.body.classList.add('sc');
   if (!name) {
     el.classList.remove('sw');
     document.body.classList.remove('page-open');
@@ -13891,6 +14032,53 @@ document.querySelectorAll('.nav[role="button"]').forEach(n => {
 $('#tgl').onclick = () => document.body.classList.toggle('sc');
 $('#scr').onclick = () => document.body.classList.add('sc');
 
+/* ---------------------------------------------------------------- mobile shell */
+// 顶栏标题：#ttl 是桌面那条浮在正文上的居中标题。手机上正文让给内容，
+// 标题挪进顶栏。它会被切会话 / 流式改标题 / 重命名多处改写，
+// 逐个改调用点容易漏，这里直接监听文本变化同步一份。
+const tbttlEl = $('#tbttl').firstElementChild;
+const ttlEl = $('#ttl');
+const syncTbTtl = () => {
+  const t = (ttlEl.textContent || '').trim();
+  const want = t || 'Parable';
+  if (tbttlEl.textContent !== want) tbttlEl.textContent = want;
+  if (document.body.classList.contains('chat') && t) document.title = t + ' · Parable';
+};
+syncTbTtl();
+new MutationObserver(syncTbTtl).observe(ttlEl, { childList: true, subtree: true, characterData: true });
+
+// 断点跨越：手机默认收起抽屉，回到桌面按用户偏好还原。
+// 只靠启动时判断一次不够——手机横竖屏切换、桌面窗口拖窄都会跨过 760px。
+let narrowVp = mqNarrow.matches;
+addEventListener('resize', () => {
+  const now = mqNarrow.matches;
+  if (now === narrowVp) return;
+  narrowVp = now;
+  document.body.classList.toggle('sc', now || !S.side);
+});
+
+// 手机浏览器键盘：布局视口不跟着缩，贴底的输入框会被键盘整个盖住。
+// visualViewport 才是键盘之后的真实可见区，写进 --vvh 让壳跟着缩。
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  let vvRaf = 0;
+  const fitVv = () => {
+    if (vvRaf) return;
+    vvRaf = requestAnimationFrame(() => {
+      vvRaf = 0;
+      const kb = vv.height < innerHeight - 120;
+      document.documentElement.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+      document.body.classList.toggle('kbopen', kb);
+      const sc = $('#chat');
+      // 只在本来就贴着底的时候把最新一条顶回视野，避免打断向上翻历史
+      if (kb && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160) sc.scrollTop = sc.scrollHeight;
+    });
+  };
+  vv.addEventListener('resize', fitVv);
+  vv.addEventListener('scroll', fitVv);
+  fitVv();
+}
+
 /* ---------------------------------------------------------------- side pane */
 $('#spbtn').onclick = () => {
   // 同一颗按钮两用：普通点击开关侧边栏，右键（或带 Ctrl）切全屏。
@@ -21449,7 +21637,7 @@ async function boot() {
 
   // 合并完才知道服务端的 side 偏好，挪到这里判断，否则“默认收起”会在
   // S.side=true 时仍然生效。
-  if (innerWidth < 760 || !S.side) document.body.classList.add('sc');
+  if (mqNarrow.matches || !S.side) document.body.classList.add('sc');
 
   // 历史配置里的 anysearch 已不可用（那个接口返回的是裁判文书，不是网络搜索），迁到 multi
   if (S.spref === 'anysearch') { S.spref = 'multi'; apply(); }
