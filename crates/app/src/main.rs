@@ -40,6 +40,14 @@ fn main() {
                         .unwrap_or(0)
                 });
             std::env::set_var("PARABLE_CDP_PORT", cdp_port.to_string());
+            // 侧栏原生浏览器的调试端口：必须在 serve() 之前定好——harness 的
+            // ComputerBridge 在服务启动时读这个变量，晚一步它就会以为「没有
+            // 桌面壳」，自己去拉一个外置 Edge，侧栏和 agent 就各看各的。
+            let bw_port: u16 = std::net::TcpListener::bind(("127.0.0.1", 0))
+                .and_then(|l| l.local_addr())
+                .map(|a| a.port())
+                .unwrap_or(9223);
+            std::env::set_var("PARABLE_BROWSER_CDP_PORT", bw_port.to_string());
             let _ = Config::ensure_home();
             // V8 老生代上限：additional_browser_args 的 --js-flags 只作用于
             // 浏览器级进程，渲染进程要靠这个 WebView2 环境变量（必须在任何
@@ -129,7 +137,10 @@ fn main() {
                         if let Ok(p) = std::env::var("PARABLE_MAIN_CDP") {
                             ui_args.push_str(&format!(" --remote-debugging-port={p}"));
                         }
-                        if let Err(e) = WebviewWindowBuilder::new(
+                        // 先趁窗口还没建，把整张桌面抓进毛玻璃的世界图：之后
+                        // 窗口盖住的那块也有真实内容，不会拿自己照自己。
+                        glass::seed();
+                        let win_built = WebviewWindowBuilder::new(
                             &handle,
                             "main",
                             WebviewUrl::External(parsed),
@@ -180,122 +191,98 @@ fn main() {
                         // 按钮与拖拽区；浏览器里访问同一个页面时没有这个
                         // 标记，不显示（浏览器自带窗口边框）。
                         .initialization_script("window.__PARABLE_DESKTOP = true;")
-                        .build()
-                        {
-                            tracing::error!("failed to create window: {e}");
-                            handle.exit(1);
-                        }
-
-                        // 内置浏览器：独立 webview 环境。Tauri 要求「不同
-                        // browser args 必须配不同 data directory」，且必须
-                        // 用 builder.data_directory()（写进 --user-data-dir
-                        // 参数不被识别，会撞上主界面已建的 WebView2 环境，
-                        // 报 HRESULT(0x8007139F)「组或资源状态不正确」）。
-                        let bw_data_dir = Config::home_dir().join("parable-browser");
-                        let _ = std::fs::create_dir_all(&bw_data_dir);
-                        // P2：内置浏览器的 CDP 远程调试端口默认**不开**——
-                        // 开着的调试端口允许本机任意进程读取/操控该 webview
-                        // 的页面（含登录态 cookie）。与主窗口同一开关
-                        // PARABLE_MAIN_CDP 守卫：显式设置了才随
-                        // PARABLE_CDP_PORT 指定的端口打开。
-                        let bw_args_pub = if std::env::var("PARABLE_MAIN_CDP").is_ok() {
-                            format!(
-                                "--remote-debugging-port={cdp_port} \
-                                 --no-first-run --no-default-browser-check \
-                                 --renderer-process-limit=2 \
-                                 --js-flags=--max-old-space-size=256"
-                            )
-                        } else {
-                            format!(
-                                "--no-first-run --no-default-browser-check \
-                                 --renderer-process-limit=2 \
-                                 --js-flags=--max-old-space-size=256"
-                            )
-                        };
-                        std::env::set_var("PARABLE_BW_ARGS", &bw_args_pub);
-                        {
-                            let sig = Config::home_dir().join("browser-window.request");
-                            let _ = std::fs::remove_file(&sig);
-                        }
-                        let bw_handle = handle.clone();
-                        let bw_args_for_thread = bw_args_pub.clone();
-                        let sig_path = Config::home_dir().join("browser-window.request");
-                        tauri::async_runtime::spawn(async move {
-                            let mut built = false;
-                            loop {
-                                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                                if built {
-                                    continue;
-                                }
-                                if !sig_path.is_file() {
-                                    continue;
-                                }
-                                let _ = std::fs::remove_file(&sig_path);
-                                // 已有窗口就直接复用（用户手动关过就重建）。
-                                if bw_handle.get_webview_window("browser").is_some() {
-                                    built = true;
-                                    continue;
-                                }
-                                // WebView2 的窗口/控制器只能在主线程创建：
-                                // 在 tokio 工作线程上建会返回
-                                // HRESULT(0x8007139F)「组或资源状态不正确」。
-                                // 所以把创建动作投递回主线程，并等它跑完。
-                                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
-                                let h = bw_handle.clone();
-                                let args = bw_args_for_thread.clone();
-                                let dd = bw_data_dir.clone();
-                                if bw_handle
-                                    .run_on_main_thread(move || {
-                                        let bw_url: tauri::Url = "about:blank"
-                                            .parse()
-                                            .expect("about:blank must parse");
-                                        #[cfg(windows)]
-                                        let res = WebviewWindowBuilder::new(
-                                            &h,
-                                            "browser",
-                                            WebviewUrl::External(bw_url),
-                                        )
-                                        .title("Parable Browser")
-                                        .inner_size(1280.0, 860.0)
-                                        .data_directory(dd)
-                                        .additional_browser_args(&args)
-                                        .build();
-                                        #[cfg(not(windows))]
-                                        let res = WebviewWindowBuilder::new(
-                                            &h,
-                                            "browser",
-                                            WebviewUrl::External(bw_url),
-                                        )
-                                        .title("Parable Browser")
-                                        .inner_size(1280.0, 860.0)
-                                        .data_directory(dd)
-                                        .build();
-                                        let ok = match res {
-                                            Ok(_) => {
-                                                tracing::info!(
-                                                    "built-in browser window created on demand"
-                                                );
-                                                true
-                                            }
-                                            Err(e) => {
-                                                tracing::error!(
-                                                    "built-in browser window failed: {e}"
-                                                );
-                                                false
-                                            }
-                                        };
-                                        let _ = tx.send(ok);
-                                    })
-                                    .is_ok()
-                                {
-                                    // 投递成功；等一下结果（主线程上同步创建）。
-                                    if let Ok(ok) = rx.await {
-                                        built = ok;
-                                    }
-                                }
+                        // 透明窗口：WebView2 的默认底色必须是全透明，DWM 的
+                        // Acrylic 背板才能从网页下面透出来（见文件末尾 glass 模块）。
+                        // 页面侧靠 body.glass 把各个「面」降成半透明，
+                        // 否则一层不透明底色会把毛玻璃彻底盖住。
+                        .transparent(true)
+                        .build();
+                        match &win_built {
+                            Ok(w) => glass::apply(w),
+                            Err(e) => {
+                                tracing::error!("failed to create window: {e}");
+                                handle.exit(1);
                             }
-                        });
+                        }
 
+                        // ── 侧栏内置浏览器：同窗口子 WebView2 ─────────────
+                        // 主窗口本身就是 WebView2，这里再挂一块**子 webview**：
+                        // 它才是真正的浏览器视图，agent 通过 CDP 控制的也是它。
+                        // 侧栏不再用「截图 + 坐标回放」镜像，选中/输入法/视频/
+                        // DevTools 都回归原生行为，也去掉了整条抓图轮询。
+                        //
+                        // 两个已知约束（都是踩过的坑）：
+                        //  1. Windows 上 add_child 必须在主线程执行（WebView2 的
+                        //     「组或资源状态不正确」），且不能写在同步命令/事件
+                        //     回调里 —— 所以起一个线程 + run_on_main_thread。
+                        //  2. Tauri 要求「不同 browser args 必须配不同 data
+                        //     directory」，子 webview 用独立 profile 目录，
+                        //     和主窗口的 WebView2 环境互不影响。
+                        //
+                        // CDP 端口只绑 127.0.0.1，随机取空闲端口；harness 通过
+                        // PARABLE_BROWSER_CDP_PORT 连它，而不是自己去拉 Edge。
+                        // （端口和变量都在 setup 顶部就定好了。）
+                        let bw_dir = Config::home_dir().join("parable-webview");
+                        let _ = std::fs::create_dir_all(&bw_dir);
+                        {
+                            let h = handle.clone();
+                            let dir = bw_dir.clone();
+                            std::thread::spawn(move || {
+                                let (tx, rx) = std::sync::mpsc::channel::<bool>();
+                                let args = format!(
+                                    "--remote-debugging-port={bw_port} \
+                                     --no-first-run --no-default-browser-check \
+                                     --disable-backgrounding-occluded-windows \
+                                     --renderer-process-limit=1 \
+                                     --js-flags=--max-old-space-size=256"
+                                );
+                                let h2 = h.clone();
+                                if h.run_on_main_thread(move || {
+                                    let url: tauri::Url = "about:blank"
+                                        .parse()
+                                        .expect("about:blank must parse");
+                                    let res = {
+                                        let Some(win) = h2.get_window("main") else {
+                                            let _ = tx.send(false);
+                                            return;
+                                        };
+                                        win.add_child(
+                                            tauri::webview::WebviewBuilder::new(
+                                                "browser",
+                                                WebviewUrl::External(url),
+                                            )
+                                            .data_directory(dir)
+                                            .additional_browser_args(&args),
+                                            tauri::Position::Logical(
+                                                tauri::LogicalPosition::new(-4000.0, -4000.0),
+                                            ),
+                                            tauri::Size::Logical(tauri::LogicalSize::new(
+                                                900.0, 700.0,
+                                            )),
+                                        )
+                                    };
+                                    match res {
+                                        Ok(wv) => {
+                                            let _ = wv.hide();
+                                            tracing::info!(
+                                                "child webview 'browser' created (cdp {bw_port})"
+                                            );
+                                            let _ = tx.send(true);
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("child webview failed: {e}");
+                                            let _ = tx.send(false);
+                                        }
+                                    }
+                                })
+                                .is_err()
+                                {
+                                    tracing::error!("failed to dispatch child webview creation");
+                                };
+                                // 等主线程跑完，确保 harness 起来之前 webview 已经在。
+                                let _ = rx.recv_timeout(std::time::Duration::from_secs(20));
+                            });
+                        }
                         // ── 接管指示器覆盖窗 ─────────────────────────────
                         // harness 的 TakeoverGate（takeover.rs）在 desktop_* 工具
                         // 获批后发 `takeover.active` 事件；这里订阅同一 EventHub
@@ -409,6 +396,17 @@ fn main() {
             });
             Ok(())
         })
+        // 毛玻璃背板：页面用 invoke('glass_bg') 每帧向原生要一张「窗口正后方
+        // 的桌面快照（已缩小=>天然模糊）」。WebView2 的内容走 DirectComposition，
+        // 任何 DWM 背板（Mica/Acrylic）都会把 webview 整个盖掉（实测两种
+        // API 都是白屏），所以只能反过来让页面自己画这层模糊。
+        .invoke_handler(tauri::generate_handler![
+            glass_pos,
+            glass_pos_wait,
+            glass_shot,
+            browser_rect,
+            browser_load
+        ])
         .build(tauri::generate_context!())
         .expect("failed to build tauri application");
 
@@ -603,3 +601,624 @@ fn fit_overlay_to_monitor(w: &tauri::WebviewWindow) {
         ));
     }
 }
+
+/// 窗口透明毛玻璃（Windows）。
+///
+/// 走过的弯路，写在这里免得以后有人再踩：
+///   - `DWMWA_SYSTEMBACKDROP_TYPE = Acrylic`（Win11）和
+///     `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`（Win10）
+///     都会把窗口客户区替换成 DWM 的磨砂材料，而 WebView2 的内容走的是
+///     DirectComposition / 子 HWND，被这层材料整个盖掉 —— 实测两种 API
+///     都只剩一片均匀的模糊，界面完全不可见（重启、隐藏后再应用、去掉
+///     extend-frame 都试过）。所以原生背板这条路在 WebView2 上走不通。
+///
+/// 现在采用的等价方案：让页面自己画这层玻璃。
+///   1. SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) 把自己从屏幕捕获里
+///      排除——截图时窗口位置露出的是它**背后**的桌面，而不是自己；
+///   2. 页面通过 invoke('glass_bg') 要一张「窗口正后方的桌面快照」：GDI 直接
+///      StretchBlt 缩到 1/8 再编码成 BMP，缩小本身就是模糊，页面再叠一层
+///      CSS blur 抹掉锯齿；
+///   3. 页面把面板降到半透明（web 侧 body.glass），这层快照就是"玻璃后面"。
+/// 窗口移动/缩放后页面会重新要一张，所以跟着走。代价是快照有几十毫秒延迟，
+/// 桌面在动的极端情况会看到一点点滞后——比起"整块界面消失"这个取舍很划算。
+#[cfg(windows)]
+mod glass {
+    use std::ffi::c_void;
+    use tauri::WebviewWindow;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BitmapInfoHeader {
+        size: u32,
+        width: i32,
+        height: i32,
+        planes: u16,
+        bit_count: u16,
+        compression: u32,
+        size_image: u32,
+        x_pels: i32,
+        y_pels: i32,
+        clr_used: u32,
+        clr_important: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BitmapInfo {
+        header: BitmapInfoHeader,
+        colors: [u32; 1],
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
+    }
+
+    /// ClientToScreen 用的点（左上角坐标的原点换算）。
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateCompatibleDC(dc: isize) -> isize;
+        fn CreateCompatibleBitmap(dc: isize, w: i32, h: i32) -> isize;
+        fn SelectObject(dc: isize, obj: isize) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+        fn DeleteDC(dc: isize) -> i32;
+        fn StretchBlt(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            sw: i32,
+            sh: i32,
+            rop: u32,
+        ) -> i32;
+        fn SetStretchBltMode(dc: isize, mode: i32) -> i32;
+        fn GetDIBits(
+            dc: isize,
+            bmp: isize,
+            start: u32,
+            lines: u32,
+            bits: *mut c_void,
+            info: *mut BitmapInfo,
+            usage: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const c_void, size: u32) -> i32;
+    }
+
+    const SRCCOPY: u32 = 0x00CC_0020;
+    // 虚拟屏幕范围（把所有显示器合起来算一个矩形，多屏也不会抓出黑边）
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+    const HALFTONE: i32 = 4;
+    const COLORONCOLOR: i32 = 3;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: i32 = 2;
+
+    /// 快照缩小倍数：1/8 已经足够糊，再大只是白白多传几十 KB。
+    const SHRINK: i32 = 10;
+
+    fn hwnd_of(w: &tauri::Window) -> Option<isize> {
+        match w.hwnd() {
+            Ok(h) => Some(h.0 as isize),
+            Err(e) => {
+                tracing::warn!("glass: no hwnd ({e})");
+                None
+            }
+        }
+    }
+
+    /// 建窗口时调用：深色边框语义 + 圆角。
+    pub fn apply(w: &WebviewWindow) {
+        // 这里拿的是刚建好的主窗口，直接用它自己的 hwnd；hwnd_of 走的是
+        // &Window（命令侧的类型），两者不通用。
+        let Some(hwnd) = w.hwnd().ok().map(|h| h.0 as isize) else { return };
+        unsafe {
+            let dark: i32 = 1;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const i32 as *const c_void,
+                4,
+            );
+            let corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const i32 as *const c_void,
+                4,
+            );
+        }
+    }
+
+    /// 页面每一帧都要问一次窗口在哪：只读窗口客户区矩形，微秒级，不碰 GDI。
+    ///
+    /// 用客户区而不是 GetWindowRect：页面里的一切坐标都是相对客户区原点的，
+    /// 无边框窗口的窗口矩形比客户区大一圈（外阴影边），混用会让背板整体偏移。
+    pub fn window_rect(w: &tauri::Window) -> Option<(i32, i32, i32, i32)> {
+        let hwnd = hwnd_of(w)?;
+        let mut rect = Rect::default();
+        let mut origin = Point::default();
+        unsafe {
+            if GetClientRect(hwnd, &mut rect) == 0 || ClientToScreen(hwnd, &mut origin) == 0 {
+                return None;
+            }
+        }
+        let cw = rect.right - rect.left;
+        let ch = rect.bottom - rect.top;
+        if cw <= 0 || ch <= 0 {
+            return None;
+        }
+        Some((origin.x, origin.y, cw, ch))
+    }
+
+    /// 抓图在窗口四周外扩的比例。外扩出来的边就是"平移余量"：页面在两次
+    /// 抓图之间靠平移这张图跟着窗口走，走到余量边缘才需要重抓。
+    const PAD: f32 = 0.28;
+
+    /// 桌面背板的「世界图」：整个虚拟屏幕缩到 1/SHRINK 的 BGRA 位图。
+    ///
+    /// 早先的做法是每次抓图前 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`
+    /// 把自己从屏幕捕获里摘出去，抓完再还原 —— 这样截出来的图直接就是「背后的桌面」。
+    /// 代价是每抓一张都要动一次窗口的捕获亲和性，窗口在移动/重绘时会被 DWM 重组，
+    /// 肉眼看到的就是整块界面闪一下、像消失了一瞬。
+    ///
+    /// 现在不碰亲和性：抓到的图里当然有我们自己，但只把**窗口矩形以外**的像素
+    /// 并进这张世界图；窗口盖住的那块保留上一次（它还没盖住时）的真实桌面。
+    /// 图在世界坐标里，窗口怎么移动都能直接裁出正确的一块，永远不需要排除自己。
+    struct GlassMap {
+        vx: i32,
+        vy: i32,
+        s: i32,
+        w: i32,
+        h: i32,
+        px: Vec<u8>,
+    }
+
+    static MAP: std::sync::Mutex<Option<GlassMap>> = std::sync::Mutex::new(None);
+
+    /// 启动时（窗口还没建）先抓一张整屏当底图：这样窗口屁股底下那块一开始
+    /// 就有真实内容，不会出现「自己照自己」的重影。
+    pub fn seed() {
+        let mut guard = MAP.lock().unwrap();
+        if guard.is_none() {
+            *guard = build_map();
+        }
+    }
+
+    fn build_map() -> Option<GlassMap> {
+        unsafe {
+            let (vx, vy, vw, vh) = (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            );
+            if vw <= 0 || vh <= 0 {
+                return None;
+            }
+            let w = (vw / SHRINK).max(1);
+            let h = (vh / SHRINK).max(1);
+            let px = grab(vx, vy, vw, vh, w, h)?;
+            Some(GlassMap {
+                vx,
+                vy,
+                s: SHRINK,
+                w,
+                h,
+                px,
+            })
+        }
+    }
+
+    /// StretchBlt 一块屏幕区域，缩到 dw×dh，返回 BGRA（自顶向下）。
+    fn grab(x: i32, y: i32, w: i32, h: i32, dw: i32, dh: i32) -> Option<Vec<u8>> {
+        unsafe {
+            let screen = GetDC(0);
+            if screen == 0 {
+                return None;
+            }
+            let mem = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, dw, dh);
+            if mem == 0 || bmp == 0 {
+                if bmp != 0 {
+                    DeleteObject(bmp);
+                }
+                if mem != 0 {
+                    DeleteDC(mem);
+                }
+                ReleaseDC(0, screen);
+                return None;
+            }
+            let old = SelectObject(mem, bmp);
+            // 这一层最后还要过 CSS blur，用最便宜的缩放模式就够。
+            SetStretchBltMode(mem, COLORONCOLOR);
+            let blitted = StretchBlt(mem, 0, 0, dw, dh, screen, x, y, w, h, SRCCOPY);
+
+            let mut info = BitmapInfo::default();
+            info.header.size = 40;
+            info.header.width = dw;
+            info.header.height = -dh; // 负高度 = 自顶向下，省一次翻转
+            info.header.planes = 1;
+            info.header.bit_count = 32;
+            info.header.compression = 0;
+            info.header.size_image = (dw * dh * 4) as u32;
+
+            let mut pixels = vec![0u8; (dw * dh * 4) as usize];
+            let lines = GetDIBits(
+                mem,
+                bmp,
+                0,
+                dh as u32,
+                pixels.as_mut_ptr() as *mut c_void,
+                &mut info,
+                0,
+            );
+
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(0, screen);
+
+            if blitted == 0 || lines == 0 {
+                return None;
+            }
+            Some(pixels)
+        }
+    }
+
+    /// 把这次抓到的图并进世界图，跳过窗口自己盖住的那块。
+    fn merge(
+        map: &mut GlassMap,
+        x0: i32,
+        y0: i32,
+        px: &[u8],
+        dw: i32,
+        dh: i32,
+        win: (i32, i32, i32, i32),
+    ) {
+        let s = map.s;
+        // 窗口边缘留两像素余量：圆角、抗锯齿、外发光都不并进去，
+        // 否则背板上会出现一圈自己的边。
+        let m = 2 * s;
+        let (wx0, wy0) = (win.0 - m, win.1 - m);
+        let (wx1, wy1) = (win.0 + win.2 + m, win.1 + win.3 + m);
+        for j in 0..dh {
+            let wy = y0 + j * s;
+            let gy = (wy - map.vy) / s;
+            if gy < 0 || gy >= map.h {
+                continue;
+            }
+            for i in 0..dw {
+                let wx = x0 + i * s;
+                if wx >= wx0 && wx <= wx1 && wy >= wy0 && wy <= wy1 {
+                    continue;
+                }
+                let gx = (wx - map.vx) / s;
+                if gx < 0 || gx >= map.w {
+                    continue;
+                }
+                let si = ((j * dw + i) * 4) as usize;
+                let di = ((gy * map.w + gx) * 4) as usize;
+                map.px[di..di + 4].copy_from_slice(&px[si..si + 4]);
+            }
+        }
+    }
+
+    /// 从世界图裁出 (x0,y0) 起 dw×dh 的一块。
+    fn crop(map: &GlassMap, x0: i32, y0: i32, dw: i32, dh: i32) -> Vec<u8> {
+        let mut out = vec![0u8; (dw * dh * 4) as usize];
+        let s = map.s;
+        for j in 0..dh {
+            let gy = ((y0 + j * s) - map.vy) / s;
+            if gy < 0 || gy >= map.h {
+                continue;
+            }
+            for i in 0..dw {
+                let gx = ((x0 + i * s) - map.vx) / s;
+                if gx < 0 || gx >= map.w {
+                    continue;
+                }
+                let si = ((gy * map.w + gx) * 4) as usize;
+                let di = ((j * dw + i) * 4) as usize;
+                out[di..di + 4].copy_from_slice(&map.px[si..si + 4]);
+            }
+        }
+        out
+    }
+
+    /// 抓一张「窗口 + 四周留白」的桌面快照（缩到 1/SHRINK）。
+    /// 返回 (覆盖的世界矩形, 抓图时的窗口矩形, data URL)。
+    pub fn snapshot_padded(
+        w: &tauri::Window,
+    ) -> Option<((i32, i32, i32, i32), (i32, i32, i32, i32), String)> {
+        let (wx, wy, ww, wh) = window_rect(w)?;
+        let padx = (ww as f32 * PAD) as i32;
+        let pady = (wh as f32 * PAD) as i32;
+        let (vx, vy, vw, vh) = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            )
+        };
+        // 外扩不能越出虚拟屏幕（多屏也覆盖得到）
+        let x0 = (wx - padx).max(vx);
+        let y0 = (wy - pady).max(vy);
+        let x1 = (wx + ww + padx).min(vx + vw);
+        let y1 = (wy + wh + pady).min(vy + vh);
+        let cw = x1 - x0;
+        let ch = y1 - y0;
+        if cw <= 0 || ch <= 0 {
+            return None;
+        }
+        let dw = (cw / SHRINK).max(16);
+        let dh = (ch / SHRINK).max(16);
+        let trace = std::env::var_os("PARABLE_GLASS_TRACE").is_some();
+        let t0 = std::time::Instant::now();
+
+        let mut guard = MAP.lock().unwrap();
+        // 屏幕几何变了（插拔显示器 / 改分辨率 / 旋转）就重建世界图
+        let stale = match guard.as_ref() {
+            Some(m) => {
+                m.vx != vx
+                    || m.vy != vy
+                    || m.w * SHRINK + SHRINK < vw
+                    || m.h * SHRINK + SHRINK < vh
+            }
+            None => true,
+        };
+        if stale {
+            *guard = build_map();
+        }
+        let Some(map) = guard.as_mut() else { return None };
+        if let Some(px) = grab(x0, y0, cw, ch, dw, dh) {
+            merge(map, x0, y0, &px, dw, dh, (wx, wy, ww, wh));
+        }
+        let pixels = crop(map, x0, y0, dw, dh);
+        drop(guard);
+
+        let file = encode_bmp24(&pixels, dw, dh)?;
+        let b64 = base64(&file);
+        if trace {
+            tracing::info!(
+                target: "parable::glass",
+                "shot {}x{} area {}x{} took {:?}",
+                dw,
+                dh,
+                cw,
+                ch,
+                t0.elapsed()
+            );
+        }
+        Some((
+            (x0, y0, cw, ch),
+            (wx, wy, ww, wh),
+            format!("data:image/bmp;base64,{}", b64),
+        ))
+    }
+
+    /// BGRA（自顶向下）→ 24 位 BMP（自底向上，行按 4 字节对齐）。
+    fn encode_bmp24(bgra: &[u8], w: i32, h: i32) -> Option<Vec<u8>> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let row = ((w * 3) + 3) & !3;
+        let image_size = (row as usize) * (h as usize);
+        let mut out = Vec::with_capacity(54 + image_size);
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&((54 + image_size) as u32).to_le_bytes());
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&24u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(image_size as u32).to_le_bytes());
+        out.extend_from_slice(&2835i32.to_le_bytes());
+        out.extend_from_slice(&2835i32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        for y in (0..h).rev() {
+            let start = out.len();
+            let base = (y as usize) * (w as usize) * 4;
+            for x in 0..w as usize {
+                let i = base + x * 4;
+                out.push(bgra[i]); // B
+                out.push(bgra[i + 1]); // G
+                out.push(bgra[i + 2]); // R
+            }
+            out.resize(start + row as usize, 0);
+        }
+        Some(out)
+    }
+
+    /// 标准 base64（带 padding）。只为这一处，不想多一个依赖。
+    fn base64(data: &[u8]) -> String {
+        const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+        for chunk in data.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+            let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(T[(n >> 18) as usize & 63] as char);
+            out.push(T[(n >> 12) as usize & 63] as char);
+            if chunk.len() > 1 {
+                out.push(T[(n >> 6) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(T[n as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
+    }
+}
+
+// 注意：这三个命令一律用 AppHandle 自己去拿主窗口，**不能**声明成
+// `window: WebviewWindow`。同窗口挂了子 webview（侧栏 browser）之后，
+// Tauri 的 IPC 会把调用方解析成普通 Webview，取 WebviewWindow 会直接失败
+// （"current webview is not a WebviewWindow"），毛玻璃整层就没了。
+#[cfg(windows)]
+#[tauri::command]
+async fn glass_pos(app: tauri::AppHandle) -> Option<Vec<i32>> {
+    let window = app.get_window("main")?;
+    let (x, y, w, h) = glass::window_rect(&window)?;
+    Some(vec![x, y, w, h])
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn glass_pos(_app: tauri::AppHandle) -> Option<Vec<i32>> {
+    None
+}
+
+/// 长轮询：窗口位置一变就立刻返回，没变就挂着（最多等 timeout 毫秒）。
+///
+/// 页面那边就不需要「每 5ms 问一次」了 —— 那 5ms 平均就是 2.5ms 的盲区，
+/// 拖窗时肉眼能看出来。挂在阻塞线程里每 1ms 读一次 GetClientRect，几乎不占
+/// CPU，但发现变化到 JS 拿到只有 1ms + 一次 IPC。
+#[cfg(windows)]
+#[tauri::command]
+async fn glass_pos_wait(app: tauri::AppHandle, timeout: Option<u64>) -> Option<Vec<i32>> {
+    let win = app.get_window("main")?;
+    let limit = timeout.unwrap_or(1000).min(5000);
+    tauri::async_runtime::spawn_blocking(move || {
+        let first = glass::window_rect(&win)?;
+        let mut last = first;
+        let start = std::time::Instant::now();
+        loop {
+            let cur = glass::window_rect(&win)?;
+            if cur != last {
+                last = cur;
+                break;
+            }
+            if start.elapsed().as_millis() as u64 >= limit {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Some(vec![last.0, last.1, last.2, last.3])
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn glass_pos_wait(_app: tauri::AppHandle, _timeout: Option<u64>) -> Option<Vec<i32>> {
+    None
+}
+
+/// 抓图放到阻塞线程池：一次 10ms 上下，绝不能压在主线程上让拖窗掉帧。
+#[cfg(windows)]
+#[tauri::command]
+async fn glass_shot(
+    app: tauri::AppHandle,
+) -> Option<(Vec<i32>, Vec<i32>, String)> {
+    let win = app.get_window("main")?;
+    tauri::async_runtime::spawn_blocking(move || glass::snapshot_padded(&win))
+        .await
+        .ok()
+        .flatten()
+        .map(|(cap, w, url)| (vec![cap.0, cap.1, cap.2, cap.3], vec![w.0, w.1, w.2, w.3], url))
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn glass_shot(
+    _app: tauri::AppHandle,
+) -> Option<(Vec<i32>, Vec<i32>, String)> {
+    None
+}
+
+/// 把侧栏里的「浏览器视口」矩形告诉原生子 webview。
+///
+/// 参数都是相对窗口客户区的 CSS 像素（`getBoundingClientRect` 直接可用）。
+/// `visible=false` 时不销毁 webview，而是挪到屏幕外保持同样尺寸——销毁会丢掉
+/// 页面状态，缩到 1×1 又会让 agent 截到一张 1 像素的图。
+#[tauri::command]
+fn browser_rect(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    visible: bool,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(webview) = app.get_webview("browser") else {
+        return Ok(());
+    };
+    if visible && w >= 8.0 && h >= 8.0 {
+        webview
+            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
+            .map_err(|e| e.to_string())?;
+        webview
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)))
+            .map_err(|e| e.to_string())?;
+        webview.show().map_err(|e| e.to_string())?;
+    } else {
+        // 离屏停靠：保持一个正常的渲染视口，agent 截图仍然有内容。
+        webview
+            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                -4000.0, -4000.0,
+            )))
+            .ok();
+        webview
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(900.0, 700.0)))
+            .ok();
+        webview.show().ok();
+    }
+    Ok(())
+}
+
+/// 让子 webview 自己导航（侧栏地址栏用；agent 走 CDP，不需要这个）。
+#[tauri::command]
+fn browser_load(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(webview) = app.get_webview("browser") else {
+        return Ok(());
+    };
+    let u = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    webview.navigate(u).map_err(|e| e.to_string())
+}
+

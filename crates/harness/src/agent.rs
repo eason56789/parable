@@ -386,6 +386,12 @@ pub struct TurnOptions {
     /// 只落进 user 消息的 `rpcId`，让客户端用它消掉本地那条乐观气泡。
     /// 空 = 客户端没给（命令行、定时任务、重试都不给）。
     pub rpc_id: String,
+    /// 用户消息不显示在会话里（但仍进上下文）。
+    ///
+    /// 后台任务完成通知走这条路：模型需要读它，人不需要在对话里看到一段
+    /// `<task-notification>` 机器文本；`/messages` 会过滤 hidden 消息，
+    /// `turn.start` 也不再带 `text`，界面只多出一条助手回复。
+    pub hidden_user: bool,
 }
 
 impl Default for TurnOptions {
@@ -399,6 +405,7 @@ impl Default for TurnOptions {
             tool_filter: Vec::new(),
             model_label: String::new(),
             rpc_id: String::new(),
+            hidden_user: false,
         }
     }
 }
@@ -679,6 +686,96 @@ impl AgentRuntime {
             );
         }
         self.publish_pending(session_id).await;
+    }
+
+    /// 把已结束的后台命令通知塞进本轮历史（每个步骤边界调用一次）。
+    ///
+    /// 语义与 steering 一致：只在「上一步的模型流与工具都跑完、下一步模型
+    /// 真的要调」这个边界注入，工具不会被打断。通知以 user 消息落库（hidden
+    /// 视角下不可见），模型下一步就能读到，从而决定「看输出 / 继续干活」。
+    async fn drain_background_notices(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        history: &mut Vec<Msg>,
+    ) {
+        let Some(terms) = self.terms.as_ref() else { return };
+        let done = terms.take_completions(session_id).await;
+        if done.is_empty() {
+            return;
+        }
+        for c in done {
+            let parts = vec![UserPart::Text(c.text.clone())];
+            history.push(Msg::User(parts.clone()));
+            if let Err(e) = self
+                .store
+                .append_message(
+                    session_id,
+                    StoredMessage {
+                        role: "user".into(),
+                        parts: serde_json::to_value(&Msg::User(parts)).unwrap_or(Value::Null),
+                        displays: Vec::new(),
+                        turn: turn_id.to_string(),
+                        hidden: true,
+                        rpc_id: String::new(),
+                        created_at: crate::event::now_ms(),
+                    },
+                )
+                .await
+            {
+                tracing::warn!("session {session_id}: 后台任务通知落盘失败: {e}");
+            }
+            self.hub.publish(
+                session_id,
+                "background.notified",
+                json!({"turnId": turn_id, "id": c.id, "exit": c.exit,
+                       "durationMs": c.duration_ms, "logPath": c.log_path}),
+            );
+        }
+    }
+
+    /// 后台命令在「会话空闲」时结束：替模型起一轮，把通知作为隐藏提问送进去。
+    ///
+    /// 会话正在跑就不用管——轮次里的步骤边界会自己取走通知。会话已归档、
+    /// 或通知已被别的路径取走时什么都不做，通知留在队列里不会丢。
+    pub async fn wake_for_background(&self, session_id: &str) {
+        if self.is_running(session_id).await || self.store.is_archived(session_id).await {
+            return;
+        }
+        let Some(terms) = self.terms.as_ref() else { return };
+        if terms.pending_completions(session_id).await == 0 {
+            return;
+        }
+        let done = terms.take_completions(session_id).await;
+        if done.is_empty() {
+            return;
+        }
+        let text = done
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut opts = TurnOptions::default();
+        opts.hidden_user = true;
+        // 权限模式沿用会话当前设置：读不到就退回默认（ask），绝不擅自放宽。
+        if let Some(meta) = self
+            .store
+            .list("")
+            .await
+            .into_iter()
+            .find(|s| s.id == session_id)
+        {
+            if !meta.permission_mode.is_empty() {
+                opts.permission_mode = meta.permission_mode.clone();
+            }
+            if !meta.model.is_empty() {
+                opts.model_sel = meta.model.clone();
+            }
+            opts.thinking_level = meta.thinking_level;
+        }
+        if let Err(e) = self.start_turn(session_id, &text, Vec::new(), opts).await {
+            tracing::warn!("session {session_id}: 后台任务通知起轮失败: {e}");
+        }
     }
 
     /// Steering that never reached another model step (text-only turn end,
@@ -1424,8 +1521,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             // `text` lets the UI render the user bubble for turns it did not
             // initiate itself (scheduled-task deliveries, retries) — without
             // it those turns show an orphan reply and the transcript no longer
-            // lines up with the stored messages.
-            json!({"turnId": turn_id, "model": opts.model_sel, "text": user_text}),
+            // lines up with the stored messages. 后台通知轮没有可见提问，
+            // 这里发空串，界面就不会凭空多出一条用户气泡。
+            json!({"turnId": turn_id, "model": opts.model_sel,
+                   "text": if opts.hidden_user { "" } else { user_text }}),
         );
 
         // ---- resolve model + workspace + turn 级行为开关
@@ -1574,7 +1673,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         .unwrap_or(Value::Null),
                     displays: Vec::new(),
                     turn: turn_id.to_string(),
-                    hidden: false,
+                    hidden: opts.hidden_user,
                     // 客户端用它对掉本地那条"发送中"的气泡。
                     rpc_id: opts.rpc_id.clone(),
                     created_at: crate::event::now_ms(),
@@ -1781,6 +1880,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             // step and all of its tool calls have finished, and another model
             // step will actually run.
             self.drain_steering_into_history(session_id, turn_id, &mut history)
+                .await;
+            // 后台命令跑完的通知也在同一个边界注入：它是一条「补上来的
+            // 工具结果」，必须在下一步模型调用之前进历史。
+            self.drain_background_notices(session_id, turn_id, &mut history)
                 .await;
             steps += 1;
 
@@ -2023,8 +2126,11 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                     }
                     // 这里不再补发 fatal:false 的 error 事件：start_turn 包装层
                     // 对 run_turn 的任何 Err 都会统一发布 fatal:true 错误，
-                    // 双发会让前端出现两张重复错误卡。
-                    break 'turn Err(e);
+                    // 双发会让前端出现两张重复错误卡。错误原文必须带上「已重试
+                    // N 次」的上下文，用户才能看懂这是重试耗尽而不是首连失败。
+                    break 'turn Err(HarnessError::Other(format!(
+                        "重试 {MODEL_RETRY_MAX} 次后仍失败：{e}"
+                    )));
                 }
             };
 
@@ -3757,7 +3863,7 @@ When you have enough information to act, act. Do not re-derive facts already est
 fn link_target_sentence(cfg: &Config) -> &'static str {
     match cfg.link_target.as_str() {
         "system" => "the user's own system browser (Edge/Chrome). Open pages there with browser_navigate target=\"system\", and remember you cannot read or screenshot such pages afterwards — use target=\"builtin\" when you need to inspect the page yourself.",
-        "window" => "a separate built-in browser window. Use browser_navigate target=\"window\" when the page should be visible on its own.",
+        // 旧值 "window"（独立浏览器窗口）已删除，统一按内置视图描述。
         _ => "the built-in browser's shared side view (the default). Pages opened that way stay readable to you.",
     }
 }

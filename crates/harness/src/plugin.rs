@@ -60,6 +60,36 @@ pub struct PluginTool {
     pub script: String,
 }
 
+/// 插件声明的一项设置。宿主负责渲染成表单并把值写回插件目录，
+/// 插件作者不用自带 UI —— 这是 dsh「设置页由插件贡献」那一格的
+/// 声明式版本：字段描述在我这儿，渲染在宿主那儿。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSetting {
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    /// text | password | number | bool | select（缺省 text）
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub default: Value,
+    /// kind=select 时的候选值
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub help: String,
+}
+
+impl PluginSetting {
+    fn kind_or_text(&self) -> &str {
+        if self.kind.is_empty() {
+            "text"
+        } else {
+            self.kind.as_str()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PluginManifest {
     #[serde(default)]
@@ -75,6 +105,13 @@ pub struct PluginManifest {
     /// Extra section appended to the system prompt while the plugin is enabled.
     #[serde(default)]
     pub prompt: String,
+    /// 注入页面的 CSS。dsh 插件靠 `<style>` 改观感；这里由宿主统一注入并
+    /// 打上 `data-plugin=<id>`，卸载/停用即可整段摘掉。
+    #[serde(default)]
+    pub styles: String,
+    /// 声明式设置项（见 [`PluginSetting`]）。
+    #[serde(default)]
+    pub settings: Vec<PluginSetting>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,6 +126,11 @@ pub struct Plugin {
     pub commands: Vec<PluginCommand>,
     pub tools: Vec<PluginTool>,
     pub prompt: String,
+    /// 插件注入的 CSS（仅启用时由前端注入）。
+    pub styles: String,
+    /// 声明的设置项 + 当前值（default 与已保存值合并后的结果）。
+    pub settings: Vec<PluginSetting>,
+    pub settings_values: Value,
     /// False when the package carries JS code we do not execute — declarations
     /// are shown, but nothing runs.
     pub extractable: bool,
@@ -138,6 +180,30 @@ impl PluginStore {
         crate::atomic_write(&self.enabled_path(), bytes.as_bytes())
             .map_err(|e| HarnessError::Tool(format!("写入 enabled.json 失败: {e}")))?;
         Ok(next)
+    }
+
+    /// 已保存的设置值。缺失/损坏一律当空对象——设置读不出来不该让插件
+    /// 整个从列表里消失。
+    pub fn read_settings(&self, id: &str) -> Value {
+        let path = self.root.join(id).join("settings.json");
+        read_capped(&path, MAX_MANIFEST_BYTES)
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| Value::Object(Default::default()))
+    }
+
+    /// 写回设置值。只接受对象；键名不做白名单（插件自己声明了 key，
+    /// 多出来的键由前端忽略）。写盘走原子写，避免半截 JSON。
+    pub fn write_settings(&self, id: &str, values: &Value) -> Result<(), HarnessError> {
+        Self::check_id(id)?;
+        if !values.is_object() {
+            return Err(HarnessError::Tool("设置值必须是 JSON 对象".into()));
+        }
+        let path = self.root.join(id).join("settings.json");
+        let bytes = serde_json::to_string_pretty(values)
+            .map_err(|e| HarnessError::Tool(format!("序列化设置失败: {e}")))?;
+        crate::atomic_write(&path, bytes.as_bytes())
+            .map_err(|e| HarnessError::Tool(format!("写入 settings.json 失败: {e}")))
     }
 
     pub fn scan(&self) -> Vec<Plugin> {
@@ -190,6 +256,30 @@ impl PluginStore {
                     "plugin {id}: 丢弃 {} 个 script 越出插件目录的工具",
                     before - p.tools.len()
                 );
+            }
+            // 设置项：声明里的 default 与已保存值合并，前端拿到的就是「当前值」。
+            if !p.settings.is_empty() {
+                let saved = self.read_settings(&id);
+                let mut merged = serde_json::Map::new();
+                for s in &p.settings {
+                    if s.key.trim().is_empty() {
+                        continue;
+                    }
+                    let v = saved
+                        .get(&s.key)
+                        .cloned()
+                        .unwrap_or_else(|| s.default.clone());
+                    merged.insert(s.key.clone(), v);
+                }
+                p.settings_values = Value::Object(merged);
+                // 声明里不合法的 kind 就地归一，前端只需要认 5 种。
+                for s in &mut p.settings {
+                    let k = s.kind_or_text().to_string();
+                    s.kind = match k.as_str() {
+                        "text" | "password" | "number" | "bool" | "select" => k,
+                        _ => "text".into(),
+                    };
+                }
             }
             out.push(p);
         }
@@ -387,6 +477,9 @@ fn parse_manifest(id: &str, dir: &Path) -> Plugin {
         commands: m.commands,
         tools: m.tools,
         prompt: m.prompt,
+        styles: m.styles,
+        settings: m.settings,
+        settings_values: Value::Null,
         extractable: true,
     }
 }
@@ -453,6 +546,9 @@ fn parse_dsh(id: &str, dir: &Path) -> Plugin {
         commands,
         tools,
         prompt: String::new(),
+        styles: String::new(),
+        settings: Vec::new(),
+        settings_values: Value::Null,
         extractable: false,
     }
 }
@@ -1009,6 +1105,7 @@ export function apply(ctx) {
             }],
             tools: vec![],
             prompt: String::new(),
+            ..Default::default()
         };
         store.save_manifest("tester", &m).unwrap();
         let scanned = store.scan();
@@ -1042,6 +1139,66 @@ export function apply(ctx) {
         assert!(script.ends_with("text_stats.py"));
         assert!(cmd.contains("text_stats.py"));
         assert_eq!(std::fs::read_to_string(&script).unwrap(), "print('ok')");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 设置项：声明里的 default 与已保存值合并；写盘后能读回；
+    /// 非对象、非法 id 一律拒绝。
+    #[test]
+    fn settings_round_trip_and_defaults_merge() {
+        let tmp = std::env::temp_dir().join(format!(
+            "parable-plset-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let store = PluginStore { root: tmp.clone() };
+        let m = PluginManifest {
+            name: "tester".into(),
+            version: "0.1.0".into(),
+            description: "t".into(),
+            styles: ".x{color:red}".into(),
+            settings: vec![
+                PluginSetting {
+                    key: "city".into(),
+                    label: "城市".into(),
+                    kind: String::new(), // 归一成 text
+                    default: serde_json::json!("佛山"),
+                    options: vec![],
+                    help: String::new(),
+                },
+                PluginSetting {
+                    key: "verbose".into(),
+                    label: "详细".into(),
+                    kind: "bool".into(),
+                    default: serde_json::json!(false),
+                    options: vec![],
+                    help: String::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        store.save_manifest("tester", &m).unwrap();
+        let p = store.scan().into_iter().find(|p| p.id == "tester").unwrap();
+        assert_eq!(p.styles, ".x{color:red}");
+        assert_eq!(p.settings[0].kind, "text", "空 kind 归一成 text");
+        assert_eq!(p.settings_values["city"], "佛山");
+        assert_eq!(p.settings_values["verbose"], false);
+
+        // 只改一个键：另一个键仍取 default（不会因为「没提交」被抹成 null）
+        store
+            .write_settings("tester", &serde_json::json!({"verbose": true}))
+            .unwrap();
+        let p2 = store.scan().into_iter().find(|p| p.id == "tester").unwrap();
+        assert_eq!(p2.settings_values["verbose"], true);
+        assert_eq!(p2.settings_values["city"], "佛山");
+
+        // 非对象 / 非法 id 拒绝
+        assert!(store.write_settings("tester", &serde_json::json!([1, 2])).is_err());
+        assert!(store.write_settings("../escape", &serde_json::json!({})).is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

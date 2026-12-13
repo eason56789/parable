@@ -19,6 +19,7 @@ pub mod models;
 pub mod permission;
 pub mod pairing;
 pub mod pick_folder;
+pub mod pick_file;
 pub mod plugin;
 pub mod provider;
 pub mod schedule;

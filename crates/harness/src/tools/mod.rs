@@ -553,7 +553,7 @@ fn apply_setting(
         }
         "code_line_numbers" => cfg.code_line_numbers = as_bool()?,
         "code_wrap" => cfg.code_wrap = as_bool()?,
-        "link_target" => cfg.link_target = one_of(&["side", "window", "system"])?,
+        "link_target" => cfg.link_target = one_of(&["side", "system"])?,
         "prefs" => cfg.prefs = as_str()?,
         other => return Err(format!("unknown setting key `{other}`")),
     }
@@ -1233,7 +1233,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
             },
             ToolSpec {
                 name: "browser_navigate".into(),
-                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Navigate the controlled browser: to a URL (waits for load to settle) or back/forward/reload in history. Returns url/title and a fresh screenshot. target picks WHERE the page opens: builtin (default, the shared sidebar view — you can read/screenshot it afterwards), window (a visible app window, still readable), or system (the user's default browser, e.g. Edge/Chrome — the page then lives outside Parable and CANNOT be read or screenshotted by you; only use it when the user explicitly asks to open a page in their own browser).".into(),
+                description: "[Built-in browser ONLY — controls a bundled Chromium window, NOT the user's desktop. To see/act on the real screen use desktop_* tools.] Navigate the controlled browser: to a URL (waits for load to settle) or back/forward/reload in history. Returns url/title and a fresh screenshot. target picks WHERE the page opens: builtin (default, the shared sidebar view — you can read/screenshot it afterwards) or system (the user's default browser, e.g. Edge/Chrome — the page then lives outside Parable and CANNOT be read or screenshotted by you; only use it when the user explicitly asks to open a page in their own browser).".into(),
                 input_schema: obj(json!({
                     "url": str_prop("http(s) URL to open (action=open, the default)"),
                     "action": str_prop("open | back | forward | reload"),
@@ -1959,16 +1959,28 @@ impl Registry {
                 ));
             };
             let job = terms
-                .start(ctx.hub.clone(), cwd.clone(), command.to_string())
+                .start_agent(
+                    ctx.hub.clone(),
+                    cwd.clone(),
+                    command.to_string(),
+                    &ctx.session_id,
+                    &ctx.call_id,
+                )
                 .await?;
+            let log = job
+                .log_path
+                .clone()
+                .unwrap_or_else(|| "<log file unavailable>".to_string());
+            // 与 ZCode 逐句对齐的契约：id、日志路径、完成后会通知、中途怎么看、
+            // 以及「后台命令改的目录不影响后续命令」这条最容易踩的坑。
             let mut body = format!(
-                "Started in the background as job `{id}`.\n\
-Command: {command}\n\
-Working directory: {cwd}\n\n\
-It keeps running after this turn. The user can watch and stop it in the 后台终端 panel. \
-Poll `background_list` to check status/output, or `background_kill` to stop it.",
+                "Command running in background with ID: {id}. \
+Output is being written to: {log}. \
+You will be notified when it completes. \
+To check interim output, use Read on that file path. \
+Session cwd remains {cwd}; directory changes made by the backgrounded command do not apply to subsequent commands.",
                 id = job.id,
-                command = command,
+                log = log,
                 cwd = cwd.display(),
             );
             if !sandbox_notes.is_empty() {
@@ -1977,7 +1989,7 @@ Poll `background_list` to check status/output, or `background_kill` to stop it."
             }
             return Ok(ToolOutcome {
                 ok: true,
-                title: format!("Started in background · {}", truncate(if description.trim().is_empty() { command } else { description }, 60)),
+                title: format!("Running in background · {}", truncate(if description.trim().is_empty() { command } else { description }, 60)),
                 display: DisplayKind::Plain(body.clone()),
                 for_model: body,
             });
@@ -3301,6 +3313,9 @@ pub async fn plugin_admin(
                 commands,
                 tools: tools.clone(),
                 prompt,
+                // styles / settings 只能由用户或插件作者直接写 plugin.json：
+                // plugin_create 让模型往页面里塞 CSS 没有正当场景。
+                ..Default::default()
             };
             // 与内置工具重名会被内置遮蔽，提前告知
             let builtin: Vec<String> = Registry::new(std::path::PathBuf::from("."))

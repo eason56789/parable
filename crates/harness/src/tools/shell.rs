@@ -300,6 +300,25 @@ pub async fn bash(
     cid: &str,
     description: &str,
 ) -> Result<ToolOutcome, HarnessError> {
+    bash_logged(command, cwd, timeout_ms, hub, sid, cid, description, None).await
+}
+
+/// 同 [`bash`]，额外把每一行输出追加到 `log_path`。
+///
+/// 后台任务（`bash(background:true)`）需要一份磁盘上的日志：模型只拿到
+/// 「输出写在哪个文件」+ 结束后一次性回填的尾巴，中途想看得自己 Read 那个
+/// 文件（ZCode 同款契约：`Output is being written to: <path>`）。前台调用
+/// 传 `None`，行为与改前完全一致。
+pub async fn bash_logged(
+    command: &str,
+    cwd: &Path,
+    timeout_ms: u64,
+    hub: &crate::event::EventHub,
+    sid: &str,
+    cid: &str,
+    description: &str,
+    log_path: Option<&Path>,
+) -> Result<ToolOutcome, HarnessError> {
     // P3：timeout 双端 clamp——调用方（shell_tools.rs）已对模型入参 min(600_000)，
     // 这里兜住 term.rs 等其它调用路径；下限 1s 防止 0/负值让 select 立即超时。
     let timeout_ms = timeout_ms.clamp(1_000, MAX_TIMEOUT_MS);
@@ -345,6 +364,22 @@ pub async fn bash(
     let out_buf: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
     let err_buf: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
+    // 后台任务的落盘日志：行级追加，失败不影响命令本身（日志是附加产物，
+    // 磁盘满/权限不足不该让命令「跑不了」）。
+    let log_file: Option<Arc<Mutex<std::fs::File>>> = log_path.and_then(|p| {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .ok()
+            .map(|f| Arc::new(Mutex::new(f)))
+    });
+    let log_out = log_file.clone();
+    let log_err = log_file.clone();
+
     let out_task = tokio::spawn({
         let buf = out_buf.clone();
         async move {
@@ -370,6 +405,13 @@ pub async fn bash(
                             };
                             if emit {
                                 hub.publish(&sid, "tool.progress", json!({"callId": cid, "chunk": line}));
+                                if let Some(lf) = &log_out {
+                                    use std::io::Write;
+                                    if let Ok(mut f) = lf.lock() {
+                                        let _ = writeln!(f, "{line}");
+                                        let _ = f.flush();
+                                    }
+                                }
                             }
                         }
                     }
@@ -395,6 +437,14 @@ pub async fn bash(
                             if g.len() < MAX_OUTPUT {
                                 g.push_str(&line);
                                 g.push('\n');
+                            }
+                            drop(g);
+                            if let Some(lf) = &log_err {
+                                use std::io::Write;
+                                if let Ok(mut f) = lf.lock() {
+                                    let _ = writeln!(f, "{line}");
+                                    let _ = f.flush();
+                                }
                             }
                         }
                     }

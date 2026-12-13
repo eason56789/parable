@@ -130,6 +130,9 @@ struct Rect {
 /// Per-process bridge: owns the launched browser and the live CDP session.
 pub struct ComputerBridge {
     port: u16,
+    /// 端口是否来自桌面壳的同窗口子 WebView2（PARABLE_BROWSER_CDP_PORT）。
+    /// 为真时 harness 只负责连，不负责拉起/杀掉浏览器进程。
+    attached: bool,
     child: Mutex<Option<tokio::process::Child>>,
     cdp: Mutex<Option<Cdp>>,
     /// 串行化 `ensure()` 的建连/拉起流程。多个 computer_* 工具并行调用时，
@@ -183,32 +186,23 @@ impl ComputerBridge {
         self.headless.read().map(|g| *g).unwrap_or(true)
     }
 
-    /// 为「在独立窗口里打开这个链接」显式拉起可见浏览器并在其中导航。
-    ///
-    /// 与 `navigate_to` 的区别是它不管 `browser_headless` 设置：用户主动
-    /// 选「内置浏览器·窗口」就是想要一个看得见的窗口，无头实例根本没有
-    /// 窗口可看，链接会像是点了没反应。先按可见模式重建，再导航。
-    pub async fn navigate_in_window(&self, url: &str) -> Result<(), HarnessError> {
-        let url = normalize_url(url)?;
-        if self.is_headless() {
-            if let Ok(mut g) = self.headless.write() {
-                *g = false;
-            }
-            self.kill_browser().await;
-        }
-        self.cmd("Page.navigate", json!({ "url": url })).await?;
-        Ok(())
-    }
-
     pub fn new() -> Self {
         // 调试端口随机取一个空闲端口,不再固定 9222:固定端口等于给本机其他
         // 进程一个可抢占/伪装的稳定入口。PARABLE_CDP_PORT 仍可显式指定。
-        let port = std::env::var("PARABLE_CDP_PORT")
+        //
+        // PARABLE_BROWSER_CDP_PORT 是桌面壳的「同窗口子 WebView2」方案：
+        // 壳自己建好一块 browser webview 并开了调试端口，harness 直接连它，
+        // 不再另外拉起 Edge/Chrome。没有这个变量（浏览器版 / Linux / 无壳）
+        // 才回落到原来的外置 Chromium。
+        let attached_port = std::env::var("PARABLE_BROWSER_CDP_PORT")
             .ok()
-            .and_then(|p| p.parse().ok())
+            .and_then(|p| p.parse::<u16>().ok());
+        let port = attached_port
+            .or_else(|| std::env::var("PARABLE_CDP_PORT").ok().and_then(|p| p.parse().ok()))
             .unwrap_or_else(pick_free_port);
         Self {
             port,
+            attached: attached_port.is_some(),
             child: Mutex::new(None),
             cdp: Mutex::new(None),
             target_id: Mutex::new(None),
@@ -367,6 +361,49 @@ impl ComputerBridge {
             .and_then(|d| d.as_str())
             .map(|s| s.to_string())
             .ok_or_else(|| HarnessError::Tool("截图响应缺少 data".into()))
+    }
+
+    /// 侧栏实况用的轻量截图（JPEG q72）。
+    ///
+    /// 侧栏只在一个几百像素宽的框里显示这张图，之前每 2.6s 传一张 1280×800
+    /// 的无损 PNG（base64 常常 2–4 MB）：WebView2 每帧都要解码上千万像素，
+    /// 内存和主线程一起被吃掉，面板开久了就是「浏览器卡死」。JPEG 把体积
+    /// 压到十分之一左右，视觉上看不出差别（模型工具仍用无损 PNG）。
+    pub async fn ui_screenshot_jpeg(&self) -> Result<String, HarnessError> {
+        let r = self
+            .cmd(
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 72, "captureBeyondViewport": false}),
+            )
+            .await?;
+        r.get("data")
+            .and_then(|d| d.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| HarnessError::Tool("截图响应缺少 data".into()))
+    }
+
+    /// 重启受控浏览器：杀掉实例、清掉 CDP 连接，下一次访问时按需重建。
+    ///
+    /// 页面把渲染进程跑死（或某个 target 卡在 beforeunload）时，CDP 命令会
+    /// 一直挂到超时；侧栏这时只能看着一张旧图。与其让用户重开软件，给一个
+    /// 「重启浏览器」的按钮，把这一层整个换新。
+    pub async fn restart(&self) -> Result<(), HarnessError> {
+        // 桌面壳的 WebView2 是壳的窗口，harness 杀不掉也不该杀：断掉 CDP，
+        // 下一次访问重新连（页面本身由前端 reload/导航刷新）。
+        if !self.attached {
+            self.kill_browser().await;
+        }
+        {
+            let mut cdp = self.cdp.lock().await;
+            *cdp = None;
+        }
+        {
+            let mut t = self.target_id.lock().await;
+            *t = None;
+        }
+        self.jar_injected
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
 
     /// 侧栏滚轮穿透：坐标是页面视口 CSS 像素。
@@ -687,20 +724,22 @@ impl ComputerBridge {
         let client = reqwest::Client::new();
         // 只认 Chromium 系(/json/version 的 Browser 字段):防止本机其他进程
         // 恰好占用该端口后被当成受控浏览器接管 CDP。
-        if !self.chromium_listening(&client).await {
-            // 桌面壳：内置浏览器窗口是按需创建的。先发一个请求信号让壳
-            // 建窗口（它是唯一能建 WebView2 的一方），等端口就绪；超时
-            // 再退回进程内直接拉起外置 Edge（浏览器版 / 无壳场景）。
-            if request_shell_browser_window() {
-                for _ in 0..40 {
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    if self.chromium_listening(&client).await {
-                        break;
-                    }
+        if self.attached {
+            // 桌面壳的同窗口子 WebView2：进程由壳持有，harness 只等它的调试
+            // 端口就绪。绝不能在超时后自己再拉一个 Edge——那会变成两块浏览器，
+            // 截图/点击分叉（旧「Parable Browser」窗口就是这么把界面顶死的）。
+            for _ in 0..50 {
+                if self.chromium_listening(&client).await {
+                    break;
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             }
-        }
-        if !self.chromium_listening(&client).await {
+            if !self.chromium_listening(&client).await {
+                return Err(HarnessError::Tool(
+                    "侧栏浏览器视图还没就绪（子 WebView2 的调试端口没有响应）".into(),
+                ));
+            }
+        } else if !self.chromium_listening(&client).await {
             self.launch_browser().await?;
         }
         let r = self.connect_target(&client, None).await;
@@ -754,7 +793,9 @@ impl ComputerBridge {
                 .cmd(
                     "Runtime.evaluate",
                     json!({
-                        "expression": "document.title = 'Parable Browser'",
+                        // 独立「Parable Browser」窗口已删除，这里只在可见模式下给
+                        // 受控页面一个可辨认的标题（不再叫 Parable Browser）。
+                        "expression": "document.title = 'Parable'",
                         "returnByValue": true,
                     }),
                 )
@@ -1498,19 +1539,6 @@ async fn reap_stale_profile_users(dir: &std::path::Path) {
     }
 }
 
-/// 请求桌面壳按需创建内置浏览器窗口（壳轮询这个文件）。
-///
-/// 返回 false = 不在桌面壳里（浏览器版 / headless 服务），调用方应退回自己
-/// 拉起外置 Edge。
-fn request_shell_browser_window() -> bool {
-    // 只有壳会设置这个变量。
-    if std::env::var("PARABLE_BW_ARGS").is_err() {
-        return false;
-    }
-    let sig = crate::config::Config::home_dir().join("browser-window.request");
-    std::fs::write(&sig, b"1").is_ok()
-}
-
 /// 用系统默认浏览器（Edge / Chrome / …，取决于用户的文件关联）打开一个 URL。
 ///
 /// 调用方负责校验协议与字符集（见 `normalize_url`）。
@@ -1998,18 +2026,20 @@ pub async fn select_option(a: &Value, ctx: &super::tools::ToolCtx) -> Result<sup
 /// browser_navigate：打开网址 / 后退 / 前进 / 刷新，等加载稳定后观察。
 ///
 /// `target` 让模型选择页面去哪里：builtin（默认，内置浏览器的共用视图，
-/// 之后还能读/截图）、window（可见独立窗口，同样可读）、system（用户的
-/// 系统默认浏览器——页面从此在 Parable 之外，模型读不到，只在用户明确
-/// 要求"用我自己的浏览器打开"时使用）。
+/// 之后还能读/截图）、system（用户的系统默认浏览器——页面从此在 Parable
+/// 之外，模型读不到，只在用户明确要求"用我自己的浏览器打开"时使用）。
+/// 旧版的 `window`（独立浏览器窗口）已删除：那个窗口和侧栏抢同一个受控页面，
+/// 是卡死的来源；`window` 现在按 builtin 处理，保持旧会话/旧参数不报错。
 pub async fn navigate(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
     let bridge = bridge_of(ctx)?;
     let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("open");
     let target = a.get("target").and_then(|v| v.as_str()).unwrap_or("builtin");
     let target = match target {
-        "builtin" | "window" | "system" => target,
+        "builtin" | "window" => "builtin",
+        "system" => "system",
         other => {
             return Err(HarnessError::Tool(format!(
-                "target 必须是 builtin | window | system，收到 `{other}`"
+                "target 必须是 builtin | system，收到 `{other}`"
             )))
         }
     };
@@ -2065,13 +2095,7 @@ pub async fn navigate(a: &Value, ctx: &super::tools::ToolCtx) -> Result<super::t
         }
         _ => {
             let url = normalize_url(&what)?;
-            if target == "window" {
-                // 可见独立窗口：用户（或模型）明确要围观，无头实例没有窗口
-                // 可看，先按可见模式重建。
-                bridge.navigate_in_window(&url).await?;
-            } else {
-                bridge.cmd("Page.navigate", json!({"url": url})).await?;
-            }
+            bridge.cmd("Page.navigate", json!({"url": url})).await?;
         }
     }
     bridge.wait_ready(8000).await;

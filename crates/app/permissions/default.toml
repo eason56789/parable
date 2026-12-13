@@ -1,0 +1,13 @@
+# 应用自带命令的权限声明。
+# Tauri v2 的 ACL 对 app 自己的 command 同样生效（默认全部拒绝），
+# 所以毛玻璃的命令必须在这里显式放行，否则页面 invoke 会收到
+# "Command ... not allowed by ACL"。
+[[permission]]
+identifier = "allow-glass-bg"
+description = "每帧读窗口位置 + 抓窗口后方的桌面快照，用作毛玻璃背板"
+commands.allow = ["glass_pos", "glass_pos_wait", "glass_shot"]
+
+[[permission]]
+identifier = "allow-browser-pane"
+description = "侧栏内置浏览器：把视口矩形同步给同窗口的原生子 WebView2"
+commands.allow = ["browser_rect", "browser_load"]

@@ -330,8 +330,9 @@ pub struct Config {
     /// 关闭 = 可见 app 窗口（围观 agent 操作）。
     #[serde(default = "default_true")]
     pub browser_headless: bool,
-    /// 用户点链接时去哪里打开："side"（内置浏览器右侧面板）/ "window"
-    /// （内置浏览器独立窗口）/ "system"（系统默认浏览器）。
+    /// 用户点链接时去哪里打开："side"（内置浏览器右侧面板）/ "system"
+    /// （系统默认浏览器）。旧值 "window"（独立浏览器窗口）已废弃，读到时
+    /// 一律按 "side" 处理。
     #[serde(default = "default_link_target")]
     pub link_target: String,
     /// OS 级桌面接管预允许（TakeoverGate）：开启后 desktop_* 工具不再弹

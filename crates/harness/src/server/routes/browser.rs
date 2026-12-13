@@ -193,10 +193,21 @@ pub(crate) async fn browser_state(State(state): State<SharedState>) -> Response 
     let bridge = state.agent.computer.clone();
     let meta = bridge.ui_meta().await;
     // 截图失败（浏览器还没起来）不拖垮整个请求：侧栏仍能显示 URL 与标题。
-    let screenshot = bridge.ui_screenshot_png().await.ok();
+    // 侧栏只做「实况」，用 JPEG（体积约为 PNG 的 1/10），见 ui_screenshot_jpeg。
+    let screenshot = bridge.ui_screenshot_jpeg().await.ok();
     let mut v = browser_meta_json(&meta);
     v["screenshot"] = json!(screenshot);
+    v["screenshotMime"] = json!("image/jpeg");
     Json(v).into_response()
+}
+
+/// POST /api/browser/restart — 换掉卡住的浏览器实例（侧栏菜单「重启浏览器」）。
+pub(crate) async fn browser_restart(State(state): State<SharedState>) -> Response {
+    let bridge = state.agent.computer.clone();
+    match bridge.restart().await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => server_error(e),
+    }
 }
 
 /// GET /api/browser/text — 页面可见文本，只在用户展开「页面文本」时取。
@@ -210,9 +221,9 @@ pub(crate) async fn browser_text(State(state): State<SharedState>) -> Response {
 #[derive(Debug, Deserialize)]
 pub(crate) struct BrowserNavigateReq {
     url: String,
-    /// "window" 时按可见窗口模式打开（不管 browser_headless 设置）：
-    /// 用户选了「内置浏览器·窗口」就是要看见窗口。缺省 / 其它值按普通
-    /// 导航处理（沿用当前 headless 状态）。
+    /// 旧版支持 `mode:"window"`（独立浏览器窗口）。那个窗口和侧栏浏览器抢
+    /// 同一个受控页面（同一份 CDP 会话、同一张截图），是「浏览器卡死」的来源，
+    /// 已整体删除；这里保留字段只为了旧前端/旧链接不报 400，值被忽略。
     #[serde(default)]
     mode: Option<String>,
 }
@@ -222,13 +233,9 @@ pub(crate) async fn browser_navigate(
     State(state): State<SharedState>,
     Json(r): Json<BrowserNavigateReq>,
 ) -> Response {
+    let _ = &r.mode;
     let bridge = state.agent.computer.clone();
-    let res = if r.mode.as_deref() == Some("window") {
-        bridge.navigate_in_window(&r.url).await
-    } else {
-        bridge.navigate_to(&r.url).await
-    };
-    match res {
+    match bridge.navigate_to(&r.url).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => bad_request(&e.to_string()),
     }

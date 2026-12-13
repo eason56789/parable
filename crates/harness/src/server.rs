@@ -423,6 +423,9 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/memory/{id}", patch(update_memory).delete(delete_memory))
         // 技能：磁盘上的 SKILL.md，按 用户/项目 两个作用域
         .route("/skills", get(list_skills).post(save_skill))
+        // 导入：仓库地址 / 本地 zip 包 / 本地文件夹（内含 SKILL.md）
+        .route("/skills/import", post(import_skill))
+        .route("/skills/pick-zip", post(pick_skill_zip))
         .route("/skills/{scope}/{id}", get(get_skill).delete(delete_skill))
         .route("/skills/{scope}/{id}/enabled", post(toggle_skill))
         // 智能体库（agent definitions）。挂在 /agents 下的静态分支 defs，
@@ -443,6 +446,11 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/team/tasks", post(create_team_task))
         .route("/team/tasks/{id}", patch(update_team_task))
         .route("/plugins", get(list_plugins))
+        // 插件声明的设置项：宿主渲染表单，值存在 <plugin>/settings.json
+        .route(
+            "/plugins/{id}/settings",
+            get(get_plugin_settings).post(put_plugin_settings),
+        )
         .route("/plugins/{id}/toggle", post(toggle_plugin))
         .route("/plugins/{id}", axum::routing::delete(delete_plugin))
         // 会话数据治理：全量导出 / 危险区清空（设置 → 数据）
@@ -500,6 +508,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/browser/input", post(browser_input))
         .route("/browser/viewport", post(browser_viewport))
         .route("/browser/stop", post(browser_stop))
+        .route("/browser/restart", post(browser_restart))
         // 内置浏览器操作：后退 / 前进 / 刷新 / 侧栏点击穿透
         .route("/browser/back", post(browser_history_go::<-1>))
         .route("/browser/forward", post(browser_history_go::<1>))
@@ -953,6 +962,40 @@ pub async fn serve_in(
     {
         let agent = agent.clone();
         tokio::spawn(async move { agent.hydrate_stats().await });
+    }
+    // 后台任务完成 → 唤醒模型。
+    //
+    // 会话正在跑时什么都不用做：轮次的步骤边界会自己取走通知（见
+    // drain_background_notices）。这里是「跑完时那一轮早已结束」的情况：
+    // 替模型起一轮隐藏提问，让它自己决定要不要读输出、要不要接着干。
+    {
+        let agent = agent.clone();
+        let mut rx = hub.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        if ev.kind != "term.end" || ev.session_id.is_empty() {
+                            continue;
+                        }
+                        // 只有模型自己起的后台命令需要回填；用户手敲的终端结束
+                        // （origin=user，无 sessionId）不打扰模型。
+                        let notify = ev
+                            .payload
+                            .get("notifyAgent")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if !notify {
+                            continue;
+                        }
+                        let sid = ev.session_id.clone();
+                        agent.wake_for_background(&sid).await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
     }
     // Background scheduler: every 20s, fire tasks whose occurrence has passed.
     // Delivery is an ordinary follow-up turn into the target session.

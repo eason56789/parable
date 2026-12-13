@@ -287,8 +287,9 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                 }
                 "linkTarget" | "link_target" => {
                     // 只接受已知值：未知值原样落盘会让前端路由到不存在的分支。
+                    // "window"（独立浏览器窗口）已删除，旧配置回落 "side"。
                     let s = val.as_str().unwrap_or("side");
-                    cfg.link_target = if matches!(s, "side" | "window" | "system") {
+                    cfg.link_target = if matches!(s, "side" | "system") {
                         s.to_string()
                     } else {
                         "side".to_string()

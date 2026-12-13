@@ -309,9 +309,441 @@ pub fn save(
         .map_err(|e| HarnessError::Config(e))
 }
 
+/* ------------------------------------------------------------------ *
+ * 导入：skill 包（zip / 文件夹）与仓库地址
+ *
+ * 一个「skill 包」就是任意压缩包，只要里面某个目录含有 `SKILL.md`。
+ * 仓库地址则是这条路径的线上版本：把 GitHub 仓库的 zipball 拉下来，
+ * 按同样的规则找 `SKILL.md`。两种情况装完都是一个标准 skill 目录，
+ * 之后与手写的 skill 没有区别（可禁用、可编辑、可删除）。
+ *
+ * 安全边界：
+ *   - 只读取包内文件，绝不按包内路径写盘（防 zip-slip）；
+ *   - 单文件 4 MB、整包 32 MB、最多 400 个文件、一次最多 40 个 skill；
+ *   - 目标目录名一律 slug 化，`..`/`/`/`:` 这类字符进不了路径。
+ * ------------------------------------------------------------------ */
+
+const MAX_IMPORT_FILE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMPORT_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_IMPORT_FILES: usize = 400;
+const MAX_IMPORT_SKILLS: usize = 40;
+
+struct ArchiveFile {
+    /// 包内相对路径，统一用 `/` 分隔，已去掉开头的 `./`。
+    name: String,
+    data: Vec<u8>,
+}
+
+/// 读一个 zip 包到内存。只收普通文件，目录项与越界路径直接丢掉。
+fn read_zip(bytes: &[u8]) -> Result<Vec<ArchiveFile>, HarnessError> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut zip = zip::ZipArchive::new(cursor)
+        .map_err(|e| HarnessError::Config(format!("不是有效的 zip 包: {e}")))?;
+    let mut out: Vec<ArchiveFile> = Vec::new();
+    let mut total = 0usize;
+    for i in 0..zip.len() {
+        if out.len() >= MAX_IMPORT_FILES {
+            break;
+        }
+        let Ok(mut f) = zip.by_index(i) else { continue };
+        if f.is_dir() {
+            continue;
+        }
+        // enclosed_name 会拒绝 `..`、绝对路径与盘符前缀，防 zip-slip。
+        let Some(path) = f.enclosed_name() else { continue };
+        let name = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let size = f.size() as usize;
+        if size > MAX_IMPORT_FILE_BYTES {
+            continue;
+        }
+        total += size;
+        if total > MAX_IMPORT_TOTAL_BYTES {
+            return Err(HarnessError::Config(
+                "压缩包解压后超过 32 MB，已中止导入".into(),
+            ));
+        }
+        let mut data = Vec::with_capacity(size.min(64 * 1024));
+        use std::io::Read as _;
+        if f.read_to_end(&mut data).is_err() {
+            continue;
+        }
+        out.push(ArchiveFile { name, data });
+    }
+    Ok(out)
+}
+
+fn zip_stem(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base.trim_end_matches(".zip").trim_end_matches(".ZIP").to_string()
+}
+
+/// 找包里所有「含有 SKILL.md 的目录」，返回 `(根前缀, 该 skill 的文件)`。
+fn group_skills(files: Vec<ArchiveFile>) -> Vec<(String, Vec<ArchiveFile>)> {
+    let mut roots: Vec<String> = Vec::new();
+    for f in &files {
+        if let Some(rest) = f.name.strip_suffix("SKILL.md") {
+            let root = rest.trim_end_matches('/').to_string();
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    // 浅的在前：仓库根既是一个 skill、子目录里又是一个 skill 时，两者都装。
+    roots.sort_by_key(|r| r.matches('/').count());
+    let mut out = Vec::new();
+    for root in roots {
+        let prefix = if root.is_empty() {
+            String::new()
+        } else {
+            format!("{root}/")
+        };
+        let members: Vec<ArchiveFile> = files
+            .iter()
+            .filter(|f| f.name.starts_with(&prefix))
+            .map(|f| ArchiveFile {
+                name: f.name[prefix.len()..].to_string(),
+                data: f.data.clone(),
+            })
+            .filter(|f| !f.name.is_empty() && !f.name.split('/').any(|seg| seg == ".."))
+            .collect();
+        out.push((root, members));
+    }
+    out
+}
+
+/// 没有 front matter 的 SKILL.md 也照收：用目录名 + 首段文字补一段合法头部。
+/// 导入的价值在于「别人写的东西能直接用」，不该因为少三行 YAML 就整包失败。
+fn ensure_front_matter(text: &str, fallback_name: &str) -> String {
+    if text.trim_start().starts_with("---") {
+        return text.to_string();
+    }
+    let mut desc = String::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            if desc.is_empty() {
+                continue;
+            }
+            break;
+        }
+        if !desc.is_empty() {
+            desc.push(' ');
+        }
+        desc.push_str(l);
+        if desc.chars().count() > 200 {
+            break;
+        }
+    }
+    if desc.is_empty() {
+        desc = format!("Imported skill {fallback_name}");
+    }
+    let desc = desc.replace('\n', " ");
+    fn yaml_quote(s: &str) -> String {
+        let first = s.chars().next().unwrap_or('a');
+        let needs = s.contains(':')
+            || s.contains('#')
+            || s.contains("  ")
+            || matches!(
+                first,
+                '*' | '&' | '!' | '|' | '>' | '@' | '`' | '%' | '{' | '[' | '-' | '?'
+            );
+        if needs {
+            format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            s.to_string()
+        }
+    }
+    format!(
+        "---\nname: {}\ndescription: {}\n---\n\n{}",
+        yaml_quote(fallback_name),
+        yaml_quote(&desc),
+        text.trim_start()
+    )
+}
+
+fn write_skill_dir(
+    scope: &str,
+    workspace: &Path,
+    members: &[ArchiveFile],
+    dir_hint: &str,
+) -> Result<Skill, HarnessError> {
+    let skill_md = members
+        .iter()
+        .find(|f| f.name == "SKILL.md")
+        .ok_or_else(|| HarnessError::Config("skill 目录里没有 SKILL.md".into()))?;
+    let raw = String::from_utf8_lossy(&skill_md.data).to_string();
+    let hinted = ensure_front_matter(&raw, &slugify(dir_hint));
+    if let Ok(s) = parse(&slugify(dir_hint), scope, &hinted) {
+        let slug = slugify(&s.name);
+        if !slug.is_empty() {
+            let root = scope_dir(scope, workspace).join(&slug);
+            std::fs::create_dir_all(&root)?;
+            for f in members {
+                let target = root.join(f.name.replace('\\', "/"));
+                // 目标路径必须仍在 root 内（双保险，enclosed_name 已挡过一次）。
+                if !target.starts_with(&root) {
+                    continue;
+                }
+                if let Some(dir) = target.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let data = if f.name == "SKILL.md" {
+                    hinted.as_bytes().to_vec()
+                } else {
+                    f.data.clone()
+                };
+                crate::atomic_write(&target, &data)?;
+            }
+            let mut skill = parse(&slug, scope, &hinted).map_err(HarnessError::Config)?;
+            skill.path = root.join("SKILL.md").display().to_string();
+            return Ok(skill);
+        }
+    }
+    Err(HarnessError::Config(format!(
+        "SKILL.md 无法解析（{dir_hint}）：需要有 name / description 头部"
+    )))
+}
+
+/// 从一个 zip 包的字节导入一个或多个 skill。
+pub fn install_archive_bytes(
+    bytes: &[u8],
+    scope: &str,
+    workspace: &Path,
+    name_hint: &str,
+) -> Result<Vec<Skill>, HarnessError> {
+    let files = read_zip(bytes)?;
+    let groups = group_skills(files);
+    if groups.is_empty() {
+        return Err(HarnessError::Config(
+            "压缩包里没有找到任何 SKILL.md".into(),
+        ));
+    }
+    if groups.len() > MAX_IMPORT_SKILLS {
+        return Err(HarnessError::Config(format!(
+            "一次最多导入 {MAX_IMPORT_SKILLS} 个 skill，这个包里有 {} 个",
+            groups.len()
+        )));
+    }
+    let mut installed = Vec::new();
+    for (root, members) in groups {
+        let hint = if root.is_empty() {
+            name_hint.to_string()
+        } else {
+            root.rsplit('/').next().unwrap_or(&root).to_string()
+        };
+        match write_skill_dir(scope, workspace, &members, &hint) {
+            Ok(s) => installed.push(s),
+            Err(e) => tracing::warn!("导入 skill {} 失败: {e}", root),
+        }
+    }
+    if installed.is_empty() {
+        return Err(HarnessError::Config(
+            "包里的 SKILL.md 都没能导入（缺少 name/description 头部？）".into(),
+        ));
+    }
+    Ok(installed)
+}
+
+/// 从本地 zip 文件导入。
+pub fn install_zip_file(
+    path: &Path,
+    scope: &str,
+    workspace: &Path,
+) -> Result<Vec<Skill>, HarnessError> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() > MAX_IMPORT_TOTAL_BYTES {
+        return Err(HarnessError::Config("文件超过 32 MB，已中止导入".into()));
+    }
+    let hint = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| zip_stem(&path.to_string_lossy()));
+    install_archive_bytes(&bytes, scope, workspace, &hint)
+}
+
+/// 从一个本地目录导入（用户已经解压好、或直接把别人的 skill 目录拖进来）。
+pub fn install_dir(path: &Path, scope: &str, workspace: &Path) -> Result<Vec<Skill>, HarnessError> {
+    if !path.is_dir() {
+        return Err(HarnessError::Config("不是文件夹".into()));
+    }
+    let mut files = Vec::new();
+    let mut total = 0usize;
+    let walker = walkdir::WalkDir::new(path)
+        .max_depth(8)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let n = e.file_name().to_string_lossy();
+            !(e.file_type().is_dir() && (n == ".git" || n == "node_modules" || n == ".parable"))
+        });
+    for entry in walker.flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if files.len() >= MAX_IMPORT_FILES {
+            break;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let size = meta.len() as usize;
+        if size > MAX_IMPORT_FILE_BYTES {
+            continue;
+        }
+        total += size;
+        if total > MAX_IMPORT_TOTAL_BYTES {
+            return Err(HarnessError::Config("目录内容超过 32 MB，已中止导入".into()));
+        }
+        let Ok(rel) = entry.path().strip_prefix(path) else { continue };
+        let name = rel.to_string_lossy().replace('\\', "/");
+        if name.is_empty() {
+            continue;
+        }
+        if let Ok(data) = std::fs::read(entry.path()) {
+            files.push(ArchiveFile { name, data });
+        }
+    }
+    let hint = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "skill".into());
+    let groups = group_skills(files);
+    if groups.is_empty() {
+        return Err(HarnessError::Config("这个文件夹里没有 SKILL.md".into()));
+    }
+    let mut installed = Vec::new();
+    for (root, members) in groups {
+        let hint = if root.is_empty() {
+            hint.clone()
+        } else {
+            root.rsplit('/').next().unwrap_or(&root).to_string()
+        };
+        if let Ok(s) = write_skill_dir(scope, workspace, &members, &hint) {
+            installed.push(s);
+        }
+    }
+    if installed.is_empty() {
+        return Err(HarnessError::Config("没有可导入的 skill".into()));
+    }
+    Ok(installed)
+}
+
+/// 把仓库地址翻译成「可以直接下载的 zip」。
+///
+/// 支持：
+///   - `https://github.com/o/r`              → 默认分支 zipball
+///   - `https://github.com/o/r/tree/b/sub`   → 指定分支 zipball（装整包，全部 skill）
+///   - `https://api.github.com/repos/o/r/zipball/b` / `…/archive/refs/heads/b.zip`
+///   - 任意以 `.zip` 结尾、或返回 zip 的直链
+pub fn repo_zip_url(raw: &str) -> Result<String, HarnessError> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(HarnessError::Config("仓库地址不能为空".into()));
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        if let Some(rest) = lower
+            .strip_prefix("https://github.com/")
+            .or_else(|| lower.strip_prefix("http://github.com/"))
+            .or_else(|| lower.strip_prefix("https://www.github.com/"))
+        {
+            // 保留原始大小写：owner/repo 不区分大小写，分支名区分。
+            let orig_rest = &url[url.len() - rest.len()..];
+            let mut parts = orig_rest.split('/');
+            let owner = parts.next().unwrap_or("");
+            let repo = parts.next().unwrap_or("").trim_end_matches(".git");
+            if owner.is_empty() || repo.is_empty() {
+                return Err(HarnessError::Config(
+                    "仓库地址应形如 https://github.com/owner/repo".into(),
+                ));
+            }
+            let tail: Vec<&str> = parts.collect();
+            let branch = if tail.len() >= 2 && (tail[0] == "tree" || tail[0] == "blob") {
+                Some(tail[1].to_string())
+            } else if tail.len() == 1 && !tail[0].is_empty() && tail[0] != "tree" {
+                Some(tail[0].to_string())
+            } else {
+                None
+            };
+            return Ok(match branch {
+                Some(b) => format!("https://api.github.com/repos/{owner}/{repo}/zipball/{b}"),
+                None => format!("https://api.github.com/repos/{owner}/{repo}/zipball"),
+            });
+        }
+        if lower.ends_with(".zip")
+            || lower.contains("/zipball")
+            || lower.contains("/archive/refs/")
+            || lower.contains("codeload.")
+        {
+            return Ok(url.to_string());
+        }
+        return Err(HarnessError::Config(
+            "目前只支持 GitHub 仓库地址，或一个直接指向 zip 包的链接".into(),
+        ));
+    }
+    // `owner/repo` 简写
+    let shorth = url.trim_end_matches(".git");
+    if shorth.split('/').count() == 2 && !shorth.contains(' ') {
+        return Ok(format!("https://api.github.com/repos/{shorth}/zipball"));
+    }
+    Err(HarnessError::Config(
+        "请填 https://github.com/owner/repo，或选择本地 zip 包".into(),
+    ))
+}
+
+/// 下载仓库 zipball 并导入其中的 skill。
+pub async fn install_from_repo(
+    url: &str,
+    scope: &str,
+    workspace: &Path,
+) -> Result<Vec<Skill>, HarnessError> {
+    let zip_url = repo_zip_url(url)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .user_agent("parable-skill-import/1.0")
+        .build()
+        .map_err(|e| HarnessError::Other(format!("HTTP 客户端初始化失败: {e}")))?;
+    let resp = client
+        .get(&zip_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| HarnessError::Other(format!("下载仓库失败: {e}")))?;
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let hint = match code.as_u16() {
+            404 => "（仓库不存在、是私有仓库，或分支名写错了）",
+            403 => "（GitHub 限流或仓库不可访问）",
+            _ => "",
+        };
+        return Err(HarnessError::Other(format!(
+            "下载仓库失败: HTTP {code}{hint}"
+        )));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| HarnessError::Other(format!("读取仓库内容失败: {e}")))?;
+    if bytes.len() > MAX_IMPORT_TOTAL_BYTES {
+        return Err(HarnessError::Config("仓库压缩包超过 32 MB，已中止导入".into()));
+    }
+    let hint = url
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .rsplit('/')
+        .next()
+        .unwrap_or("skill")
+        .to_string();
+    install_archive_bytes(&bytes, scope, workspace, &hint)
+}
+
 /// Delete a skill directory.
-pub fn remove(workspace: &Path, scope: &str, id: &str) -> Result<bool, HarnessError> {
-    let slug = slugify(id);
+pub fn remove(workspace: &Path, scope: &str, id: &str) -> Result<bool, HarnessError> {    let slug = slugify(id);
     if slug.is_empty() {
         return Err(HarnessError::Config("invalid skill id".into()));
     }
@@ -621,5 +1053,129 @@ mod tests {
         let sc = Scratch::new("trav");
         let ws = sc.ws();
         assert!(remove(&ws, "project", "../../etc").unwrap_or(false) == false);
+    }
+
+    /* ---------------- 导入：zip 包 / 仓库地址 ---------------- */
+
+    /// 造一个只含 `SKILL.md` 的最小 zip 包（可选多套一层目录）。
+    fn zip_with(entries: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, body) in entries {
+                zw.start_file(*name, opts).unwrap();
+                zw.write_all(body.as_bytes()).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    #[test]
+    fn imports_a_skill_from_a_zip_under_a_wrapper_dir() {
+        let sc = Scratch::new("impzip");
+        let ws = sc.ws();
+        let bytes = zip_with(&[
+            (
+                "toolkit-main/release/SKILL.md",
+                "---\nname: release-notes\ndescription: turn git log into notes\n---\n\n# Steps\n",
+            ),
+            ("toolkit-main/release/extra.md", "# extra\n"),
+            ("toolkit-main/README.md", "not a skill\n"),
+        ]);
+        let got = install_archive_bytes(&bytes, "user", &ws, "toolkit").unwrap();
+        assert_eq!(got.len(), 1, "只有一个目录含 SKILL.md");
+        assert_eq!(got[0].id, "release-notes");
+        // 同目录的旁挂文件要跟着装（skill 常常依赖参考文档）
+        let dir = user_dir().join("release-notes");
+        assert!(dir.join("SKILL.md").exists());
+        assert!(dir.join("extra.md").exists());
+        // 装完能被正常列出
+        let listing = list(&ws, Some("user"));
+        assert!(listing.skills.iter().any(|s| s.id == "release-notes"));
+    }
+
+    #[test]
+    fn imports_multiple_skills_and_synthesises_missing_front_matter() {
+        let sc = Scratch::new("impmulti");
+        let ws = sc.ws();
+        let bytes = zip_with(&[
+            (
+                "repo-main/a/SKILL.md",
+                "---\nname: alpha\ndescription: first\n---\nbody\n",
+            ),
+            (
+                "repo-main/b/SKILL.md",
+                "# Beta skill\n\nThis one has no front matter at all.\n",
+            ),
+        ]);
+        let got = install_archive_bytes(&bytes, "user", &ws, "repo").unwrap();
+        let ids: Vec<&str> = got.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.contains(&"alpha"), "got {ids:?}");
+        assert!(ids.contains(&"b"), "目录名兜底成 id，got {ids:?}");
+        // 没有 front matter 的那个也必须补齐头部，否则下次 scan 会报 problem
+        let listing = list(&ws, Some("user"));
+        assert!(
+            listing.problems.is_empty(),
+            "imported skills must all parse: {:?}",
+            listing.problems
+        );
+    }
+
+    #[test]
+    fn rejects_a_zip_without_any_skill() {
+        let sc = Scratch::new("impnone");
+        let ws = sc.ws();
+        let bytes = zip_with(&[("x/README.md", "nothing here\n")]);
+        let e = install_archive_bytes(&bytes, "user", &ws, "x").unwrap_err();
+        assert!(e.to_string().contains("SKILL.md"), "got: {e}");
+    }
+
+    #[test]
+    fn repo_url_maps_to_a_zipball() {
+        assert_eq!(
+            repo_zip_url("https://github.com/owner/repo").unwrap(),
+            "https://api.github.com/repos/owner/repo/zipball"
+        );
+        assert_eq!(
+            repo_zip_url("https://github.com/owner/repo.git").unwrap(),
+            "https://api.github.com/repos/owner/repo/zipball"
+        );
+        assert_eq!(
+            repo_zip_url("https://github.com/owner/repo/tree/dev/skills/x").unwrap(),
+            "https://api.github.com/repos/owner/repo/zipball/dev"
+        );
+        // 直链原样透传
+        let direct = "https://example.com/pkg.zip";
+        assert_eq!(repo_zip_url(direct).unwrap(), direct);
+        // owner/repo 简写
+        assert_eq!(
+            repo_zip_url("owner/repo").unwrap(),
+            "https://api.github.com/repos/owner/repo/zipball"
+        );
+        // 不认识的站点要明确报错，而不是悄悄去下载别的东西
+        assert!(repo_zip_url("https://gitee.com/owner/repo").is_err());
+        assert!(repo_zip_url("").is_err());
+    }
+
+    #[test]
+    fn zip_slip_entries_cannot_escape_the_skill_dir() {
+        let sc = Scratch::new("zipslip");
+        let ws = sc.ws();
+        // enclosed_name 会把 `..` 条目挡在外面：文件被丢弃，剩下的 SKILL.md 正常导入
+        let bytes = zip_with(&[
+            (
+                "s/SKILL.md",
+                "---\nname: safe\ndescription: ok\n---\nbody\n",
+            ),
+            ("s/../../evil.txt", "pwned\n"),
+        ]);
+        let got = install_archive_bytes(&bytes, "user", &ws, "s").unwrap();
+        assert_eq!(got.len(), 1);
+        assert!(!ws.join("evil.txt").exists());
+        assert!(!user_dir().join("evil.txt").exists());
     }
 }

@@ -348,7 +348,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
 /* 注：不额外收敛 .wktop 的下边距。相邻 margin 取较大值而不是相加，
    写一条 2px 也不会改变结果（.tgrp 的 8.8px 会赢），只会让读代码的人
    误以为那里更紧。 */
-.tgrp-h{display:flex;align-items:center;gap:7px;max-width:100%;padding:2px 0;border:0;background:none;color:var(--fg2);font:13px var(--sans);cursor:pointer;text-align:left;transition:color calc(.2s * var(--animd))}
+.tgrp-h{display:flex;align-items:center;gap:7px;max-width:100%;padding:1px 0;border:0;background:none;color:var(--fg2);font:13px var(--sans);cursor:pointer;text-align:left;transition:color calc(.2s * var(--animd))}
 .tgrp-h:hover{color:var(--fg)}
 .tgrp-ic{display:flex;flex:none}.tgrp-ic svg{width:14px;height:14px}
 .tgrp-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -358,9 +358,11 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .tgrp-b{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.55s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.45s * var(--animd-keep))}
 .tgrp.open .tgrp-b{grid-template-rows:1fr;opacity:1}
 .tgrp-b>div{overflow:hidden}
-.tgrp-bin{position:relative;border-left:2px solid var(--line);padding:2px 0 2px 12px;margin-left:4px;display:flex;flex-direction:column}
-.tgrp-bin .ec{margin:3px 0;animation:none}
-.tgrp-bin .ec>.eh{padding-top:3px;padding-bottom:3px}
+/* 组体成员不再套「左侧竖线 + 缩进」的嵌套框：ZCode 的过程行和组头是同一
+   列对齐的一串灰字，缩进反而把每一条都挤成二级信息。 */
+.tgrp-bin{position:relative;border-left:0;padding:1px 0 1px 0;margin-left:0;display:flex;flex-direction:column}
+.tgrp-bin .ec{margin:2px 0;animation:none}
+.tgrp-bin .ec>.eh{padding-top:4px;padding-bottom:4px}
 /* ---- 轮末改动摘要条（对标 ZCode files-changed bar）----
    默认只有一行汇总（可点展/收），展开后每行一个文件：扩展名着色图标、
    文件名、目录、±统计、以及「审阅」「打开」两个按钮。 */
@@ -492,6 +494,18 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .wktop.done .wkchev{display:flex}
 .a.folded .wktop .wkchev svg{transform:rotate(-90deg)}
 .a.nofold .wktop .wkchev{display:none}
+/* 收尾后「已工作 x 秒」是一道分节线而不是一行小字（ZCode 同款）：头部
+   与过程之间用一条整宽细线切开，过程本身在下面平铺，不再套卡片。 */
+.wktop.done{padding-bottom:7px;border-bottom:.5px solid var(--line);margin-bottom:9px}
+/* 折叠态的一行摘要：过程全收进壳里之后，总得让人看见「这轮干了什么」。
+   ZCode 是「已执行 1 命令」这一行，只在折叠态出现（展开后组头自己会说）。 */
+.wkbrief{display:none;align-items:center;gap:6px;font:13px/1.5 var(--sans);color:var(--fg2);margin:-3px 0 9px}
+.wkbrief svg{width:14px;height:14px;flex:none;opacity:.85}
+.a.folded .wkbrief{display:flex}
+/* 后台任务结束的系统提示：居中的一行淡灰小字，像微信的「对方撤回了一条消息」。
+   它不是任何一方说的话，所以不进气泡、不带按钮和时间。 */
+.sysnote{display:block;text-align:center;font:12px/1.7 var(--sans);color:var(--fg2);opacity:.5;
+  margin:18px auto 2px;max-width:78%;user-select:none;letter-spacing:.2px}
 /* 过程折叠壳（ZCode 式「已工作 x 秒」开合）：过程节点移进 .tfold，收起/展开
    用 0fr↔1fr 网格动画——与思考块 .thb、工具组 .tgrp-b 同一套机制，平滑无
    闪烁。收尾后的正文重渲染、改动摘要条留在壳外，天然可见。 */
@@ -814,7 +828,10 @@ body.has-bg #modal.open{background:var(--bg);backdrop-filter:none;-webkit-backdr
 .phrow{display:flex;gap:8px;align-items:baseline;font:12px var(--sans)}
 .phrow b{color:var(--fg2);flex:none;min-width:52px}
 .phrow code{font:12px var(--mono);color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.phlink{margin-top:auto}
+.phlink{margin-top:auto;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+/* 卡片内的按钮按内容宽度排，不跟着列宽拉成横贯整行的长条
+   （拉满的「重新生成」在二维码旁边像一条分隔线，压得信息区更挤）。 */
+.phinfo>.btn{align-self:flex-start}
 .phlink code{display:block;font:11.5px var(--mono);color:var(--fg2);word-break:break-all;margin-bottom:6px}
 .phloading{padding:80px 10px;text-align:center;color:var(--fg2);font-size:12.5px}
 .phwarn{margin-top:12px;font:11.5px var(--sans);color:var(--fg2);line-height:1.5}
@@ -941,7 +958,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 #pg p{color:var(--fg2);margin:0;line-height:1.6}
 /* 插件 / 自动化页：列表式布局 */
 /* 排版对齐技能页：1000px 容器、衬线大标题、skl 分组列表 */
-#pg .page{width:min(1000px,100%);max-width:1000px;max-height:100%;padding:38px 44px 60px;text-align:left;overflow-y:auto}
+/* 整页（插件/自动化/团队）与设置页同构：内容从顶部起排，不再被 grid 垂直居中。 */
+#pg .page{width:min(1000px,100%);max-width:1000px;max-height:100%;padding:38px 44px 60px;text-align:left;overflow-y:auto;align-self:start;justify-self:center}
 #pg .pload{display:grid;place-items:center;width:100%;padding:60px 0}
 .pg-head{margin-bottom:12px}
 .pg-head p{margin:0;color:var(--fg2);line-height:1.6}
@@ -1093,22 +1111,36 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 
 /* —— 文档轻量行 —— */
 .ec{display:flex;flex-direction:column;margin:1px 0;font:14px/1.5 var(--sans);width:100%}
-/* 单卡组：组头已经写了「已运行命令 / 正在运行命令 + 意图」，卡片自己那行
-   完全重复（用户原话：「删掉中间那一层，只要最外层和调用详情」）。
+/* 单卡组：组头已经写了这一条调用的意图（ZCode 同款只有这一行），卡片自己
+   那行就完全重复了（用户原话：「删掉中间那一层，只要最外层和调用详情」）。
    这里把卡片头收掉，展开态直接露出调用详情。 */
 .tgrp-bin>.ec.lone>.eh{display:none}
-.tgrp-bin>.ec.lone>.dc{margin-top:4px}
-.eh{display:flex;align-items:center;gap:6px;padding:6px;margin-left:-6px;border-radius:8px;cursor:pointer;user-select:none;transition:background-color calc(.2s * var(--animd));background:transparent}
-/* 「放入后台」只在悬停时露出：平时不抢注意，运行中才有意义 */
-.ec .bgbtn{display:none;align-items:center;justify-content:center;flex:none;width:22px;height:22px;
+.tgrp-bin>.ec.lone>.dc{margin-top:2px}
+/* 头部行宽度必须恒定：悬停时只换背景色，不新增/移除任何占位元素，也不改
+   内边距/外边距。行的盒子永远按「8px 内缩 + 8px 外扩」画，hover 只切颜色，
+   所以鼠标移上去那一行不会忽然变宽（用户反馈过的视觉失衡）。 */
+.eh{display:flex;align-items:center;gap:6px;padding:5px 8px;margin:0 -8px;border-radius:6px;cursor:pointer;user-select:none;transition:background-color calc(.2s * var(--animd));background:transparent}
+/* 「放入后台」只在悬停时露出：平时不抢注意，运行中才有意义。
+   用 visibility 而不是 display —— 位置永远占着，行宽与文字换行都不动。 */
+.ec .bgbtn{display:flex;visibility:hidden;order:4;align-items:center;justify-content:center;flex:none;width:22px;height:22px;
   border:0;background:none;color:var(--fg2);border-radius:6px;cursor:pointer;padding:0}
-.ec:hover .bgbtn{display:flex}
+.ec:hover .bgbtn{visibility:visible}
+/* 已经跑完（或失败）的命令没有「放入后台」可言：按钮连同它的占位一起撤掉，
+   悬停时不会突然冒出一个点了只会弹提示的按钮。 */
+.ec[data-st="done"] .bgbtn,.ec[data-st="err"] .bgbtn{display:none}
 .ec .bgbtn:hover{background:var(--hov);color:var(--fg)}
 .ec .bgbtn svg{width:14px;height:14px}
 .eh:hover{background:var(--hov)}
-.st-ic{display:grid;place-items:center;color:var(--fg2);flex:none}
-.st-ic svg{width:16px;height:16px}
-.st-tx{color:var(--fg2);font-size:14px;white-space:nowrap}
+.st-ic{display:grid;place-items:center;color:var(--fg2);flex:none;order:0}
+.st-ic svg{width:15px;height:15px}
+/* 行的正文是「人话描述」(.fi)，状态词退到后面做附注：完成态的「已运行命令」
+   是纯噪音（ZCode 的过程行只有一个动词短语），只有运行中/失败才需要它。 */
+.fi{order:2}
+.diff{order:3}
+.st-tx{order:4;color:var(--fg2);font-size:11.5px;white-space:nowrap;opacity:.9;display:none}
+.ec .st-tx.run{display:inline}
+.ec.err .st-tx{display:inline}
+.ec .ech{order:5}
 .st-tx.run{color:var(--fg2)}
 .rawargs{padding:9px 12px;font:12px/1.55 var(--mono);color:var(--fg2);
   white-space:pre-wrap;word-break:break-word;border-bottom:.5px solid var(--line)}
@@ -1125,7 +1157,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
    输出完成后「执行中」状态（三个错峰脉冲点）显示在命令后面。
    ② write/edit 卡：diff 的 +N/-M 数字滚动（odometer）——旧值向上
    模糊平移退出、新值自下而入，数值逐级增加。 */
-.ecmd{display:flex;align-items:center;gap:7px;padding:10px 14px 6px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--code-fg);white-space:nowrap;overflow:hidden}
+.ecmd{display:flex;align-items:center;gap:7px;padding:6px 0 4px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--code-fg);white-space:nowrap;overflow:hidden}
 .ec.collapsed .ecmd{padding-top:0;padding-bottom:0}
 .ecmd .ecmd-ps{color:var(--fg2);flex:none;user-select:none}
 .ecmd .ecmd-tx{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -1168,12 +1200,18 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   animation:ag-flow 4s linear infinite}
 .agtext-subtle{--ag-strong:var(--fg2);--ag-soft:color-mix(in srgb,var(--fg2) 18%,transparent)}
 @keyframes ag-flow{0%{background-position:100% 0}50%{background-position:0 0}to{background-position:100% 0}}
-.ech{margin-left:auto;color:var(--fg2);display:grid;place-items:center;transition:color calc(.25s * var(--animd));padding-right:2px}
-.eh:hover .ech{color:var(--fg)}
+.ech{margin-left:auto;color:var(--fg2);display:grid;place-items:center;transition:color calc(.25s * var(--animd)),opacity calc(.25s * var(--animd));padding-right:2px;opacity:.4}
+.eh:hover .ech{color:var(--fg);opacity:1}
 .ech svg{width:16px;height:16px;transition:transform calc(.4s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .ech svg{transform:rotate(-90deg)}
-.ec .dc{display:grid;grid-template-rows:1fr;opacity:1;overflow:hidden;transition:grid-template-rows calc(.45s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd-keep)),margin calc(.4s * var(--animd-keep));margin-top:6px;background:var(--code-bg);border-radius:10px;box-shadow:inset 0 0 0 .5px var(--line)}
+/* 调用详情不套卡片：ZCode 展开后是「$ 命令 + 输出」两段裸字，外面没有任何
+   圆角底/描边。旧实现的 10px 圆角 + inset 描边把每一行包成一个盒子，一屏
+   里七八个盒子叠起来就是用户说的「太挤、视觉失衡」。 */
+.ec .dc{display:grid;grid-template-rows:1fr;opacity:1;overflow:hidden;transition:grid-template-rows calc(.45s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd-keep)),margin calc(.4s * var(--animd-keep));margin-top:2px;background:transparent;border-radius:0;box-shadow:none}
 .ec.collapsed .dc{grid-template-rows:0fr;opacity:0;margin-top:0;box-shadow:none}
+/* 详情的两段（$ 命令行、输出）左对齐到过程行同一列，不再各自带 14px 内缩。 */
+.ec .dc-in>.df{padding:3px 0 2px}
+.ec .dc-in>.rawargs{padding:3px 0 2px;border-bottom:0}
 .dc>.df,.dc>.dc-in{min-height:0}
 .dc-in{overflow:hidden;min-height:0}
 .df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--code-fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
@@ -1809,7 +1847,20 @@ body.desktop #iv-close{top:calc(46px + 12px)}
   border:2px solid color-mix(in srgb,var(--fg2) 45%,transparent);border-top-color:var(--accent);
   animation:spbspin .7s linear infinite;pointer-events:none}
 @keyframes spbspin{to{transform:rotate(360deg)}}
-.spbempty[hidden],.spbimg[hidden],.spbtxt[hidden],.spbresp[hidden]{display:none!important}
+.spbempty[hidden],.spbimg[hidden],.spbtxt[hidden],.spbresp[hidden],.spbhost[hidden]{display:none!important}
+/* 桌面壳的原生子 WebView2：浏览器面板不再由截图撑高，改成整块填满侧栏，
+   #spb-host 就是原生视图的坑位（矩形由 spbApplyRect 推给原生）。 */
+#spbody.spbfit{overflow:hidden;display:flex;flex-direction:column}
+#spbody.spbfit .spbview{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+#spbody.spbfit .spbcanvas{flex:1 1 auto;min-height:0;display:block;min-width:0}
+/* 空态原本在流里（有 min-height:300px），会把原生坑位往下顶 300px；
+   原生模式下它只是「没网址时」的覆盖层，必须脱流。 */
+#spbody.spbfit .spbempty{position:absolute;inset:0;min-height:0}
+#spbody.spbfit .spbhost{display:block;width:100%;height:100%;min-height:120px}
+/* 冻结帧：让位瞬间贴的那张图要正好铺满视口，不能按图片比例缩。 */
+#spbody.spbfit #spb-img{height:100%;object-fit:cover;object-position:top left}
+#spbody.spbfit .spbhint{flex:none}
+#spbody.spbfit .spbtxt{flex:none}
 .spbempty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
   min-height:300px;padding:28px 18px;text-align:center;color:var(--fg2)}
 .spbempty .globe{width:56px;height:56px;display:grid;place-items:center;border-radius:18px;
@@ -1842,6 +1893,32 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spsc .m.u{align-self:flex-end;width:fit-content;max-width:82%;background:var(--bubble);border-radius:12px;padding:7px 12px;margin:2px 0 10px}
 .spsc .m.a{color:var(--fg)}
 .spsc .m.err{color:var(--uch4)}
+/* 侧栏正文排版：.sab 之前完全没有样式，浏览器默认的 h2/ul/pre 边距在 420px
+   的窄栏里会把内容撑得七零八落（标题比正文大一倍、列表缩进两指宽、块间空隙
+   一大片）。这里按主对话的节奏整体收一档。 */
+.spsc .m.a{width:100%;white-space:normal}
+.spsc .sab{font:13px/1.68 var(--sans);word-break:break-word;overflow-wrap:anywhere}
+.spsc .sab>*:first-child{margin-top:0}
+.spsc .sab>*:last-child{margin-bottom:0}
+.spsc .sab p{margin:0 0 .58em}
+.spsc .sab h1,.spsc .sab h2,.spsc .sab h3,.spsc .sab h4,.spsc .sab h5,.spsc .sab h6{
+  margin:.72em 0 .34em;font-weight:600;line-height:1.42;font-size:13.5px;letter-spacing:0}
+.spsc .sab h1{font-size:15px}
+.spsc .sab h2{font-size:14px}
+.spsc .sab ul,.spsc .sab ol{margin:0 0 .68em;padding-left:1.25em}
+.spsc .sab li{margin:.14em 0}
+.spsc .sab li>ul,.spsc .sab li>ol{margin:.1em 0 .2em}
+.spsc .sab pre{margin:.35em 0 .75em;padding:8px 10px;border-radius:8px;overflow:auto;
+  font:12px/1.55 var(--mono);background:var(--hov);border:.5px solid var(--line)}
+.spsc .sab code{font:12px var(--mono);background:var(--hov);border-radius:4px;padding:1px 4px}
+.spsc .sab pre code{background:none;padding:0;font-size:12px}
+.spsc .sab table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;font-size:12px;margin:.3em 0 .75em}
+.spsc .sab th,.spsc .sab td{padding:4px 8px;border:.5px solid var(--line)}
+.spsc .sab blockquote{margin:.4em 0 .7em;padding-left:10px;border-left:2px solid var(--line);color:var(--fg2)}
+.spsc .sab hr{border:0;border-top:.5px solid var(--line);margin:.8em 0}
+.spsc .sab img{max-width:100%;height:auto;border-radius:8px}
+.spsc .sab .arow{margin-top:6px}
+.spsc .stools{margin:0 0 4px}
 .spcbar{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;padding:8px 10px 10px}
 .spcbar .sbtn{padding:4px 9px;font-size:11.5px}
 .spsc .in{border-top:.5px solid var(--line);padding:9px 10px;display:flex;gap:8px;align-items:flex-end}
@@ -2397,12 +2474,14 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 #dock{position:absolute;top:8px;right:14px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none}
 #dock.set-hide{display:none}
 .dbar{display:flex;gap:3px;pointer-events:auto;background:var(--bg);border:.5px solid var(--line);border-radius:11px;padding:3px;box-shadow:0 2px 10px rgba(0,0,0,.05);opacity:.94;backdrop-filter:blur(8px)}
-.dpill{height:25px;display:flex;align-items:center;gap:4px;padding:0 7px;border:0;background:none;border-radius:8px;color:var(--fg2);cursor:pointer;font:500 11px var(--sans);transition:background-color calc(.2s * var(--animd)),color calc(.2s * var(--animd))}
+/* 胶囊的字体要和界面其它地方同一套标尺：侧栏行是 12px/500，这里原来用
+   11px/500 + 数字 600，缩到 11px 的 Inter 数字看起来像另一种字体。 */
+.dpill{height:26px;display:flex;align-items:center;gap:5px;padding:0 8px;border:0;background:none;border-radius:8px;color:var(--fg2);cursor:pointer;font:500 12px/1 var(--sans);transition:background-color calc(.2s * var(--animd)),color calc(.2s * var(--animd))}
 .dpill:hover{background:var(--hov);color:var(--fg)}
 .dpill.on{background:var(--hov);color:var(--fg)}
-.dpill b{font-variant-numeric:tabular-nums;font-weight:600}
+.dpill b{font-family:var(--sans);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:0}
 .dpill.live{color:var(--accent)}
-.dpill svg{width:13px;height:13px}
+.dpill svg{width:14px;height:14px}
 .dpanel{pointer-events:auto;width:346px;max-height:min(62vh,540px);overflow:hidden;display:flex;flex-direction:column;background:var(--bg);border:.5px solid var(--line);border-radius:12px;box-shadow:0 14px 44px rgba(0,0,0,.16);animation:dpin calc(.18s * var(--animd)) ease-out}
 @keyframes dpin{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:none}}
 .dpanel[hidden]{display:none}
@@ -2608,6 +2687,38 @@ body.r2-ws-drag #r2-ws{transition:none}
 @media(prefers-reduced-motion:reduce){
   #r2-ws,#r2-env,.r2-ws-tab,.r2-sw,.r2-tw svg{transition:none!important;animation:none!important}
 }
+/* 插件声明式设置：每个字段一行（标签在上、控件在下），跟设置页的行距同一档。
+   控件宽度跟着行宽走，不再让 input 在长行里拉成一条细线。 */
+.plset{display:flex;flex-direction:column;gap:10px;margin-top:12px;
+  padding-top:12px;border-top:1px solid var(--line)}
+.plsf{display:flex;flex-direction:column;gap:4px;max-width:420px}
+.plsl{font-size:12px;color:var(--fg2);letter-spacing:.2px}
+.plsh{font-size:11px;color:var(--fg2);opacity:.75;line-height:1.5}
+
+/* ---- 桌面壳：窗口透明毛玻璃 ----
+   原生侧（crates/app/src/main.rs 的 glass 模块）把窗口刷成透明并让 DWM
+   在窗口背后合成 Acrylic 背板；这里只负责两件事：
+     1. #bg 这是页面自己铺的底色背板（纯色模式会画 S.bgColor），
+        必须让它彻底透明，否则一层不透明色会把毛玻璃整个盖死；
+     2. 设置页整页（#modal.open）原本是纯色大板，同样降成半透明。
+   其余面板的透明度走 body.has-bg 那套 --bg-a 混合，已经复用了「透明度」档位。 */
+body.glass #bg{background:transparent!important}
+/* 设置整页：弹层自身透明，卡片和左栏一起透，看到的就是背后的模糊桌面。 */
+body.glass #modal.open{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+body.glass #card{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent)}
+body.glass #snav{background:color-mix(in srgb,var(--side) var(--bg-a),transparent)}
+/* 设置页开着时把应用界面藏起来：卡片是半透明的，不藏透出来的就是聊天页。 */
+body.glass.setopen #win{visibility:hidden}
+/* 插件 / 自动化 / 团队是自绘整页（#pg 铺满 --bg）：同样透出来；
+   它盖住的聊天区藏起来，否则会透出两层内容。 */
+body.glass #pg{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent)}
+body.glass.page-open #mh,body.glass.page-open #chat,
+body.glass.page-open #comp,body.glass.page-open #jump{visibility:hidden}
+/* 毛玻璃背板必须是「这一帧的窗口位置」，任何过渡都等于给它加延迟：
+   0.3s 的缓动会让背板追着窗口走，看起来就是拖影/延迟。直接关掉。 */
+body.glass #bg-img{transition:none!important;transform-origin:0 0}
+body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent);
+  backdrop-filter:none;-webkit-backdrop-filter:none}
 </style>
 </head>
 <body>
@@ -3081,6 +3192,8 @@ const L = {
     ago_now:'刚刚', ago_m:'{n}分', ago_h:'{n}小时', ago_d:'{n}天',
     ph:'今天我能帮你什么？', ph2:'回复 Parable…',
     thinking:'思考中…', thought:'思考了 {n} 秒', thought_noms:'思考', worked:'已工作 {t}',
+    bg_done_note:'后台命令已结束 · 退出码 {exit} · {t}',
+    bg_done_note_fail:'后台命令失败 · 退出码 {exit} · {t}',
     chg_files:'{n} 个文件已更改', chg_file1:'1 个文件已更改',
     chg_review:'审查', chg_open:'打开', chg_undo:'撤销', chg_undone:'已撤销',
     retry_q:'重新回答这个问题（不影响其他消息）', editmsg_q:'只修改这条消息',
@@ -3095,6 +3208,8 @@ const L = {
     dk_none_agents:'当前没有后台智能体在跑', dk_none_terms:'还没有后台终端会话',
     dk_none_goal:'当前会话没有设定目标', dk_none_session:'先打开一个会话',
     dk_kill:'终止', dk_run:'运行', dk_cmd:'输入命令，回车启动…', dk_clear:'清理已结束',
+    dk_agent:'AI 后台', dk_copy_log:'点击复制日志路径', dk_copied:'已复制',
+    dk_notify:'跑完会通知模型；期间模型可以继续干活',
     dk_tasks:'任务阶段', dk_stage:'当前阶段', dk_round:'第 {n}/{m} 轮',
     dk_goal_active:'进行中', dk_goal_paused:'已暂停', dk_goal_complete:'已完成',
     dk_sess:'会话', dk_none:'—', dk_term_out:'输出', dk_agent_task:'任务',
@@ -3120,6 +3235,8 @@ const L = {
     bg_fail:'图片读取失败，请换一张试试', bg_big:'图片较大，已压缩存储',
     bgSolid:'纯色背景', bgSolidH:'选择应用背景色（无图片底图时生效）', bgSolidPick:'选择颜色',
     bgOpacity:'透明度', bgBlur:'模糊', bgBright:'亮度', bgZoom:'缩放', bgX:'裁剪横向位置', bgY:'裁剪纵向位置',
+    glassOn:'窗口毛玻璃', glassOnH:'关闭后窗口回到不透明，不再采样桌面（省电、也不再有背板延迟）',
+    glassLevel:'通透度', glassLevelH:'调高：面板更透，桌面更清楚；调低：更接近实色',
     s_u:'使用统计', s_data:'数据与统计', s_agent:'Agent 能力', s_about:'关于', s_ws:'工作区', s_phone:'手机连接',
     s_mem:'记忆', s_sk:'技能', s_bh:'Agent 行为', s_net:'网络与隐私', s_d:'数据', s_arch:'归档对话',
     s_mcp:'MCP 服务器', s_hk:'钩子', s_ab:'关于',
@@ -3188,6 +3305,13 @@ const L = {
     sk_name:'名称（小写字母、数字、连字符）', sk_name_ph:'例如 release-notes',
     sk_desc_f:'描述', sk_desc_ph:'一句话说明这个技能做什么、什么时候用',
     sk_body:'SKILL.md 内容', sk_more:'更多', sk_import:'导入技能…',
+    sk_imp_h:'压缩包、文件夹或仓库地址都行，只要里面有个含 SKILL.md 的目录。',
+    sk_imp_url:'仓库地址', sk_imp_ph:'https://github.com/owner/repo',
+    sk_imp_go:'从地址导入', sk_imp_or:'或从本机选',
+    sk_imp_zip:'选择 SKILL 压缩包…', sk_imp_dir:'选择技能文件夹…',
+    sk_imp_ing:'正在导入…', sk_imp_ok:'已导入 {n} 个技能',
+    sk_imp_nofs:'当前环境不支持系统文件对话框，请把路径填到上面的输入框。',
+    sk_imp_path:'或直接填本机路径（.zip 包 / 技能文件夹）',
     sk_opendir:'打开技能目录', sk_reload:'重新加载', sk_reloaded:'已重新加载 {n} 个技能',
     sk_diag:'技能加载诊断：{n} 个错误', sk_diag_none:'没有发现问题',
     sk_er_name:'名称只能包含小写字母、数字和连字符', sk_dup:'已有同名技能',
@@ -3213,6 +3337,7 @@ const L = {
     phoneLink:'或手动输入', phoneCopy:'复制链接', phoneCopied:'已复制',
     phoneRemoteOn:'远程访问已开启', phoneRemoteOff:'仅本机可访问（浏览器调试模式）',
     phoneRefresh:'重新生成', phoneErr:'读取配对信息失败', phoneWarn:'二维码里含本机的访问令牌，别给别人看。',
+    phonePairT:'配对二维码',
     phoneHost:'地址', phonePort:'端口', phoneName:'设备名', phoneLoading:'正在生成二维码…',
     wsRootsLbl:'快捷入口', wsUpBtn:'上级目录', wsLoading2:'正在读取目录…', wsErr2:'读取目录失败', wsNoDirs2:'此目录没有子文件夹',
     wsCancel:'取消', wsLoading:'正在读取目录…', wsErr:'读取目录失败', wsNoDirs:'此目录没有子文件夹',
@@ -3427,10 +3552,10 @@ const L = {
     sp_deploy:'部署', sp_deploy_h:'查看站点、部署记录和用量。',
     sp_sidechat:'辅助对话', sp_sidechat_h:'在侧边面板中继续对话。',
     sp_open:'打开', sp_close:'关闭', sp_max:'全屏', sp_unmax:'退出全屏',
-    sp_empty_fs:'选择一个文件查看内容。', sp_empty_git:'没有需要审查的变更。',
+    sp_empty_fs:'选择一个文件查看内容。', sp_empty_git:'没有需要审查的变更。', sp_empty_conv:'这个对话还没有侧栏标签。',
     sp_empty_browser:'还没有打开页面。', spb_ph:'输入网址，如 example.com', spb_back:'后退', spb_fwd:'前进', spb_rl:'刷新',
     spb_hint:'点击、滚轮、键盘可直接操作页面；agent 的操作会实时反映在这里。', spb_text:'页面文本', sp_empty_term:'在下方输入命令。',
-    spb_ext:'在系统浏览器打开', spb_copy:'复制链接', spb_copied:'已复制链接', spb_hard:'强制刷新', spb_stop:'停止加载',
+    spb_ext:'在系统浏览器打开', spb_copy:'复制链接', spb_copied:'已复制链接', spb_hard:'强制刷新', spb_restart:'重启浏览器', spb_restarting:'正在重启浏览器…', spb_stop:'停止加载',
     spb_resp:'响应式预览', spb_fill:'铺满侧栏', spb_default:'默认', spb_pane:'铺满', spb_desktop:'桌面', spb_tablet:'平板', spb_phone:'手机', spb_zoom:'缩放', spb_fit:'适应宽度',
     spb_pane_small:'侧栏太窄，无法按面板尺寸重排。',
     spb_loading:'加载中…', spb_ready:'已加载', spb_empty_title:'在侧栏浏览网页',
@@ -3469,6 +3594,8 @@ const L = {
     ago_now:'now', ago_m:'{n}m', ago_h:'{n}h', ago_d:'{n}d',
     ph:'How can I help you today?', ph2:'Reply to Parable…',
     thinking:'Thinking…', thought:'Thought for {n}s', thought_noms:'Thought', worked:'Worked for {t}',
+    bg_done_note:'Background command finished · exit {exit} · {t}',
+    bg_done_note_fail:'Background command failed · exit {exit} · {t}',
     chg_files:'{n} files changed', chg_file1:'1 file changed',
     chg_review:'Review', chg_open:'Open', chg_undo:'Revert', chg_undone:'Reverted',
     retry_q:'Re-answer this question (other messages are untouched)', editmsg_q:'Edit only this message',
@@ -3483,6 +3610,8 @@ const L = {
     dk_none_agents:'No background agents', dk_none_terms:'No background terminals',
     dk_none_goal:'No goal set for this session', dk_none_session:'Open a session first',
     dk_kill:'Stop', dk_run:'Run', dk_cmd:'Type a command and press Enter…', dk_clear:'Clear finished',
+    dk_agent:'AI background', dk_copy_log:'Click to copy the log path', dk_copied:'Copied',
+    dk_notify:'The model is notified when it finishes and can keep working meanwhile',
     dk_tasks:'Task stages', dk_stage:'Stage', dk_round:'Round {n}/{m}',
     dk_goal_active:'active', dk_goal_paused:'paused', dk_goal_complete:'complete',
     dk_sess:'Session', dk_none:'—', dk_term_out:'Output', dk_agent_task:'Task',
@@ -3509,6 +3638,8 @@ const L = {
     bg_big:'Large image — stored compressed',
     bgSolid:'Solid background', bgSolidH:'Pick an app background color (used when no wallpaper image is set)', bgSolidPick:'Choose color',
     bgOpacity:'Opacity', bgBlur:'Blur', bgBright:'Brightness', bgZoom:'Zoom', bgX:'Crop horizontal', bgY:'Crop vertical',
+    glassOn:'Window glass', glassOnH:'Off makes the window opaque and stops sampling the desktop (saves power, no backdrop lag)',
+    glassLevel:'Transparency', glassLevelH:'Higher = panels see-through, desktop more visible; lower = closer to solid',
     s_u:'Usage', s_data:'Data & stats', s_agent:'Agent capabilities', s_about:'About', s_ws:'Workspaces', s_phone:'Phone link',
     s_mem:'Memory', s_sk:'Skills', s_bh:'Agent behavior', s_net:'Network & privacy', s_d:'Data', s_arch:'Archived chats',
     s_mcp:'MCP servers', s_hk:'Hooks', s_ab:'About',
@@ -3577,6 +3708,13 @@ const L = {
     sk_name:'Name (lowercase letters, digits, dashes)', sk_name_ph:'e.g. release-notes',
     sk_desc_f:'Description', sk_desc_ph:'One line on what it does and when to use it',
     sk_body:'SKILL.md content', sk_more:'More', sk_import:'Import skill…',
+    sk_imp_h:'A zip, a folder, or a repo URL — as long as it contains a folder with SKILL.md.',
+    sk_imp_url:'Repository URL', sk_imp_ph:'https://github.com/owner/repo',
+    sk_imp_go:'Import from URL', sk_imp_or:'or pick locally',
+    sk_imp_zip:'Choose a SKILL zip…', sk_imp_dir:'Choose a skill folder…',
+    sk_imp_ing:'Importing…', sk_imp_ok:'Imported {n} skill(s)',
+    sk_imp_nofs:'This environment has no native file dialog — paste the path into the field above.',
+    sk_imp_path:'or paste a local path (.zip package / skill folder)',
     sk_opendir:'Open skills folder', sk_reload:'Reload', sk_reloaded:'Reloaded {n} skills',
     sk_diag:'Skill load diagnostics: {n} errors', sk_diag_none:'No problems found',
     sk_er_name:'Name may only contain lowercase letters, digits and dashes', sk_dup:'A skill with that name already exists',
@@ -3602,6 +3740,7 @@ const L = {
     phoneLink:'Or enter manually', phoneCopy:'Copy link', phoneCopied:'Copied',
     phoneRemoteOn:'Remote access is on', phoneRemoteOff:'Local only (browser dev mode)',
     phoneRefresh:'Regenerate', phoneErr:'Failed to load pairing info', phoneWarn:'This code contains your access token — do not share it.',
+    phonePairT:'Pairing code',
     phoneHost:'Address', phonePort:'Port', phoneName:'Device name', phoneLoading:'Generating QR code…',
     wsRootsLbl:'Shortcuts', wsUpBtn:'Parent folder', wsLoading2:'Loading directories…', wsErr2:'Failed to load directory', wsNoDirs2:'No subfolders here',
     wsCancel:'Cancel', wsLoading:'Loading directories…', wsErr:'Failed to load directory', wsNoDirs:'No subfolders here',
@@ -3821,10 +3960,10 @@ const L = {
     sp_deploy:'Deploy', sp_deploy_h:'Review sites, deploy records and usage.',
     sp_sidechat:'Side conversation', sp_sidechat_h:'Keep chatting in the side panel.',
     sp_open:'Open', sp_close:'Close', sp_max:'Expand', sp_unmax:'Exit full screen',
-    sp_empty_fs:'Pick a file to see its contents.', sp_empty_git:'No changes to review.',
+    sp_empty_fs:'Pick a file to see its contents.', sp_empty_git:'No changes to review.', sp_empty_conv:'No side-pane tabs in this conversation yet.',
     sp_empty_browser:'No page open yet.', spb_ph:'Enter a URL, e.g. example.com', spb_back:'Back', spb_fwd:'Forward', spb_rl:'Reload',
     spb_hint:'Click, scroll or type directly on the page; agent actions show up here live.', spb_text:'Page text', sp_empty_term:'Type a command below.',
-    spb_ext:'Open in system browser', spb_copy:'Copy link', spb_copied:'Link copied', spb_hard:'Hard reload', spb_stop:'Stop loading',
+    spb_ext:'Open in system browser', spb_copy:'Copy link', spb_copied:'Link copied', spb_hard:'Hard reload', spb_restart:'Restart browser', spb_restarting:'Restarting browser…', spb_stop:'Stop loading',
     spb_resp:'Responsive preview', spb_fill:'Fill sidebar', spb_default:'Default', spb_pane:'Fill', spb_desktop:'Desktop', spb_tablet:'Tablet', spb_phone:'Phone', spb_zoom:'Zoom', spb_fit:'Fit width',
     spb_pane_small:'The sidebar is too narrow to reflow the page.',
     spb_loading:'Loading…', spb_ready:'Loaded', spb_empty_title:'Browse in the sidebar',
@@ -3882,6 +4021,8 @@ const DEF = {
   bgImg:'', bgOn:true, bgOpacity:55, bgBlur:0, bgBright:100, bgZoom:100, bgX:50, bgY:50, bgFixed:true,
   // 纯色背景：无图片底图（或未开启底图）时作为整页背景色。与深色主题底接近。
   bgColor:'#1e1e1e',
+  // 窗口毛玻璃（仅桌面壳）：总开关 + 通透度（0 最实、100 最透）。
+  glass:true, glassLevel:35,
   speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
@@ -3992,34 +4133,47 @@ function applyBg() {
   if (!layer || !img) return;
   const root = document.documentElement;
   const on = !!(S.bgOn && S.bgImg);
+  // 桌面壳的毛玻璃模式：背板不铺任何颜色，让窗口后面的桌面透出来。
+  // 浏览器里没有桌面壳，行为与原来完全一致。
+  // 开关在「外观 → 窗口毛玻璃」，applyBg 是唯一入口，改设置即时生效。
+  const glass = !!(window.__PARABLE_DESKTOP && S.glass !== false);
+  document.body.classList.toggle('glass', glass);
   // 纯色值做一遍最基本的 #rrggbb 校验，避免把非法字符串写进 style。
   const solid = /^#[0-9a-fA-F]{6}$/.test(S.bgColor) ? S.bgColor : '#1e1e1e';
   root.style.setProperty('--bg-solid', solid);
   // 图片底图开启：#bg-img 承载图片，#bg 自身透明。
   // 否则：#bg 自身铺纯色，界面各面（has-bg）透出这层纯色。
   layer.hidden = false;
-  layer.style.background = on ? 'transparent' : solid;
+  layer.style.background = (on || glass) ? 'transparent' : solid;
   // has-bg 让顶栏/侧栏/主区/设置页半透明，透出背景层。纯色模式也打开，
   // 但把不透明度提到更接近全实（见下），保证文字对比度不塌。
   document.body.classList.toggle('has-bg', true);
   // 界面各面共用这一档混合比例：调高「透明度」时面板一起变透。
   // 映射：opacity 0 → 面板几乎全实（96%），100 → 面板较透（46%）。
   const o = Math.max(0, Math.min(100, +S.bgOpacity || 0));
-  const a = Math.round(96 - o * 0.5);
+  // 毛玻璃走「通透度」这一档：0% → 88（接近实色，仍隐约见桌面），
+  // 100% → 54（很透，桌面最清楚）。默认 35 → 76，与旧版观感一致。
+  const gl = Math.max(0, Math.min(100, +S.glassLevel || 0));
+  const a = glass ? Math.round(88 - gl * 0.34) : Math.round(96 - o * 0.5);
   root.style.setProperty('--bg-a', a + '%');
   root.style.setProperty('--bg-a-fill',
     'color-mix(in srgb,var(--bg) ' + a + '%,transparent)');
 
   if (!on) {
     // 纯色模式：清掉图片残留与设置页的底图重绘变量，让设置页也铺纯色。
-    img.style.backgroundImage = '';
-    img.style.opacity = '0';
-    img.style.filter = '';
-    img.style.transform = 'none';
+    // 毛玻璃模式下 #bg-img 由 paintGlass() 占据（窗口背后的桌面快照），
+    // 这里不能清空，否则第一次抓到的背板会被设置同步流程抹掉。
+    if (!glass) {
+      img.style.backgroundImage = '';
+      img.style.opacity = '0';
+      img.style.filter = '';
+      img.style.transform = 'none';
+    }
     root.style.setProperty('--bg-img', 'none');
     // 纯色下不让面板太透（至少 88% 实色），否则文字压在深色纯色上仍可读，
     // 但选了浅色纯色时面板会几乎消失。统一压住透明度下限。
-    const sa = Math.max(88, a);
+    // 毛玻璃模式不压这个下限：面板压得越实，DWM 的模糊就越看不见。
+    const sa = glass ? a : Math.max(88, a);
     root.style.setProperty('--bg-a', sa + '%');
     root.style.setProperty('--bg-a-fill',
       'color-mix(in srgb,var(--bg) ' + sa + '%,transparent)');
@@ -4453,6 +4607,7 @@ async function go(name, force) {
   if (innerWidth < 760) document.body.classList.add('sc');
   if (!name) {
     el.classList.remove('sw');
+    document.body.classList.remove('page-open');
     if (pg) { pg = null; el.classList.remove('on'); el.firstChild.className = ''; }
     return;
   }
@@ -4463,6 +4618,9 @@ async function go(name, force) {
     el.firstChild.className = 'page';
     el.firstChild.innerHTML = '<div class="pload"></div>';
     el.classList.add('on');
+    // 整页打开时把下面被盖住的聊天区藏掉：毛玻璃模式下 #pg 是半透明的，
+    // 不藏就会透出两层内容。
+    document.body.classList.add('page-open');
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('sw')));
     const html = name === 'plugins' ? await renderPluginsPage()
       : name === 'auto' ? await renderAutoPage()
@@ -4478,6 +4636,7 @@ async function go(name, force) {
   const d = PG[S.lang][name] || PG.zh[name];
   el.firstChild.innerHTML = '<h2>' + d[0] + '</h2><p>' + d[1] + '</p>';
   el.classList.add('on');
+  document.body.classList.add('page-open');
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('sw')));
 }
 
@@ -5119,6 +5278,28 @@ async function renderPluginsPage() {
     if (p.commands && p.commands.length) caps.push((z ? '命令 ' : 'commands ') + p.commands.map(c => '/' + c.name).join(' '));
     if (p.tools && p.tools.length) caps.push((z ? '工具 ' : 'tools ') + p.tools.map(x => x.name).join(' '));
     if (p.prompt) caps.push(z ? '系统提示词注入' : 'system prompt injection');
+    if (p.styles) caps.push(z ? '注入样式' : 'injects CSS');
+    if (p.settings && p.settings.length) caps.push((z ? '设置项 ' : 'settings ') + p.settings.length);
+    // 声明式设置：宿主渲染表单，值按插件写到 <plugin>/settings.json。
+    const vals = p.settings_values || {};
+    const fields = (p.settings || []).map(s => {
+      const v = vals[s.key];
+      const lab = '<label class="plsl">' + esc(s.label || s.key) + '</label>';
+      let input = '';
+      if (s.kind === 'bool') {
+        input = '<label class="tg' + (v ? ' on' : '') + '" data-plset="' + esc(s.key) + '" data-plkind="bool"></label>';
+      } else if (s.kind === 'select') {
+        input = '<select class="mp-in" data-plset="' + esc(s.key) + '" data-plkind="select">' +
+          (s.options || []).map(o => '<option value="' + esc(o) + '"' + (String(v) === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') +
+          '</select>';
+      } else {
+        input = '<input class="mp-in" data-plset="' + esc(s.key) + '" data-plkind="' + esc(s.kind) + '"' +
+          ' type="' + (s.kind === 'password' ? 'password' : s.kind === 'number' ? 'number' : 'text') + '"' +
+          ' value="' + esc(v == null ? '' : String(v)) + '" spellcheck="false">';
+      }
+      return '<div class="plsf">' + lab + input +
+        (s.help ? '<div class="plsh">' + esc(s.help) + '</div>' : '') + '</div>';
+    }).join('');
     return '<div class="taskrow plugrow" data-id="' + esc(p.id) + '">' +
       '<div class="tk-main">' +
         '<div class="tk-top"><b class="tk-name">' + esc(p.name || p.id) + '</b>' +
@@ -5127,6 +5308,7 @@ async function renderPluginsPage() {
         '</div>' +
         '<div class="tk-meta">' + esc(p.description || '') + '</div>' +
         (caps.length ? '<div class="tk-prompt">' + esc(caps.join(' · ')) + '</div>' : '') +
+        (fields ? '<div class="plset">' + fields + '</div>' : '') +
       '</div>' +
       '<div class="tk-acts">' +
         '<button class="btn" data-act="toggle">' + (p.enabled ? (z ? '停用' : 'Disable') : (z ? '启用' : 'Enable')) + '</button>' +
@@ -5164,6 +5346,28 @@ function bindPluginsPage(root) {
         go('plugins', true);
       } catch (e) { toast(e.message); }
     };
+    // 设置项：改动即保存（一次提交整行，避免逐键覆盖把其它键写丢）。
+    const saveRow = async () => {
+      const values = {};
+      row.querySelectorAll('[data-plset]').forEach(el => {
+        const k = el.dataset.plset;
+        const kind = el.dataset.plkind;
+        if (kind === 'bool') values[k] = el.classList.contains('on');
+        else if (kind === 'number') values[k] = el.value === '' ? 0 : Number(el.value);
+        else values[k] = el.value;
+      });
+      try {
+        await api('/plugins/' + encodeURIComponent(id) + '/settings', { method: 'POST', body: { values } });
+        toast(z ? '已保存' : 'Saved');
+      } catch (e) { toast(e.message); }
+    };
+    row.querySelectorAll('[data-plset]').forEach(el => {
+      if (el.dataset.plkind === 'bool') {
+        el.onclick = () => { el.classList.toggle('on'); saveRow(); };
+      } else {
+        el.onchange = saveRow;
+      }
+    });
   });
   const r = root.querySelector('#pl-refresh');
   if (r) r.onclick = () => go('plugins', true);
@@ -6743,6 +6947,37 @@ function bindWkTop(a) {
   };
 }
 
+/**
+ * 后台任务结束的系统提示行（微信「撤回了一条消息」那种居中淡灰小字）。
+ *
+ * 语义：后台命令跑完 = 一条通知消息进了会话（hidden user），agent 因此被
+ * 唤醒、照常另起一轮回答并把结果说给用户。这一行只是把「发生了什么」在
+ * 时间线上标一格——它不属于任何一方的话，所以不进气泡、不带按钮和时间，
+ * 也不该让模型把它复述成一大段。
+ */
+function bgNoteText(exit, durText) {
+  const code = Number(exit);
+  const ok = !Number.isFinite(code) || code === 0;
+  let s = t(ok ? 'bg_done_note' : 'bg_done_note_fail')
+    .replace('{exit}', String(Number.isFinite(code) ? code : 0))
+    .replace('{t}', durText || '');
+  if (!durText) s = s.replace(/\s*·\s*$/, '');
+  return s;
+}
+
+function bgSysNote(ev) {
+  if (!feed) return;
+  const exit = Number(ev && ev.exit);
+  const code = Number.isFinite(exit) ? exit : 0;
+  const ms = Number((ev && ev.durationMs) || 0);
+  const line = document.createElement('div');
+  line.className = 'sysnote';
+  line.textContent = bgNoteText(code, ms ? fmtDur(ms) : '');
+  line.dataset.call = (ev && ev.id) || '';
+  feed.append(line);
+  follow();
+}
+
 /* ---- 顶部状态行：运行中「工作中 x 秒」，收尾定格「已工作 x 秒」 ---- */
 let wkTimer = 0, wkStart = 0;
 
@@ -6795,18 +7030,21 @@ function wkResume_(a) {
 }
 
 /**
- * 轮次收尾折叠：过程节点（思考块/工具卡/工具组，含前面的叙述段）移进 .tfold
- * 壳里收起，只留最后一条消息在外面（ZCode 式：取最后一条消息，其余折叠
- * 可展开）。壳的收起/展开走 0fr↔1fr 网格动画。
+ * 轮次收尾折叠：把整轮的过程（思考块/工具卡/工具组/中间叙述）收进 `.tfold`，
+ * 外面只留「最后一段输出」和必须由用户动手的卡（问答、授权）。这正是
+ * ZCode「已工作 X 分 X 秒 ›」的语义：结论看得见，过程一点就开。
+ * 壳的收起/展开走 0fr↔1fr 网格动画。
  *
  * 幂等：先把旧壳解开还原平铺、再统一重包——「切回运行中的会话 → 续跑 →
- * 再收尾」这类多次调用的路径上，新旧过程都能进壳。尾部没有消息（工具/思考
- * 收尾）时留最后一个过程节点在外面，避免整个气泡被折得只剩一行头。
+ * 再收尾」这类多次调用的路径上，新旧过程都能进壳。
  */
 function foldTurnProcess(a) {
   if (!a) return 0;
   const ab = a.querySelector('.ab');
   if (!ab) return 0;
+  // 旧的折叠摘要先撤掉：这轮可能又跑了新的工具，计数要重算。
+  const oldBrief = a.querySelector(':scope > .wkbrief');
+  if (oldBrief) oldBrief.remove();
   // 解旧壳：把壳内节点按原位插回 .ab，恢复平铺顺序。
   const old = ab.querySelector(':scope > .tfold');
   if (old) {
@@ -6814,28 +7052,30 @@ function foldTurnProcess(a) {
     while (inner.firstChild) ab.insertBefore(inner.firstChild, old);
     old.remove();
   }
-  // 折叠**只在连续的「文字之前的前缀过程块」上做**，且不改变正文与
-  // 过程的相对顺序。
+  // 收尾只留「最后一段输出」在外面：思考块、工具卡、工具组，以及它们之间
+  // 的中间叙述，全部进折叠壳；末尾那一段（无论是一段正文还是一张刚跑完的
+  // 工具卡）保持平铺可见。
   //
-  // 旧实现把所有 th/ec/tgrp 收集起来、整体挪到「最后一个过程节点之后
-  // 那个位置」，于是流式时看到的
-  //     文字A · 工具1 · 文字B · 工具2 · 文字C
-  // 被压成
-  //     工具1 工具2 · 文字A 文字B 文字C
-  // ——用户看到的就是「终止之后所有文字聚到一起、跑到工具调用后面」。
-  //
-  // 新做法：从头扫，只有「从第一个子节点起连续是过程节点」的这一段
-  // 才收进折叠壳；一遇到正文就停。后面的过程节点保持原位不动。
+  // 旧实现只折叠「从第一个子节点起连续是过程节点」的前缀段：一轮里若模型
+  // 反复「说话 → 调用 → 说话 → 调用」，中途的工具卡与中间叙述都留在正文
+  // 里，收尾后整页还是一长串过程，和「已工作 X」的折叠语义不符。
   const kids = [...ab.children];
-  let cut = 0;
-  while (cut < kids.length) {
-    const c = kids[cut].classList;
-    if (!(c.contains('th') || c.contains('ec') || c.contains('tgrp') || c.contains('chgbar'))) break;
-    cut++;
-  }
-  // 整段都是过程（末尾没有正文）：留最后一个节点在外面，避免折叠壳里
-  // 空无一物、或把最新一步也藏起来。
-  if (cut >= kids.length && cut > 0) cut = kids.length - 1;
+  const isProc = n => n.classList.contains('th') || n.classList.contains('ec') ||
+    n.classList.contains('tgrp') || n.classList.contains('chgbar');
+  // 需要用户动手的卡片（问答卡 / 等待授权）不能折进去：折了就没有入口了。
+  const keepOut = n => n.classList.contains('ec') &&
+    (n.dataset.tool === 'ask_user' || n.dataset.st === 'wait' ||
+      !!n.querySelector(':scope > .pm > *'));
+  // 从尾部量出「必须留在外面」的那一小段：先是交互卡，再是最后一段正文。
+  // 其余（思考块、工具卡、工具组、中间叙述）全部进壳 —— 这才是「已工作 X」
+  // 该有的样子：一轮十六步，收尾后只剩结论 + 一行可展开的过程。
+  let cut = kids.length;
+  while (cut > 0 && keepOut(kids[cut - 1])) cut--;
+  while (cut > 0 && !isProc(kids[cut - 1])) cut--;
+  // 整轮收在工具/思考上（没有正文）时允许全折，但要确认气泡还有「已工作」
+  // 那行头，否则会折成一行空壳。
+  if (cut <= 0 && !a.querySelector('.wktop')) cut = Math.min(1, kids.length - 1);
+  if (cut >= kids.length) return 0;
   if (cut <= 0) return 0;
   const wrap = document.createElement('div');
   wrap.className = 'tfold';
@@ -6844,6 +7084,17 @@ function foldTurnProcess(a) {
   ab.insertBefore(wrap, kids[0]);
   for (let i = 0; i < cut; i++) inner.append(kids[i]);
   a.classList.add('folded');
+  // 折叠后过程整块看不见了，留一行计数摘要（ZCode：`已执行 1 命令`）——
+  // 否则「已工作 x 秒」下面是一片空白，看不出这轮到底动了什么。
+  const folded = [...inner.querySelectorAll('.ec')];
+  if (folded.length) {
+    const brief = document.createElement('div');
+    brief.className = 'wkbrief';
+    brief.append(document.createTextNode(tgCount(folded)));
+    const wt = a.querySelector(':scope > .wktop');
+    if (wt) wt.insertAdjacentElement('afterend', brief);
+    else ab.insertBefore(brief, wrap);
+  }
   return cut;
 }
 
@@ -7045,42 +7296,50 @@ function tgIsCmd(el) {
 }
 
 /** 组头统计文案：「已运行N条命令，调用M个工具」，零项部分省略。 */
+/** 过程组的「计数摘要」——折叠态那一行（ZCode：`已执行 1 命令`）。
+ *  与 tgStats 分开：单卡组的组头直接写意图，而折叠摘要永远只报数量。 */
+function tgCount(cards) {
+  const zh = S.lang === 'zh';
+  let cmd = 0, tool = 0;
+  for (const c of cards) { if (tgIsCmd(c)) cmd++; else tool++; }
+  const parts = [];
+  if (cmd) parts.push(zh ? '已执行 ' + cmd + ' 命令' : (cmd === 1 ? 'Ran 1 command' : 'Ran ' + cmd + ' commands'));
+  if (tool) parts.push(zh ? '调用 ' + tool + ' 工具' : (tool === 1 ? 'Called 1 tool' : 'Called ' + tool + ' tools'));
+  return parts.join(zh ? '，' : ', ');
+}
+
 function tgStats(cards) {
   const zh = S.lang === 'zh';
   // 每张卡自己的运行态（st-tx 上的 run 类）是唯一真相：卡片没结束就是
   // 「正在运行」，组头不能因为展开/收起就改口成「已运行」。
   const isRun = c => { const st = c.querySelector('.st-tx'); return !!(st && st.classList.contains('run')); };
   const anyRun = cards.some(isRun);
-  let cmd = 0;
-  for (const c of cards) if (tgIsCmd(c)) cmd++;
-  const tool = cards.length - cmd;
-  // 单卡：组头 = 「正在/已运行命令 + 意图」。展开看进度时也必须照实说。
+  // 单卡组：组头 = 这一条调用的意图，只此一行（ZCode 的过程行就是这个样子：
+  // 「Ping localhost 12 times in background」，没有「已运行命令」这种前缀）。
   if (cards.length === 1) {
     const c = cards[0];
     const fi = c.querySelector('.fi b');
     const desc = ((fi && fi.textContent) || c.dataset.desc || c.dataset.tool || '').trim();
-    const cmdCard = tgIsCmd(c);
-    const verb = anyRun
-      ? (cmdCard ? (zh ? '正在运行命令' : 'Running command') : (zh ? '正在调用工具' : 'Calling tool'))
-      : (cmdCard ? (zh ? '已运行命令' : 'Ran command') : (zh ? '已调用工具' : 'Called tool'));
-    return desc ? verb + '  ' + desc : verb;
+    if (desc) return desc;
+    return tgIsCmd(c) ? (zh ? '命令' : 'Command') : (zh ? '工具调用' : 'Tool call');
   }
-  if (anyRun) {
-    // 多卡且有在跑的：分开报「正在运行 N 条 / 已完成 M 条」，别把没跑完的
-    // 说成跑完的。
-    let rCmd = 0, rTool = 0;
-    for (const c of cards) if (isRun(c)) { if (tgIsCmd(c)) rCmd++; else rTool++; }
-    const dCmd = cmd - rCmd, dTool = tool - rTool;
-    const parts = [];
-    if (rCmd) parts.push(zh ? '正在运行' + rCmd + '条命令' : (rCmd === 1 ? 'Running 1 command' : 'Running ' + rCmd + ' commands'));
-    if (rTool) parts.push(zh ? '正在调用' + rTool + '个工具' : (rTool === 1 ? 'calling 1 tool' : 'calling ' + rTool + ' tools'));
-    if (dCmd) parts.push(zh ? '已运行' + dCmd + '条' : 'ran ' + dCmd);
-    if (dTool) parts.push(zh ? '已调用' + dTool + '个' : 'called ' + dTool);
-    return parts.join(zh ? '，' : ', ');
+  let cmd = 0, tool = 0, rCmd = 0, rTool = 0;
+  for (const c of cards) {
+    const r = isRun(c);
+    if (tgIsCmd(c)) { cmd++; if (r) rCmd++; } else { tool++; if (r) rTool++; }
   }
   const parts = [];
-  if (cmd) parts.push(zh ? '已运行' + cmd + '条命令' : (cmd === 1 ? 'Ran 1 command' : 'Ran ' + cmd + ' commands'));
-  if (tool) parts.push(zh ? '调用' + tool + '个工具' : (tool === 1 ? 'called 1 tool' : 'called ' + tool + ' tools'));
+  if (anyRun) {
+    // 多卡且有在跑的：分开报「正在执行 N 命令 / 已执行 M 命令」，别把没跑完的
+    // 说成跑完的。
+    if (rCmd) parts.push(zh ? '正在执行 ' + rCmd + ' 命令' : (rCmd === 1 ? 'Running 1 command' : 'Running ' + rCmd + ' commands'));
+    if (rTool) parts.push(zh ? '正在调用 ' + rTool + ' 工具' : (rTool === 1 ? 'Calling 1 tool' : 'Calling ' + rTool + ' tools'));
+    if (cmd - rCmd) parts.push(zh ? '已执行 ' + (cmd - rCmd) + ' 命令' : 'ran ' + (cmd - rCmd));
+    if (tool - rTool) parts.push(zh ? '调用 ' + (tool - rTool) + ' 工具' : 'called ' + (tool - rTool));
+  } else {
+    if (cmd) parts.push(zh ? '已执行 ' + cmd + ' 命令' : (cmd === 1 ? 'Ran 1 command' : 'Ran ' + cmd + ' commands'));
+    if (tool) parts.push(zh ? '调用 ' + tool + ' 工具' : (tool === 1 ? 'Called 1 tool' : 'Called ' + tool + ' tools'));
+  }
   return parts.join(zh ? '，' : ', ');
 }
 
@@ -7270,7 +7529,9 @@ function compactToolRuns(ab) {
     for (const el of ab.children) {
       if (el.classList.contains('tgrp')) {
         const bin = el.querySelector('.tgrp-bin');
-        if (!bin || bin.children.length === 0) { needsWork = true; break; }
+        // 只剩一张卡的组壳必须拆掉：单条调用直接是一行过程（ZCode 同款），
+        // 不该再套一层「已执行 1 命令」。
+        if (!bin || bin.children.length < 2) { needsWork = true; break; }
         continue;
       }
       // 非组节点：如果它是工具卡（非 boundary），说明还没被收进组里
@@ -7313,7 +7574,7 @@ function compactToolRuns(ab) {
     const g0 = run.gs[0];
     const anchor = g0 && g0.querySelector('.tgrp-bin').contains(run.cards[0])
       ? g0 : run.cards[0];
-    if (run.cards.length >= 1) {
+    if (run.cards.length >= 2) {
       let g = g0;
       if (!g) {
         g = document.createElement('div');
@@ -7768,14 +8029,13 @@ function buildCmdLine(e, cmd, mode) {
   line.append(ps, tx);
   body.append(line);
   const running = !!e.querySelector('.st-tx.run');
-  // ZCode 同款：命令卡在运行期自动展开，让打字走光与执行态可见；
-  // 结果落定后由 fillToolCard 收回一行（_autoExpanded 标记 auto 行为）。
-  if (mode === 'live' || mode === 'ghost') {
-    if (e.classList.contains('collapsed')) e._autoExpanded = true;
-    e.classList.remove('collapsed');
-  }
-  if (mode === 'live' && !REDUCED) {
+  // 工具调用默认折叠（用户要求）。旧实现在 live/ghost 阶段自动展开、结果落定
+  // 又由 fillToolCard 收回 —— 一次调用要展开一次再收起一次，整页内容高度
+  // 上下跳，看起来就是「调用工具时界面乱闪」。折叠态下命令打字动画看不见，
+  // 直接写完整命令即可（内容仍然准备好了，点开就是完整输出）。
+  if (mode === 'live' && !REDUCED && !e.classList.contains('collapsed')) {
     // 打字输出 + 走光：~40 帧把命令打完（约 650ms 封顶），期间文字走光。
+    // 只在用户自己展开了卡片时才播：折叠态动画看不见，白烧定时器与合成层。
     tx.classList.add('sweep');
     tx.textContent = '';
     let i = 0;
@@ -7913,19 +8173,18 @@ function fillToolCard(e, display, ok, title, animate) {
   const desc = e.dataset.desc || (title ? String(title).replace(/^(Fetched|Searched)\s+/, '') : '');
   if (desc) fi.textContent = cap(desc);
   const toolName = e.dataset.tool || '';
-  // 打字阶段自动展开过的命令卡：结果落定后收回一行（用户手动展开过则尊重
-  // 当前状态——手动收起过（含 collapsed）就不再展开，手动展开过就保持）。
-  if (e._autoExpanded && (toolName === 'bash' || toolName === 'shell')) {
-    e.classList.add('collapsed');
-    e._autoExpanded = false;
-  }
+  // 卡片默认折叠且不再自动展开（见 buildCmdLine），这里无需再「收回一行」。
   stTx.classList.remove('run');
   if (ok === false) {
     stTx.textContent = runLabel('err', toolName);
     stTx.style.color = 'var(--danger-text)';
+    e.classList.add('err');
+    e.dataset.st = 'err';
   } else {
     stTx.textContent = runLabel('done', toolName);
     stTx.style.color = '';
+    e.classList.remove('err');
+    e.dataset.st = 'done';
   }
   body.innerHTML = '';
   diff.innerHTML = '';
@@ -7937,6 +8196,13 @@ function fillToolCard(e, display, ok, title, animate) {
   }
 
   if (!display || !display.kind) return;
+  // 后台 bash 的结果是纯文本（没有 shell 展示体），但「这条到底跑了什么」
+  // 仍然要能看见：补回 `$ 命令` 行，与前台命令、与 ZCode 的详情一致。
+  if ((toolName === 'bash' || toolName === 'shell') && display.kind !== 'shell' && e.dataset.args) {
+    let cmd0 = '';
+    try { cmd0 = String((JSON.parse(e.dataset.args) || {}).command || ''); } catch (err) {}
+    if (cmd0.trim()) buildCmdLine(e, cmd0, 'static');
+  }
   if (display.kind === 'ask') {
     if (display.answered === true) stTx.textContent = t('q_answered');
     else if (display.answered === false) stTx.textContent = t('q_unanswered');
@@ -7947,7 +8213,10 @@ function fillToolCard(e, display, ok, title, animate) {
   // 展开区第一行显示完整工具调用（bash 的完整命令在下面的 $ 行里）。
   // 但「内容即全部信息」的工具不重复贴参数：write/edit 的 diff、doc_* 的
   // 规格就是内容本体——write_file 的参数动辄几十 KB 转义文本，纯噪音。
+  // bash 的命令本体由下面的 `$ 命令` 行承担（ZCode 同款），这里绝不能
+  // 再贴一遍 `bash({...})` 的 JSON —— 那正是「调用记录里一坨参数」的来源。
   const argsLoud = display.kind !== 'shell' && display.kind !== 'diff' &&
+    toolName !== 'bash' && toolName !== 'shell' &&
     !toolName.startsWith('doc_') && e.dataset.args;
   if (argsLoud) {
     let pretty = e.dataset.args;
@@ -8959,6 +9228,9 @@ function dispatch(ev) {
       if (!mine) { loadSessions(true); break; }
       const prevT = conv && conv.title;
       conv = { id: ev.sessionId, title: prevT || ev.title || '', workspace: (conv && conv.workspace) || ev.workspace || '' };
+      // 新对话终于拿到会话 id：把刚才在「无会话」阶段开的侧栏标签认领过来，
+      // 而不是切到一条空记录上把用户刚打开的侧聊/浏览器甩掉。
+      spConvAdopt(ev.sessionId);
       ignoreSid = '';
       awaitingSession = false;
       pendingSid = null;
@@ -8969,6 +9241,13 @@ function dispatch(ev) {
       apply();
       break;
     }
+
+    // 后台命令跑完：在当前会话的时间线上插一行居中淡灰的系统提示。
+    // 唤醒 agent 的那条通知是 hidden user 消息（后端 term.end watcher 负责），
+    // 界面上不该冒出用户气泡，也不该由这一行代替 agent 的回答。
+    case 'term.end':
+      if (ev.origin === 'agent' && ev.notifyAgent && conv && ev.sessionId === conv.id) bgSysNote(ev);
+      break;
 
     case 'turn.start':
       INFLIGHT[ev.sessionId] = true;
@@ -9334,11 +9613,20 @@ function dispatch(ev) {
       if (ev.message) {
         if (ev.fatal) {
           toast(ev.message);
-          if (curA && curText.trim() === '') {
-            const p = document.createElement('p');
-            p.style.color = 'var(--danger-text)';
-            p.textContent = ev.message;
-            curA.querySelector('.ab').append(p);
+          // 重试耗尽/供应商直接报错：最终原因必须留在对话里。以前只在助手气泡
+          // 还是空的时候才写进去，一旦已经打过字就只剩一条几秒后消失的 toast，
+          // 用户看到的就是「重试 10 次后什么都没有」。
+          hideRetryLine();
+          const box = curA && curA.querySelector('.ab');
+          if (box) {
+            const last = box.querySelector('.errblk:last-of-type');
+            if (!last || last.textContent !== '✕ ' + ev.message) {
+              const p = document.createElement('p');
+              p.className = 'errblk';
+              p.style.color = 'var(--danger-text)';
+              p.textContent = '✕ ' + ev.message;
+              box.append(p);
+            }
           }
         } else {
           const p = document.createElement('p');
@@ -9689,11 +9977,35 @@ async function run(q) {
 /* ------------------------------------------------ /compact 与 /goal 命令 */
 /* 插件命令（来自 /plugins 的命令模板，{{input}} 为斜杠后的参数） */
 let PLUGIN_CMDS = [];
+/* 插件注入的样式：一个插件一段 <style data-plugin="id">。
+ *
+ * 为什么由宿主注入而不是让插件自己 append：停用/删除插件时宿主能按
+ * data-plugin 精确摘掉那一段，不会留下「插件没了、样式还在」的残影。
+ * 每次启动重算一遍，插件换版本改 CSS 也能直接生效。 */
+function applyPluginStyles(plugins) {
+  const alive = new Set();
+  (plugins || []).forEach(p => {
+    if (!p.enabled || !p.styles) return;
+    alive.add(p.id);
+    let el = document.querySelector('style[data-plugin="' + CSS.escape(p.id) + '"]');
+    if (!el) {
+      el = document.createElement('style');
+      el.setAttribute('data-plugin', p.id);
+      document.head.appendChild(el);
+    }
+    if (el.textContent !== p.styles) el.textContent = p.styles;
+  });
+  document.querySelectorAll('style[data-plugin]').forEach(el => {
+    if (!alive.has(el.getAttribute('data-plugin'))) el.remove();
+  });
+}
 async function loadPluginCmds() {
   try {
     const r = await api('/plugins');
-    PLUGIN_CMDS = (r.plugins || []).filter(p => p.enabled)
+    const list = r.plugins || [];
+    PLUGIN_CMDS = list.filter(p => p.enabled)
       .flatMap(p => (p.commands || []).filter(c => c.template));
+    applyPluginStyles(list);
   } catch (e) { PLUGIN_CMDS = []; }
 }
 loadPluginCmds();
@@ -11886,16 +12198,22 @@ function finishTurnBubble(a, dur) {
  * 判据只看 DOM：两个 .a 紧邻（中间没有 .u 提问 / .wakeline 分隔）就是同一
  * 轮的分段，只有最后一个该显示收尾控件。
  */
+/**
+ * 收尾控件（四个按钮 + 时间）属于每一条回答：不同轮次（排队消息、后台唤醒、
+ * 定时投递）各自都是独立的一条消息，不能因为「后面还有气泡」就被当成同一轮
+ * 拆出来的中段而藏起来（用户实测：后台任务那条回答没有按钮和时间）。
+ * 早先按「下一个节点也是 .a」就隐藏，把相邻的两轮误判成一轮的两段。
+ */
 function tidyTurnFooters() {
   if (!feed) return;
-  const bubs = [...feed.querySelectorAll(':scope > .a')];
-  bubs.forEach((b, i) => {
-    const next = bubs[i + 1];
-    const split = !!(next && b.nextElementSibling === next);
-    const row = b.querySelector('.arow');
-    const wk = b.querySelector('.wktop');
-    if (row) row.style.display = split ? 'none' : '';
-    if (wk) wk.style.display = split ? 'none' : '';
+  feed.querySelectorAll(':scope > .a').forEach(b => {
+    const row = b.querySelector(':scope > .arow');
+    if (row) row.style.display = '';
+    const wk = b.querySelector(':scope > .wktop');
+    if (wk) wk.style.display = '';
+    // 收尾控件本身按「这一条已经回答完」来显形：唯一例外是还在跑的那条尾巴
+    // （运行中的气泡不给按钮，避免用户点一个中途断掉的「复制」）。
+    if (!(busy && b === curA)) setActs(b, true);
   });
 }
 
@@ -11991,6 +12309,8 @@ async function openSession(id, focusMsg) {
       if (my !== openTok) return;
     }
     conv = { id, title: (CONVS.find(c => c.id === id) || {}).t || '' };
+    // 侧边栏绑定到对话：切到这个会话就换回它自己的那一套标签。
+    spConvSync();
     // 切换即清零状态栏：否则在 r2SyncStatusBar 回填到达前，底部弹层里挂着
     // 上一个会话的模型用时/工具用时/TTFT/上下文构成——「切换后模型信息失效」
     // 的来源。回填（r2SyncStatusBar）与实时 status 事件随后覆盖。
@@ -12084,6 +12404,18 @@ async function openSession(id, focusMsg) {
         const tx0 = normParts(m.parts).filter(p => p.k === 'text').map(p => p.text).join('\n');
         const line = (tx0.split('\n')[0] || '').replace(/[`*]/g, '').replace(/。\s*$/, '').trim();
         a = null; ab = null; aHasTool = false;
+        // 后台命令完成的通知（hidden user）：用户可见的部分只有一行居中的
+        // 淡灰小字——与实时 term.end 插进来的那条完全同一形态，切回会话
+        // 时时间线不会忽然少一格。
+        if (/<task-notification>/.test(tx0)) {
+          const ex = /exit code (-?\d+)/.exec(tx0);
+          const du = /after (\d+(?:\.\d+)?m?\d*(?:\.\d+)?s)/.exec(tx0);
+          const wl = document.createElement('div');
+          wl.className = 'sysnote';
+          wl.textContent = bgNoteText(ex ? ex[1] : 0, du ? du[1] : '');
+          feed.append(wl);
+          continue;
+        }
         if (/已完成工作/.test(line)) {
           const wl = document.createElement('div');
           wl.className = 'wakeline';
@@ -13169,6 +13501,8 @@ function newChat() {
   stopTurnProbe();
   sync();
   conv = null;
+  // 新对话有自己的侧栏记录（__none__ 槽）；上一会话的那一套已经写盘。
+  spConvSync();
   refreshGoalBadge();
   document.body.classList.remove('chat');
   apply();
@@ -14053,6 +14387,9 @@ const SC = {
     { k:'searchKey', t:'tx', l:'dsk', h:'dskh' }
   ],
   a:[
+    // 窗口毛玻璃只存在于桌面壳：浏览器里访问同一页面时这两行不显示（d:1）。
+    { k:'glass', t:'tg', l:'glassOn', h:'glassOnH', d:1 },
+    { k:'glassLevel', t:'rg', l:'glassLevel', h:'glassLevelH', min:0, max:100, step:5, u:'%', d:1 },
     { k:'theme', t:'th', l:'theme' },
     { k:'font', t:'seg', l:'font', o:['serif','sans','mono'], i:1 },
     { k:'size', t:'rg', l:'size', min:14, max:20, step:1, u:'px' },
@@ -14113,7 +14450,7 @@ const SC = {
     { k:'keepAwake', t:'tg', l:'keepAwake', h:'keepAwakeH' },
     { k:'ctxWarnPct', t:'rg', l:'ctxWarn', h:'ctxWarnH', min:50, max:95, step:5, u:'%' },
     { k:'browserHeadless', t:'tg', l:'bhHeadless', h:'bhHeadlessH' },
-    { k:'linkTarget', t:'seg', l:'linkT', h:'linkTH', o:[['side','内置浏览器·侧栏'],['window','内置浏览器·窗口'],['system','系统浏览器']] }
+    { k:'linkTarget', t:'seg', l:'linkT', h:'linkTH', o:[['side','内置浏览器·侧栏'],['system','系统浏览器']] }
   ],
   net:[
     { k:'httpProxy', t:'tx', l:'proxy', h:'proxyH' },
@@ -14385,7 +14722,7 @@ function panel() {
   p.innerHTML = '<div class="sphd"><h2>' + esc(HD[0]) + '</h2>' +
     (HD[1] ? '<p>' + esc(HD[1]) + '</p>' : '') + '</div><div class="setbody"></div>';
   const body = p.querySelector('.setbody');
-  SC[tab].forEach(c => {
+  SC[tab].filter(c => !c.d || window.__PARABLE_DESKTOP).forEach(c => {
     const r = document.createElement('div');
     r.className = 'sr' + (['ta', 'th', 'pv', 'rl', 'rules'].includes(c.t) ? ' stk' : '');
     r.style.setProperty('--i', i++);
@@ -14468,6 +14805,12 @@ function panel() {
         // 藏起来会让设置面板的高度跳变，用户也会以为这一项没了。
         if (c.k === 'anim') {
           const off = !!S.animOff;
+          ct.classList.toggle('dis', off);
+          ct.firstChild.disabled = off;
+        }
+        // 毛玻璃关掉时，通透度没有意义：同样置灰而不是藏起来。
+        if (c.k === 'glassLevel') {
+          const off = !S.glass;
           ct.classList.toggle('dis', off);
           ct.firstChild.disabled = off;
         }
@@ -14562,8 +14905,9 @@ function panel() {
             Notification.requestPermission();
           }
           apply();
-          // 动画总开关会改变速率滑块的可用性，必须整表重绘
-          if (c.k === 'animOff') { panel(); return; }
+          // 动画总开关会改变速率滑块的可用性，必须整表重绘；
+          // 毛玻璃开关同理（通透度滑块要跟着置灰）。
+          if (c.k === 'animOff' || c.k === 'glass') { panel(); return; }
           f();
         };
       } else if (c.t === 'rs') {
@@ -14903,6 +15247,12 @@ function openSet() {
   nav();
   panel();
   $('#modal').classList.add('open');
+  // 毛玻璃下设置页是半透明的：把下面的应用界面藏掉，否则透出来的是聊天页
+  // 而不是背后的桌面。
+  document.body.classList.add('setopen');
+  // 原生子 webview 在最上层，设置页要盖住它：先冻一帧顶住，再让它让位，
+  // 否则设置页淡入的一瞬间背后会白闪一下。
+  try { spbFreeze(); } catch (e) {}
   // 设置是全屏页；聊天页右上角的悬浮工作台不属于它，不能压在“添加供应商”上。
   const dock = $('#dock');
   if (dock) dock.classList.add('set-hide');
@@ -14910,8 +15260,10 @@ function openSet() {
 }
 const closeSet = () => {
   $('#modal').classList.remove('open');
+  document.body.classList.remove('setopen');
   const dock = $('#dock');
   if (dock) dock.classList.remove('set-hide');
+  try { spbApplyRect(); } catch (e) {}
 };
 $('#modal').onclick = e => { if (e.target.id === 'modal') closeSet(); };
 
@@ -15536,6 +15888,7 @@ function renderSkillsPage(host) {
     if (g('data-skmore')) { menu.classList.toggle('on'); return; }
     if (g('data-skopen')) { menu.classList.remove('on'); skOpenDir(); return; }
     if (g('data-skadd')) { skEdit(null); return; }
+    if (g('data-skimp')) { skImport(); return; }
     if (g('data-skref')) {
       const b = g('data-skref');
       b.classList.add('spin');
@@ -15610,6 +15963,7 @@ function skDraw() {
     '<button class="ib" data-skmore="1" title="' + esc(t('sk_more')) + '">' + ic('dots') + '</button>' +
     '<button class="ib" data-skref="1" title="' + esc(t('sk_reload')) + '">' + ic('refresh') + '</button>' +
     '<button class="btn pri" data-skadd="1">+ ' + esc(t('sk_new')) + '</button>' +
+    '<button class="btn" data-skimp="1">' + esc(t('sk_import')) + '</button>' +
     '<div class="skmenu" id="skmenu"><button data-skopen="1">' + esc(t('sk_opendir')) + '</button></div></div>';
 
   h += '<div class="skl">' + (shown.length
@@ -15692,6 +16046,82 @@ function skEdit(id) {
       .catch(x => err(x.message));
   };
   setTimeout(() => { const f = ov.querySelector('#skn1'); if (f) f.focus(); }, 40);
+}
+
+/* 导入技能：仓库地址 / 本地 zip 包 / 本地文件夹。
+ *
+ * 三种来源在后端落到同一条路径（skills::install_*）：把包里的 SKILL.md
+ * 连带同目录的文件一起装进当前作用域的 skills 目录。前端只负责拿到「来源 +
+ * 值」，以及让「选文件」这一步走系统原生对话框（拿到的就是绝对路径，
+ * 不需要上传，避免几十 MB 的包在浏览器里转一圈）。
+ */
+function skImport() {
+  const ov = document.createElement('div');
+  ov.className = 'mdl';
+  document.body.appendChild(ov);
+
+  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+
+  ov.innerHTML = '<div class="mdlc"><div class="mdlh"><h3>' + esc(t('sk_import')) +
+    '</h3><button class="ib" data-x title="' + esc(t('close')) + '">' + ic('x') + '</button></div>' +
+    '<div class="mdlb">' +
+      '<div class="skih">' + esc(t('sk_imp_h')) + '</div>' +
+      '<div class="mp-field"><label>' + esc(t('sk_imp_url')) + '</label>' +
+        '<input class="mp-in" id="skim1" placeholder="' + esc(t('sk_imp_ph')) +
+        '" spellcheck="false" style="font-family:var(--mono)"></div>' +
+      '<div class="mdlf" style="border:0;padding:0">' +
+        '<button class="btn pri" data-impurl>' + esc(t('sk_imp_go')) + '</button>' +
+        '<span class="fl"></span>' +
+        '<button class="btn" data-impzip>' + esc(t('sk_imp_zip')) + '</button>' +
+        '<button class="btn" data-impdir>' + esc(t('sk_imp_dir')) + '</button>' +
+      '</div>' +
+    '</div><div class="mderr" id="mderr"></div>' +
+    '<div class="mdlf"><span class="fl"></span>' +
+      '<button class="btn" data-x>' + esc(t('close')) + '</button></div></div>';
+
+  const err = m => { const el = ov.querySelector('#mderr'); if (el) el.textContent = m || ''; };
+  const busy = on => {
+    ov.querySelectorAll('button').forEach(b => { if (!b.hasAttribute('data-x')) b.disabled = !!on; });
+    if (on) err(t('sk_imp_ing'));
+  };
+
+  const run = (source, value) => {
+    if (!value) return err(t('sk_imp_h'));
+    busy(true);
+    api('/skills/import', { method: 'POST', body: { source, value, scope: skScope } })
+      .then(r => {
+        close();
+        toast(t('sk_imp_ok').replace('{n}', r.count || 0));
+        return skLoad();
+      })
+      .catch(e => { busy(false); err(e.message); });
+  };
+
+  ov.onclick = e => {
+    if (e.target.closest('[data-x]')) { close(); return; }
+    const v = () => (ov.querySelector('#skim1').value || '').trim();
+    if (e.target.closest('[data-impurl]')) { run('url', v()); return; }
+    if (e.target.closest('[data-impzip]')) {
+      api('/skills/pick-zip', { method: 'POST', body: {} })
+        .then(r => {
+          if (r && r.path) return run('zip', r.path);
+          if (r && r.unsupported) err(t('sk_imp_nofs'));
+        })
+        .catch(x => err(x.message));
+      return;
+    }
+    if (e.target.closest('[data-impdir]')) {
+      api('/fs/pick-folder', { method: 'POST', body: {} })
+        .then(r => {
+          if (r && r.path) return run('dir', r.path);
+          if (r && r.unsupported) err(t('sk_imp_nofs'));
+        })
+        .catch(x => err(x.message));
+    }
+  };
+  setTimeout(() => { const f = ov.querySelector('#skim1'); if (f) f.focus(); }, 40);
 }
 
 /* ==================================================================
@@ -17196,6 +17626,15 @@ function dkRender() {
       const row = dkRow();
       const head = document.createElement('div');
       head.className = 'dt';
+      // 模型自己在后台起的命令与用户手敲的终端混在一张列表里：加个标签分开，
+      // 免得用户以为「这台机器上凭空多了一条命令」。
+      if (j.origin === 'agent') {
+        const badge = document.createElement('span');
+        badge.className = 'dm';
+        badge.textContent = t('dk_agent');
+        badge.style.color = 'var(--accent)';
+        head.append(badge);
+      }
       const cmd = document.createElement('span');
       cmd.className = 'dn';
       cmd.style.fontFamily = 'var(--mono)';
@@ -17206,6 +17645,30 @@ function dkRender() {
       st.style.color = j.status === 'running' ? 'var(--accent)' : '';
       head.append(cmd, st);
       row.append(head);
+      // 后台任务的输出落盘在临时目录里：给个可点的路径，用户想细看/贴给模型都方便。
+      if (j.log_path) {
+        const lp = document.createElement('div');
+        lp.className = 'dsub';
+        lp.style.cursor = 'pointer';
+        lp.style.fontFamily = 'var(--mono)';
+        lp.title = t('dk_copy_log');
+        lp.textContent = 'log: ' + j.log_path;
+        lp.onclick = () => {
+          const done = () => toast(t('dk_copied'));
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(j.log_path).then(done).catch(done);
+          } else {
+            done();
+          }
+        };
+        row.append(lp);
+      }
+      if (j.status === 'running' && j.origin === 'agent') {
+        const wait = document.createElement('div');
+        wait.className = 'dsub';
+        wait.textContent = t('dk_notify');
+        row.append(wait);
+      }
       if (j.output && j.output.trim()) {
         const out = document.createElement('div');
         out.className = 'dsub';
@@ -17587,6 +18050,183 @@ async function loadServerStatus() {
 /** 侧边栏状态。tabs 是打开的标签,active 是当前标签 id。 */
 const SP = { tabs: [], active: null, seq: 0, open: false };
 
+/* --------------------------------------------------- 侧边栏持久化（按对话）
+ *
+ * 侧边栏绑定到「对话」：每个会话各自一套标签与当前标签，切回去看到的就是它
+ * 上次留下的那套；开合状态、宽度、最大化是全局的（收起侧栏是用户对整个工作
+ * 台的偏好，不该被一次会话切换重置）。
+ * 重启后按上次所在的会话恢复；还没有会话的新对话共用 __none__ 这一套。
+ * 只记录各标签的「可序列化状态」，函数/定时器/截图缓存一律不落盘。
+ */
+const SP_KEY = 'cd-sp';
+const SP_NONE = '__none__';
+let spSaveT = 0;
+let spConvId = null;
+
+/** 当前侧边栏归属的对话 id（无会话时用 SP_NONE）。 */
+function spScopeId() {
+  return (typeof conv !== 'undefined' && conv && conv.id) ? conv.id : SP_NONE;
+}
+
+function spStoreRead() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(SP_KEY) || 'null'); } catch (e) {}
+  if (!raw) return { v: 2, open: true, max: false, w: 0, convs: {} };
+  if (raw.v === 2 && raw.convs) return raw;
+  // v1 是「全局一套」：升级时挂到当前会话名下，不丢用户已经开着的标签。
+  const sc = spScopeId();
+  return {
+    v: 2,
+    open: raw.open !== false,
+    max: !!raw.max,
+    w: raw.w || 0,
+    convs: { [sc]: { tabs: raw.tabs || [], active: raw.active || null } }
+  };
+}
+
+function spStoreWrite(st) {
+  try { localStorage.setItem(SP_KEY, JSON.stringify(st)); } catch (e) {}
+}
+
+function spSnapSt(tb) {
+  const s = (tb && tb.st) || {}, k = tb && tb.kind, out = {};
+  if (k === 'browser') { out.url = s.url || ''; }
+  else if (k === 'files') { out.path = s.path || ''; out.previewOnly = !!s.previewOnly; out.file = s.file || ''; }
+  else if (k === 'sidechat') { out.sid = s.sid || ''; out.forked = s.forked || 0; out.title = s.title || ''; }
+  else if (k === 'agent') { out.sid = s.sid || ''; out.name = s.name || ''; out.task = s.task || ''; out.status = s.status || ''; }
+  else if (k === 'changes') { out.sid = s.sid || ''; out.turn = s.turn || ''; out.path = s.path || ''; }
+  else if (k === 'terminal') { out.tid = s.tid || ''; out.title = s.title || ''; }
+  // review / deploy：内容全部在服务端，恢复时渲染函数自己会重拉。
+  return out;
+}
+
+/** 落盘（默认去抖 200ms：拖动宽度时每帧都会调；切会话时用 spSave(true) 立即写）。 */
+function spSave(now) {
+  const run = () => {
+    const st = spStoreRead();
+    st.open = !document.body.classList.contains('sp0');
+    st.max = document.body.classList.contains('spmax');
+    st.w = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--spw')) || 0;
+    st.cur = spScopeId();
+    st.convs[spConvId || spScopeId()] = {
+      tabs: SP.tabs.map(tb => ({ id: tb.id, kind: tb.kind, title: tb.title, st: spSnapSt(tb) })),
+      active: SP.active
+    };
+    spStoreWrite(st);
+  };
+  clearTimeout(spSaveT);
+  if (now) run(); else spSaveT = setTimeout(run, 200);
+}
+
+/** 侧聊重启恢复：把该 session 已落库的消息读回本地气泡（只读还原）。 */
+async function spSideReload(tab) {
+  const st = tab && tab.st;
+  if (!st || !st.sid || st.loading) return;
+  st.loading = true;
+  try {
+    const r = await api('/sessions/' + encodeURIComponent(st.sid) + '/messages');
+    const msgs = r.messages || [];
+    const out = [];
+    msgs.forEach((m, i) => {
+      const tx = spSideText(m);
+      const at = m.ts || m.at || m.createdAt || 0;
+      if (m.role === 'user') {
+        if (tx) out.push({ role: 'user', text: tx, ts: at, si: i });
+      } else if (m.role === 'assistant') {
+        const tools = (m.parts || []).filter(p => p.k === 'tool_use')
+          .map(p => ({ id: p.id, name: p.name, args: p.args || {} }));
+        if (tx || tools.length) out.push({ role: 'assistant', text: tx, tools, ts: at, si: i });
+      }
+    });
+    st.msgs = out;
+    st.srvCount = msgs.length;
+  } catch (e) {}
+  st.loading = false;
+  if (SP.tabs.includes(tab) && SP.active === tab.id) spRender();
+}
+
+/** 把某个会话的存档装进当前 SP（只换标签，开合/宽度是全局的）。 */
+function spHydrate(bucket) {
+  const tabs = (bucket && Array.isArray(bucket.tabs)) ? bucket.tabs : [];
+  SP.tabs = tabs.filter(tb => tb && SP_KIND[tb.kind]).map(tb => ({
+    id: tb.id || ('t' + (++SP.seq)),
+    kind: tb.kind,
+    title: tb.title || t(SP_KIND[tb.kind].t),
+    st: tb.st || {}
+  }));
+  SP.seq = SP.tabs.reduce((n, x) => Math.max(n, parseInt(String(x.id).slice(1), 10) || 0), SP.seq);
+  if (!SP.tabs.length) { SP.active = null; return; }
+  SP.active = SP.tabs.some(x => x.id === bucket.active) ? bucket.active : SP.tabs[SP.tabs.length - 1].id;
+}
+
+/** 恢复后的异步补内容：侧聊拉历史、浏览器重开上次的页面。 */
+function spKickRestore() {
+  SP.tabs.filter(x => x.kind === 'sidechat' && x.st.sid && !x.st.msgs).forEach(tb => spSideReload(tb));
+  // 受控浏览器随软件重启回到引导页，这里把上次的地址重新打开，
+  // 否则「保留侧边栏」只剩一个空壳（地址栏还停在 browser-boot）。
+  const urls = SP.tabs.filter(x => x.kind === 'browser' && /^https?:\/\//i.test(x.st.url || ''))
+    .map(x => x.st.url);
+  if (!urls.length) return;
+  setTimeout(() => {
+    urls.forEach(u => { api('/browser/navigate', { method: 'POST', body: { url: u } }).catch(() => {}); });
+    const bt = SP.tabs.find(x => x.kind === 'browser');
+    if (bt) spbKick(bt, 600, 1200);
+  }, 900);
+}
+
+/** 启动时还原：按上次所在会话取它的那一套。 */
+function spRestore() {
+  const st = spStoreRead();
+  // 启动时还没有 conv：用上次停在的那个会话（st.cur）恢复，避免先闪一套空壳，
+  // 等 openConv 回来再换一次。
+  spConvId = (st.cur && st.convs[st.cur]) ? st.cur : spScopeId();
+  SP.open = st.open !== false;
+  if (st.max) document.body.classList.add('spmax');
+  document.body.classList.toggle('sp0', !SP.open);
+  spHydrate(st.convs[spConvId]);
+  spKickRestore();
+  spRender();
+  return SP.tabs.length > 0;
+}
+
+/**
+ * 对话切换：先把上一套写盘，再装新会话的那一套。
+ * 开合状态保持不动——用户收起/展开侧栏是全局偏好，切会话不该把它重置。
+ */
+function spConvSync(force) {
+  const id = spScopeId();
+  if (!force && id === spConvId) return;
+  if (spConvId) spSave(true);
+  spConvId = id;
+  spHydrate(spStoreRead().convs[id]);
+  spKickRestore();
+  spRender();
+}
+
+/**
+ * 新对话拿到 id 的瞬间：把 __none__ 这一套整体改名到该会话名下。
+ * 不这么做的话，发完第一条消息就会「切到新会话 → 空记录 → 侧栏清空」。
+ */
+function spConvAdopt(id) {
+  if (!id) return;
+  const st = spStoreRead();
+  const from = spConvId || SP_NONE;
+  if (from !== id) {
+    const cur = st.convs[from];
+    if (cur) {
+      st.convs[id] = cur;
+      delete st.convs[from];
+    } else {
+      st.convs[id] = {
+        tabs: SP.tabs.map(tb => ({ id: tb.id, kind: tb.kind, title: tb.title, st: spSnapSt(tb) })),
+        active: SP.active
+      };
+    }
+  }
+  st.cur = id;
+  spStoreWrite(st);
+  spConvId = id;
+}
 /** 每个面板类型的展示信息：图标、标题键、描述键。 */
 const SP_KIND = {
   changes:  { ic: 'edit',     t: 'sp_changes',  d: 'sp_changes_h' },
@@ -17613,10 +18253,120 @@ function spChromeAll() {
 }
 
 /** 侧边栏宽度：可拖、记住上次的值，双击复位。 */
+// ═══════════════════════════════════════════════════════════════════
+// 原生浏览器视口（桌面壳）
+//
+// 桌面壳在主窗口里挂了一块**原生子 WebView2**，它就是侧栏里的浏览
+// 器本体：选中、输入法、右键、视频、DevTools 都是真的，agent 的 CDP
+// 也直接打在这块 webview 上。前端这里只做两件事：
+//   1. 量出 #spb-host 的矩形，invoke('browser_rect') 告诉原生摆在哪；
+//   2. 该藏的时候藏（收起侧栏、切走标签、打开弹层/菜单、窗口不可见）。
+// 浏览器版（非外壳）完全走旧的截图路径，这里全部 no-op。
+// ═══════════════════════════════════════════════════════════════════
+const SPB_NATIVE = !!(window.__PARABLE_DESKTOP && window.__TAURI_INTERNALS__);
+let spbRectLast = '';
+// 原生视图要「让位」给设置页 / 菜单 / 弹层时，先把当前画面冻一帧贴回 DOM：
+// 直接挪走会看到一块空白闪一下（设置页淡入的那一瞬间最明显）。
+let spbFrozen = false;
+let spbFreezing = false;
+
+function spbPushRect(x, y, w, h, visible) {
+  const key = [Math.round(x), Math.round(y), Math.round(w), Math.round(h), visible ? 1 : 0].join(',');
+  if (key === spbRectLast) return;
+  spbRectLast = key;
+  try {
+    window.__TAURI_INTERNALS__.invoke('browser_rect', {
+      x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), visible: !!visible,
+    });
+  } catch (e) {}
+}
+
+/** 把当前布局推给原生 webview。任何可能改变矩形/可见性的地方都可直接调用。 */
+function spbApplyRect() {
+  if (!SPB_NATIVE) return;
+  // 正在抓冻结帧：先别动原生视图，否则会先空一帧再看到冻结图。
+  if (spbFreezing) return;
+  const tab = SP.tabs.find(t => t.id === SP.active);
+  const host = document.getElementById('spb-host');
+  if (!tab || tab.kind !== 'browser' || !host) {
+    spbPushRect(-4000, -4000, 900, 700, false);
+    return;
+  }
+  const b = document.body;
+  const menu = document.getElementById('spb-menu');
+  const hint = document.getElementById('spb-hint');
+  const blocked = b.classList.contains('sp0') || b.classList.contains('setopen') ||
+    b.classList.contains('page-open') || document.visibilityState === 'hidden' ||
+    (menu && !menu.hidden) || (hint && !hint.hidden);
+  const r = host.getBoundingClientRect();
+  const st = tab.st || {};
+  const emp = document.getElementById('spb-empty');
+  if (emp) emp.hidden = !!st.url;
+  const on = !blocked && !!st.url && r.width > 8 && r.height > 8;
+  if (on) {
+    // 原生回来了，冻结帧退场。
+    const img = document.getElementById('spb-img');
+    if (img && spbFrozen) { img.hidden = true; spbFrozen = false; }
+  }
+  // 左侧让出 6px 给 #spdrag：原生视图会吃掉指针事件，不让的话整条拖拽条
+  // 在页面区域里就点不到了（只能抓顶部导航那一小段）。
+  const gutter = 6;
+  spbPushRect(r.left + gutter, r.top, Math.max(0, r.width - gutter), r.height, on);
+}
+
+/**
+ * 让原生视图「优雅地」让位：先抓一张当前画面贴到 img 上，再收起原生。
+ * 用于设置页、更多菜单这些需要盖在页面上的 HTML 层。
+ */
+async function spbFreeze() {
+  if (!SPB_NATIVE) { spbApplyRect(); return; }
+  const tab = SP.tabs.find(t => t.id === SP.active);
+  const img = document.getElementById('spb-img');
+  if (!tab || tab.kind !== 'browser' || !tab.st || !tab.st.url || !img) { spbApplyRect(); return; }
+  spbFreezing = true;
+  const st = tab.st;
+  // 有 8 秒内的冻结帧就直接用：让位是瞬时的，不需要等一次抓图往返。
+  const fresh = st.shotB64 && Date.now() - (st.shotAt || 0) < 8000;
+  try {
+    if (fresh) {
+      img.src = 'data:' + (st.shotMime || 'image/jpeg') + ';base64,' + st.shotB64;
+      img.hidden = false;
+      spbFrozen = true;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    } else {
+      const res = await api('/browser/state', { timeout: 5000 });
+      if (res && res.screenshot) {
+        st.shotB64 = res.screenshot;
+        st.shotMime = res.screenshotMime || 'image/jpeg';
+        st.shotAt = Date.now();
+        img.src = 'data:' + st.shotMime + ';base64,' + res.screenshot;
+        img.hidden = false;
+        spbFrozen = true;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+    }
+  } catch (e) {}
+  spbFreezing = false;
+  spbApplyRect();
+}
+
+// 尺寸/开合/切页都可能不经过 spRender，兜一层观察者 + 低频保险。
+if (SPB_NATIVE) {
+  document.body.classList.add('spnative');
+  addEventListener('resize', spbApplyRect);
+  document.addEventListener('visibilitychange', spbApplyRect);
+  try {
+    new ResizeObserver(spbApplyRect).observe(document.getElementById('spbody') || document.body);
+  } catch (e) {}
+  setInterval(spbApplyRect, 400);
+}
+
 function spSetW(w) {
   const max = Math.min(innerWidth * 0.72, 980);
   const v = Math.max(340, Math.min(max, Math.round(w)));
   document.documentElement.style.setProperty('--spw', v + 'px');
+  spbApplyRect();
+  spSave();
   return v;
 }
 
@@ -17671,12 +18421,19 @@ function spShow() {
   document.body.classList.remove('sp0');
   SP.open = true;
   spRender();
+  spSave();
+  // 宽度有 0.45s 过渡：先按当前矩形推一次，再在动画结束点补一次。
+  spbApplyRect();
+  setTimeout(spbApplyRect, 480);
 }
 
 /** 折叠侧边栏。 */
 function spHide() {
   document.body.classList.add('sp0');
   SP.open = false;
+  spSave();
+  // 收起时原生视图必须立刻走，否则它会浮在对话上面。
+  spbApplyRect();
 }
 
 /** 在全屏与并排之间切换。 */
@@ -17703,9 +18460,11 @@ function spAddTab() {
  *
  * - `side`   ：内置浏览器的右侧面板（默认）。不离开当前会话，和 agent
  *              共用同一个视图，agent 之后的导航/截图都会体现在这里。
- * - `window` ：内置浏览器的独立窗口（有壳时由桌面进程按需创建）。
  * - `system` ：系统默认浏览器。用户自己平时的登录态、扩展、密码管理器
  *              都在那边，适合真的要"去那个网站办事"的场景。
+ *
+ * 旧设置里的 `window`（独立浏览器窗口）已经删除——那个窗口和侧栏抢同一个
+ * 受控页面，开第二个页面就会互顶卡死；读到旧值时按 `side` 处理。
  *
  * 失败路径一律回落到系统浏览器：内部浏览器起不来（无头被禁用、CDP 端口
  * 被占）时不该让链接变成点的没反应。
@@ -17714,27 +18473,20 @@ async function openLink(url, opts) {
   const target = (S && S.linkTarget) || 'side';
   if (target === 'system') { openExternal(url); return; }
   try {
-    if (target === 'side') {
-      // 已有浏览器标签就复用那一个：点第二个链接是"去下一个页面"，
-      // 不是又开一个面板（用户要的是同一个浏览器里的历史前进后退）。
-      let tab = SP.tabs.find(x => x.kind === 'browser');
-      if (!tab) tab = spOpen('browser', { url });
-      tab.st.url = url;
-      tab.st.shotSig = null;
-      tab.st.shotB64 = null;
-      tab.st.textLoaded = false;
-      document.body.classList.remove('sp0');
-      SP.open = true;
-      SP.active = tab.id;
-      spRender();
-      await api('/browser/navigate', { method: 'POST', body: { url } });
-      setTimeout(() => { if (SP.active === tab.id) spbKick(tab, 300, 900); }, 900);
-      return;
-    }
-    // window：显式按可见窗口模式打开（后端会无视无头设置重建实例），
-    // 桌面壳在时由壳建窗口，否则退回外置 Chromium 的 app 窗口。
-    await api('/browser/navigate', { method: 'POST', body: { url, mode: 'window' } });
-    toast(t('link_in_browser'));
+    // 已有浏览器标签就复用那一个：点第二个链接是"去下一个页面"，
+    // 不是又开一个面板（用户要的是同一个浏览器里的历史前进后退）。
+    let tab = SP.tabs.find(x => x.kind === 'browser');
+    if (!tab) tab = spOpen('browser', { url });
+    tab.st.url = url;
+    tab.st.shotSig = null;
+    tab.st.shotB64 = null;
+    tab.st.textLoaded = false;
+    document.body.classList.remove('sp0');
+    SP.open = true;
+    SP.active = tab.id;
+    spRender();
+    await api('/browser/navigate', { method: 'POST', body: { url } });
+    setTimeout(() => { if (SP.active === tab.id) spbKick(tab, 300, 900); }, 900);
   } catch (e) {
     openExternal(url);
   }
@@ -17854,13 +18606,25 @@ function spRender() {
   }).join('');
   const cur = SP.tabs.find(x => x.id === SP.active);
   body.innerHTML = '';
+  // 原生浏览器面板要整块填满侧栏（不再靠截图撑高）；其他面板恢复滚动。
+  body.classList.toggle('spbfit', !!(SPB_NATIVE && cur && cur.kind === 'browser'));
   // 清空后必须把「骨架已建」的标记一并清掉：否则同一个标签再渲染一次时，
   // spRenderSideChat 会以为骨架还在而直接跳过，面板就变成一片空白。
   delete body.dataset.sc;
-  if (!cur) return;
+  if (!cur) {
+    // 这个对话还没开过任何侧栏标签：给一句空态，而不是一块看不出状态的空白。
+    body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_conv')) + '</div>';
+    spSave();
+    spbApplyRect();
+    return;
+  }
   const R = spRenderers[cur.kind];
-  if (!R) { body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_fs')) + '</div>'; return; }
+  if (!R) { body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_fs')) + '</div>'; spSave(); spbApplyRect(); return; }
   R(body, cur);
+  spSave();
+  // 切标签/重渲染后立刻把新矩形推给原生（收起时 spbApplyRect 自己会置为隐藏）。
+  spbApplyRect();
+  requestAnimationFrame(spbApplyRect);
 }
 
 /** 各面板的渲染函数。 */
@@ -18510,7 +19274,7 @@ function spbZoomApply(tab) {
 }
 
 /** 换截图：签名去重 + 保留滚动位置 + 不重排整块面板。 */
-function spbShot(tab, b64) {
+function spbShot(tab, b64, mime) {
   const img = spbEl('#spb-img'), empty = spbEl('#spb-empty'), box = $('#spbody');
   if (!img) return;
   if (!b64) {
@@ -18521,13 +19285,14 @@ function spbShot(tab, b64) {
   if (sig === tab.st.shotSig) return;
   tab.st.shotSig = sig;
   tab.st.shotB64 = b64;
+  tab.st.shotMime = mime || tab.st.shotMime || 'image/png';
   const keep = box ? box.scrollTop : 0;
   img.onload = () => {
     tab.st.natural = { w: img.naturalWidth, h: img.naturalHeight };
     spbZoomApply(tab);
     if (box) box.scrollTop = keep;
   };
-  img.src = 'data:image/png;base64,' + b64;
+  img.src = 'data:' + tab.st.shotMime + ';base64,' + b64;
   img.hidden = false;
   if (empty) empty.hidden = true;
 }
@@ -18565,6 +19330,11 @@ async function spBrowserMeta(tab) {
   const gen = (st.metaGen = (st.metaGen || 0) + 1);
   clearTimeout(st.metaT);
   let m = null;
+  // 同上：侧栏收起/窗口不可见时只保留低频探活，不跟着截图轮询一起烧请求。
+  if (document.hidden || document.body.classList.contains('sp0')) {
+    st.metaT = setTimeout(() => spBrowserMeta(tab), 4000);
+    return;
+  }
   try { m = await api('/browser/meta', { timeout: 9000 }); }
   catch (e) { spbHint(tab, e.message, true); }
   if (gen !== st.metaGen || SP.active !== tab.id) return;
@@ -18576,8 +19346,31 @@ async function spBrowserMeta(tab) {
 async function spBrowserShot(tab) {
   const st = tab.st;
   if (!st || SP.active !== tab.id) return;
+  // 原生子 webview：页就在窗口里，不需要镜像截图。只极低频地留一张「冻结帧」
+  // （4s 一张、仅面板可见时），给设置页/菜单让位时顶住画面用。
+  if (SPB_NATIVE) {
+    clearTimeout(st.shotT);
+    if (!document.hidden && !document.body.classList.contains('sp0') && st.url) {
+      api('/browser/state', { timeout: 8000 }).then(res => {
+        if (res && res.screenshot) {
+          st.shotB64 = res.screenshot;
+          st.shotMime = res.screenshotMime || 'image/jpeg';
+          st.shotAt = Date.now();
+        }
+      }).catch(() => {});
+    }
+    st.shotT = setTimeout(() => spBrowserShot(tab), 4000);
+    spbApplyRect();
+    return;
+  }
   const gen = (st.shotGen = (st.shotGen || 0) + 1);
   clearTimeout(st.shotT);
+  // 看不见就不拍：侧栏收起（sp0）/ 面板最大化之外被盖住 / 窗口最小化时，
+  // 继续每 2.6s 抓图+解码纯属白烧 CPU，也是「开久了卡死」的一半原因。
+  if (document.hidden || document.body.classList.contains('sp0')) {
+    st.shotT = setTimeout(() => spBrowserShot(tab), 2000);
+    return;
+  }
   if (st.busy) {
     st.shotT = setTimeout(() => spBrowserShot(tab), 1400);
     return;
@@ -18585,7 +19378,7 @@ async function spBrowserShot(tab) {
   st.busy = true;
   $('#spb-body') && $('#spb-body').classList.add('spbbusy');
   let res = null;
-  try { res = await api('/browser/state', { timeout: 15000 }); }
+  try { res = await api('/browser/state', { timeout: 12000 }); }
   catch (e) { spbHint(tab, e.message, true); }
   st.busy = false;
   $('#spb-body') && $('#spb-body').classList.remove('spbbusy');
@@ -18593,7 +19386,7 @@ async function spBrowserShot(tab) {
   if (res) {
     st.shotErr = 0;
     spbPaintMeta(tab, res);
-    spbShot(tab, res.screenshot);
+    spbShot(tab, res.screenshot, res.screenshotMime);
   } else {
     st.shotErr = (st.shotErr || 0) + 1;
   }
@@ -18645,10 +19438,14 @@ function spRenderBrowser(host, tab) {
       '<button class="spnav" id="spb-more" title="' + esc(t('spb_menu')) + '">' + ic('more') + '</button>' +
       '<div class="spbmenu" id="spb-menu" hidden>' +
         '<button class="spbmi" data-spbmi="pane">' + ic('monitor') + esc(t('spb_fill')) + '</button>' +
-        '<button class="spbmi" data-spbmi="resp">' + ic('monitor') + esc(t('spb_resp')) + '</button>' +
+        (SPB_NATIVE ? '' :
+          '<button class="spbmi" data-spbmi="resp">' + ic('monitor') + esc(t('spb_resp')) + '</button>') +
         '<button class="spbmi" data-spbmi="ext">' + ic('ext') + esc(t('spb_ext')) + '</button>' +
         '<button class="spbmi" data-spbmi="copy">' + ic('copy') + esc(t('spb_copy')) + '</button>' +
         '<button class="spbmi" data-spbmi="hard">' + ic('refresh') + esc(t('spb_hard')) + '</button>' +
+        // 原生子 webview 是壳自己的窗口，没有「重启浏览器」这回事（硬刷新就够）。
+        (SPB_NATIVE ? '' :
+          '<button class="spbmi" data-spbmi="restart">' + ic('retry') + esc(t('spb_restart')) + '</button>') +
         '<button class="spbmi" data-spbmi="ck">' + ic('lock') + esc(t('spb_ck')) + '</button>' +
         '<button class="spbmi" data-spbmi="text">' + ic('file') + esc(t('spb_text')) + '</button>' +
       '</div>' +
@@ -18671,6 +19468,9 @@ function spRenderBrowser(host, tab) {
           '<h4>' + esc(t('spb_empty_title')) + '</h4>' +
           '<p>' + esc(t('spb_empty_hint')) + '</p>' +
         '</div>' +
+        // 桌面壳（native）里这块是原生子 WebView2 的「坑位」：真浏览器视图
+        // 由原生浮在它上面，DOM 只负责量矩形告诉原生摆哪。浏览器版仍是 img。
+        '<div class="spbhost" id="spb-host" hidden></div>' +
         '<img class="spbimg" id="spb-img" alt="" tabindex="0" hidden>' +
       '</div>' +
       '<details class="spbtxt" id="spb-text" hidden>' +
@@ -18681,6 +19481,16 @@ function spRenderBrowser(host, tab) {
     '<div class="spbhint" id="spb-hint" hidden></div>';
 
   const url = spbEl('#spb-url'), img = spbEl('#spb-img'), ime = spbEl('#spb-ime');
+  // 原生模式：把坑位露出来（真页由原生盖在上面），截图 img 永远不用。
+  if (SPB_NATIVE) {
+    const h = spbEl('#spb-host');
+    if (h) h.hidden = false;
+    if (img) { img.hidden = true; }
+    // 有网址就收起空态（原生页就在上面），没网址时它才是唯一可见内容。
+    const emp = spbEl('#spb-empty');
+    if (emp) emp.hidden = !!st.url;
+    requestAnimationFrame(spbApplyRect);
+  }
   url.value = st.url || '';
   if (st.zoom && st.zoom !== 'fit') setTimeout(() => spbZoomApply(tab), 0);
 
@@ -18752,11 +19562,16 @@ function spRenderBrowser(host, tab) {
   const closeMenu = () => {
     if (menu) menu.hidden = true;
     if (st.menuDoc) { document.removeEventListener('pointerdown', st.menuDoc, true); st.menuDoc = 0; }
+    // 菜单关掉，原生页面可以回来了。
+    spbApplyRect();
   };
   spbEl('#spb-more').onclick = e => {
     e.stopPropagation();
     const open = menu.hidden;
     menu.hidden = !open;
+    // 菜单浮在页面区域上，原生视图必须让位；先冻一帧，别让页面凭空消失。
+    if (open) { try { spbFreeze(); } catch (e2) { spbApplyRect(); } }
+    else spbApplyRect();
     if (open) {
       st.menuDoc = ev => { if (!menu.contains(ev.target)) closeMenu(); };
       document.addEventListener('pointerdown', st.menuDoc, true);
@@ -18780,6 +19595,15 @@ function spRenderBrowser(host, tab) {
         toast(t('spb_copied'));
       } else if (kind === 'hard') {
         spbAct(tab, '/browser/reload?hard=1');
+      } else if (kind === 'restart') {
+        // 页面把渲染进程跑死时，连「刷新」都发不出去；把实例整个换新。
+        st.shotSig = null;
+        st.shotB64 = null;
+        st.ready = false;
+        spbHint(tab, t('spb_restarting'));
+        await spbAct(tab, '/browser/restart', {});
+        if (st.url) { try { await api('/browser/navigate', { method: 'POST', body: { url: st.url } }); } catch (e) {} }
+        spbKick(tab, 300, 900);
       } else if (kind === 'ck') {
         spCookieImport();
       } else if (kind === 'text') {
@@ -18889,7 +19713,7 @@ function spRenderBrowser(host, tab) {
     canBack: st.canBack, canForward: st.canForward, viewport: st.viewport,
   });
   if (st.url) {
-    if (st.shotB64 && img) {
+    if (!SPB_NATIVE && st.shotB64 && img) {
       // 切回该标签：沿用上一帧，避免白屏等下一次轮询
       img.src = 'data:image/png;base64,' + st.shotB64;
       img.hidden = false;
@@ -19147,6 +19971,7 @@ async function spSideChatInit(tab) {
     const res = await api(path, { method: 'POST', body });
     tab.st.sid = res.session && res.session.id;
     tab.st.forked = res.forked_at || 0;
+    spSave();
   } catch (e) {
     toast(e.message);
   }
@@ -19326,8 +20151,19 @@ function spSideChrome(host, tab) {
 function spSideBind(host, tab) {
   const st = tab.st;
   const inp = host.querySelector('#spc-in');
-  const fit = () => { inp.style.height = 'auto'; inp.style.height = Math.min(150, inp.scrollHeight || 24) + 'px'; };
+  const fit = () => {
+    // 用 0 作基线量：先设 auto 再读 scrollHeight，在 flex 容器里量到的是被拉伸
+    // 后的高度（实测空输入框也能量出 150px，composer 就变成一个大气球）。
+    inp.style.height = '0px';
+    inp.style.height = Math.max(24, Math.min(112, inp.scrollHeight || 24)) + 'px';
+  };
   inp.addEventListener('input', () => { fit(); spSideChrome(host, tab); });
+  // 首次挂载时也要量一次：面板刚插入 DOM 时量到的 scrollHeight 是被拉伸过的，
+  // 会把 composer 定成一个 110px 的大气球；等这一帧布局稳定后再归位。
+  requestAnimationFrame(() => {
+    if (!inp.value.trim()) inp.style.height = '24px';
+    else fit();
+  });
   inp.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); spSideSend(host, tab); }
   });
@@ -19663,8 +20499,17 @@ function spAgentChrome(host, tab) {
 function spAgentBind(host, tab) {
   const st = tab.st;
   const inp = host.querySelector('#spa-in');
-  const fit = () => { inp.style.height = 'auto'; inp.style.height = Math.min(150, inp.scrollHeight || 24) + 'px'; };
+  const fit = () => {
+    // 同上：0 基线量，避免 flex 拉伸把高度量成上限。
+    inp.style.height = '0px';
+    inp.style.height = Math.max(24, Math.min(112, inp.scrollHeight || 24)) + 'px';
+  };
   inp.addEventListener('input', () => { fit(); spAgentChrome(host, tab); });
+  // 同上：面板首次挂载时量到的高度是被拉伸过的，这一帧之后归位。
+  requestAnimationFrame(() => {
+    if (!inp.value.trim()) inp.style.height = '24px';
+    else fit();
+  });
   inp.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); spAgentSend(host, tab); }
   });
@@ -20507,6 +21352,9 @@ function spOnEvent(ev) {
   enhanceAll(document);
 })();
 spInitDrag();
+// 侧边栏是布局的一部分：先把上次的标签/开合状态放回去，再走 boot 拉配置。
+// 放在 spInitDrag 之后是为了先拿到宽度（--spw），避免恢复时先按默认宽度渲染一帧。
+try { spRestore(); } catch (e) {}
 
 async function boot() {
   // Server holds the authoritative config; merge it over the local cache.
@@ -20566,6 +21414,8 @@ async function boot() {
       profiles: c.profiles ?? S.profiles,
       activeProfile: c.active_profile ?? S.activeProfile
     });
+    // 独立浏览器窗口已删除：旧配置里的 linkTarget=window 一律按侧栏处理。
+    if (S.linkTarget === 'window') S.linkTarget = 'side';
   } catch (e) { /* offline: use local cache */ }
 
   // 合并完才知道服务端的 side 偏好，挪到这里判断，否则“默认收起”会在
@@ -20975,16 +21825,23 @@ function wsPaint() {
   }
 }
 
-/** 渲染「工作区」栏目。 */
-/** 手机连接页：显示配对二维码与地址，供手机「扫描配对码」扫。 */
+/** 手机连接页：显示配对二维码与地址，供手机「扫描配对码」扫。
+ *  排版与「通用 / 网络搜索」保持一致：.sphd 标题区 + .setbody 行列表，
+ *  页面自身不再另起一套窄容器与 2px 内边距（那会让这一页比其他页挤一截）。 */
 async function renderPhonePage(host) {
   host.innerHTML =
-    '<div class="phpg">' +
-      '<div class="phhd"><b>' + esc(t('phoneT')) + '</b><span>' + esc(t('phoneH')) + '</span></div>' +
-      '<div class="phcard" id="ph-card">' +
-        '<div class="phloading">' + esc(t('phoneLoading')) + '</div>' +
+    '<div class="sphd"><h2>' + esc(t('phoneT')) + '</h2>' +
+      '<p>' + esc(t('phoneH')) + '</p></div>' +
+    '<div class="setbody">' +
+      '<div class="sr stk">' +
+        '<div>' + esc(t('phonePairT')) +
+          '<small>' + esc(t('phoneWarn')) + '</small></div>' +
+        '<div class="ct">' +
+          '<div class="phcard" id="ph-card">' +
+            '<div class="phloading">' + esc(t('phoneLoading')) + '</div>' +
+          '</div>' +
+        '</div>' +
       '</div>' +
-      '<div class="phwarn">' + esc(t('phoneWarn')) + '</div>' +
     '</div>';
 
   const card = host.querySelector('#ph-card');
@@ -21024,16 +21881,22 @@ async function renderPhonePage(host) {
 
 function renderWorkspacePage(host) {
   host.innerHTML =
-    '<div class="wspg">' +
-      '<div class="wssec"><div class="wssech"><b>' + esc(t('wsListT')) + '</b><span>' + esc(t('wsListH')) + '</span></div>' +
-      '<div class="wsadds">' +
-        '<button class="btn" id="ws-pick">' + esc(t('wsAddPick')) + '</button>' +
-        '<span class="wsaddh">' + esc(t('wsAddPickH')) + '</span>' +
-      '</div></div>' +
-      '<div id="ws-list"></div>' +
-      '<div class="wsnone' + (WS.workspace ? '' : ' on') + '" id="ws-none">' +
-        '<div class="wsmeta"><div class="wsname">' + esc(t('wsNoneBtn')) + '</div>' +
-        '<div class="wsdesc">' + esc(WS.workspace ? t('wsNoneBtnH') : t('wsNoneOn')) + '</div></div>' +
+    '<div class="sphd"><h2>' + esc(t('s_ws')) + '</h2>' +
+      '<p>' + esc(t('wsListH')) + '</p></div>' +
+    '<div class="setbody">' +
+      '<div class="sr">' +
+        '<div>' + esc(t('wsAdd')) + '<small>' + esc(t('wsAddPickH')) + '</small></div>' +
+        '<div class="ct"><button class="btn" id="ws-pick">' + esc(t('wsAddPick')) + '</button></div>' +
+      '</div>' +
+      '<div class="sr stk">' +
+        '<div>' + esc(t('wsListT')) + '</div>' +
+        '<div class="ct">' +
+          '<div id="ws-list"></div>' +
+          '<div class="wsnone' + (WS.workspace ? '' : ' on') + '" id="ws-none">' +
+            '<div class="wsmeta"><div class="wsname">' + esc(t('wsNoneBtn')) + '</div>' +
+            '<div class="wsdesc">' + esc(WS.workspace ? t('wsNoneBtnH') : t('wsNoneOn')) + '</div></div>' +
+          '</div>' +
+        '</div>' +
       '</div>' +
     '</div>';
 
@@ -21679,6 +22542,188 @@ boot();
    浏览器里访问同一页面时没有该标记，#winctl 保持隐藏（浏览器自带边框）。 */
 if (window.__PARABLE_DESKTOP) {
   document.body.classList.add('desktop');
+  // 毛玻璃：窗口是透明的（crates/app 的 glass 模块让 DWM 在背后合成了
+  // Acrylic 背板），页面这一侧要把「面」降成半透明才看得见模糊。
+  // 浏览器里访问同一个页面不走进来，保持不透明底色。
+  document.body.classList.add('glass');
+  applyBg();
+
+  /* ---- 毛玻璃背板 ----
+     WebView2 的内容走 DirectComposition，DWM 的 Mica/Acrylic 背板会把它整个
+     盖掉（试过 SYSTEMBACKDROP_TYPE 和 SetWindowCompositionAttribute，两种都
+     只剩一片模糊、界面看不见）。所以反过来：原生把「窗口四周多抓一圈的桌面」
+     缩成小图（crates/app 的 glass 模块），这里铺到 #bg-img 上再叠 CSS blur。
+
+     跟手靠的是位移，不是刷新：一条独立协程不停向原生要窗口坐标（微秒级），
+     把上一张图按窗口位移反着平移回去 —— 图案就"钉"在桌面上，跟窗口走。
+     图比窗口四周多抓 28%，平移吃满这个余量、或者隔久了背后画面可能变了，
+     才去后台线程重新抓一张（约十几毫秒，不占主线程）。 */
+  let gShotting = false;
+  let gCap = null; // 图片覆盖的世界矩形 {x,y,w,h}，CSS 像素
+  let gWin = null; // 抓图那一刻的窗口矩形，CSS 像素
+  let gLastShot = 0;
+  let gPos = null; // 最近一次采到的窗口矩形 + 采样时刻 + 速度
+  let gCleared = true; // 背板是否已经按「关闭毛玻璃」清理过
+  // 原生给的是物理像素（GetClientRect），页面坐标是 CSS 像素，
+  // 高 DPI 下调过缩放比时两者不等，所有坐标进来先除一次。
+  const gK = () => window.devicePixelRatio || 1;
+
+  function gShift(dx, dy) {
+    const img = document.getElementById('bg-img');
+    if (!img) return;
+    const v = 'translate3d(' + (-dx) + 'px,' + (-dy) + 'px,0)';
+    if (v !== img.__gv) { img.__gv = v; img.style.transform = v; }
+  }
+
+  // 把图片按「覆盖矩形相对窗口矩形」的偏移摆好，缩放交给 background-size
+  function gLayout() {
+    const img = document.getElementById('bg-img');
+    if (!img || !gCap || !gWin) return;
+    img.style.inset = 'auto';
+    img.style.left = (gCap.x - gWin.x) + 'px';
+    img.style.top = (gCap.y - gWin.y) + 'px';
+    img.style.width = gCap.w + 'px';
+    img.style.height = gCap.h + 'px';
+    img.style.backgroundSize = '100% 100%';
+    img.style.backgroundPosition = '0 0';
+    img.style.opacity = '1';
+    img.style.filter = 'blur(22px) saturate(1.15)';
+  }
+
+  // 关闭毛玻璃：把背板图彻底撤掉，恢复成「默认的 #bg-img 铺满视口」的形态，
+  // 之后交给 applyBg 的纯色/底图逻辑。
+  function gClear() {
+    if (gCleared && !gCap) return;
+    gCleared = true;
+    gCap = null;
+    gWin = null;
+    const img = document.getElementById('bg-img');
+    if (!img) return;
+    img.style.backgroundImage = '';
+    img.style.opacity = '';
+    img.style.filter = '';
+    img.style.transform = 'none';
+    img.__gv = '';
+    img.style.inset = '';
+    img.style.left = '';
+    img.style.top = '';
+    img.style.width = '';
+    img.style.height = '';
+    img.style.backgroundSize = '';
+    img.style.backgroundPosition = '';
+    // 交回 applyBg：有自定义底图就把图重新铺上，没有就铺纯色。
+    // 少了这一步，关掉毛玻璃后背板图被清空、#bg 又是透明的 —— 窗口就一直
+    // 透明且没有模糊（用户报的「关了还是透明」）。
+    try { applyBg(); } catch (e) {}
+  }
+
+  async function gShot() {
+    if (gShotting || !document.body.classList.contains('glass')) return;
+    gShotting = true;
+    try {
+      const r = await window.__TAURI_INTERNALS__.invoke('glass_shot');
+      if (!r) return;
+      const layer = document.getElementById('bg');
+      const img = document.getElementById('bg-img');
+      if (!layer || !img) return;
+      // 先把新图解码好，再一次性换上去。
+      // 直接写 backgroundImage 的话，WebView2 在新 BMP 解码完之前会先画一帧
+      // 「没有背景」——窗口是透明的，那一下就是整窗闪一下、像消失。
+      // 解码放在离屏 Image 里，等 decode 完成再改 DOM，换图就是原子的。
+      const url = r[2];
+      if (url !== img.__gsrc) {
+        const pre = new Image();
+        pre.src = url;
+        try {
+          if (pre.decode) await pre.decode();
+          else await new Promise((res, rej) => { pre.onload = res; pre.onerror = rej; });
+        } catch (e) {
+          // 解码失败就退回同步写法，至少还有图
+        }
+        img.__gsrc = url;
+      }
+      // 位置、尺寸、图片一起改，中间不插入布局帧
+      layer.style.background = 'transparent';
+      img.style.backgroundImage = 'url("' + url + '")';
+      const k = gK();
+      gCap = { x: r[0][0] / k, y: r[0][1] / k, w: r[0][2] / k, h: r[0][3] / k };
+      gWin = { x: r[1][0] / k, y: r[1][1] / k, w: r[1][2] / k, h: r[1][3] / k };
+      gLastShot = performance.now();
+      gLayout();
+      // 抓图这十几毫秒里窗口可能又动了一点，按最新采样直接摆到位
+      gShift(gPos ? gPos.x - gWin.x : 0, gPos ? gPos.y - gWin.y : 0);
+    } catch (e) {
+      // 拿不到就退化成半透明纯色，别让界面停在空白背景上
+    } finally {
+      gShotting = false;
+    }
+  }
+
+  /* 采样协程：长轮询。窗口位置一变，原生那边 1ms 内就返回，这里拿到就
+     立刻把位移写下去（不等定时器、不等 rAF），所以从"窗口真的动了"到
+     "背板跟着动"只有一次 IPC 的延迟。 */
+  async function gWatch() {
+    for (;;) {
+      // 毛玻璃关掉时不必再让原生盯着窗口位置（关闭后那 1ms 轮询纯属白烧）
+      if (!document.body.classList.contains('glass')) {
+        await new Promise(r => setTimeout(r, 300));
+        continue;
+      }
+      try {
+        const p = await window.__TAURI_INTERNALS__.invoke('glass_pos_wait', { timeout: 200 });
+        if (p) {
+          const k = gK();
+          const t = performance.now();
+          const cur = { x: p[0] / k, y: p[1] / k, w: p[2] / k, h: p[3] / k, t: t, vx: 0, vy: 0 };
+          if (gPos) {
+            const dt = t - gPos.t;
+            // 只记录速度用于判断「在动 / 停了」，不再拿它外推位置
+            if (dt > 0.2 && dt < 60) {
+              const cl = v => Math.max(-2500, Math.min(2500, v));
+              cur.vx = cl(((cur.x - gPos.x) * 1000) / dt);
+              cur.vy = cl(((cur.y - gPos.y) * 1000) / dt);
+            }
+          }
+          gPos = cur;
+          gDraw();
+        }
+      } catch (e) {
+        // 拿不到 / 被 ACL 拦：歇一下再来，画面停在上一张背板上
+        await new Promise(r => setTimeout(r, 60));
+      }
+    }
+  }
+
+  /* 画位移：同步、廉价。位置直接用最近一次长轮询的结果 —— 那一次已经只差
+     1ms + 一次提交，和窗口本身同帧；再叠速度外推反而会在停手 / 换向时"回弹"
+     一下（看到的就是拖完又瞬移）。 */
+  function gDraw() {
+    // 设置里关掉了毛玻璃（或本来就跑在浏览器里）：把背板交回 applyBg。
+    if (!document.body.classList.contains('glass')) { gClear(); return; }
+    gCleared = false;
+    if (!gPos) return;
+    const px = gPos.x, py = gPos.y;
+    if (!gCap || Math.abs(gPos.w - gWin.w) > 0.5 || Math.abs(gPos.h - gWin.h) > 0.5) {
+      gShot();
+      return;
+    }
+    const dx = px - gWin.x, dy = py - gWin.y;
+    gShift(dx, dy);
+    const padX = (gCap.w - gWin.w) / 2, padY = (gCap.h - gWin.h) / 2;
+    const far = Math.abs(dx) > padX * 0.9 || Math.abs(dy) > padY * 0.9;
+    const moving = Math.abs(gPos.vx) + Math.abs(gPos.vy) > 30;
+    // 在动：余量吃满就补一张；静止：隔久一点补一张，跟上桌面上的变化
+    const stale = performance.now() - gLastShot > (moving ? 420 : 1500);
+    if (far || stale) gShot();
+  }
+
+  function gFrame() {
+    requestAnimationFrame(gFrame);
+    gDraw();
+  }
+  requestAnimationFrame(gFrame);
+  gWatch();
+  addEventListener('resize', () => gShot());
   const inv = c => { try { window.__TAURI_INTERNALS__.invoke(c); } catch (e) {} };
   const byId = id => document.getElementById(id);
   byId('wc-min').onclick = () => inv('plugin:window|minimize');

@@ -27,7 +27,7 @@ struct WindowScan {
 }
 
 #[cfg(windows)]
-fn own_main_window() -> Option<i64> {
+pub(crate) fn own_main_window() -> Option<i64> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowTextLengthW, IsWindowVisible,
@@ -77,7 +77,7 @@ fn own_main_window() -> Option<i64> {
 
 /// 非 Windows：拿不到窗口句柄。
 #[cfg(not(windows))]
-fn own_main_window() -> Option<i64> {
+pub(crate) fn own_main_window() -> Option<i64> {
     None
 }
 

@@ -49,6 +49,32 @@ pub(crate) async fn delete_plugin(
     }
 }
 
+/// GET /api/plugins/{id}/settings —— 已保存的设置值（缺省项由列表接口补默认）。
+pub(crate) async fn get_plugin_settings(Path(id): Path<String>) -> Response {
+    let store = crate::plugin::PluginStore::new();
+    // 插件必须真实存在：否则这里就是一条任意读文件名的入口。
+    if !store.scan().iter().any(|p| p.id == id) {
+        return not_found(&format!("plugin {id}"));
+    }
+    Json(json!({"values": store.read_settings(&id)})).into_response()
+}
+
+/// POST /api/plugins/{id}/settings —— 覆盖保存设置值。
+pub(crate) async fn put_plugin_settings(
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let store = crate::plugin::PluginStore::new();
+    if !store.scan().iter().any(|p| p.id == id) {
+        return not_found(&format!("plugin {id}"));
+    }
+    let values = body.get("values").cloned().unwrap_or(body);
+    match store.write_settings(&id, &values) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
 /// GET /api/mcp — 配置 + 各服务器实时状态。
 pub(crate) async fn mcp_state(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
@@ -620,6 +646,72 @@ pub(crate) async fn toggle_skill(
         Ok(ok) => Json(json!({"ok": ok})).into_response(),
         Err(crate::HarnessError::NotFound(_)) => not_found(&format!("skill {id}")),
         Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+/// `POST /api/skills/import`
+///
+/// 支持三种来源，统一落到「装进 skills 目录的若干 skill」：
+///   - `{"source":"url","value":"https://github.com/o/r"}` 仓库地址
+///   - `{"source":"zip","value":"C:\\…\\toolkit.zip"}`     本地 zip 包
+///   - `{"source":"dir","value":"C:\\…\\my-skill"}`        本地文件夹
+pub(crate) async fn import_skill(
+    State(state): State<SharedState>,
+    Json(v): Json<Value>,
+) -> Response {
+    let ws = workspace_of(&state).await;
+    let scope = v
+        .get("scope")
+        .and_then(|x| x.as_str())
+        .unwrap_or("user")
+        .to_string();
+    let source = v
+        .get("source")
+        .and_then(|x| x.as_str())
+        .unwrap_or("url")
+        .to_string();
+    let value = v
+        .get("value")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if value.is_empty() {
+        return bad_request("导入来源不能为空（仓库地址或本地路径）");
+    }
+    let res = match source.as_str() {
+        "url" => crate::skills::install_from_repo(&value, &scope, &ws).await,
+        "zip" => crate::skills::install_zip_file(std::path::Path::new(&value), &scope, &ws),
+        "dir" => crate::skills::install_dir(std::path::Path::new(&value), &scope, &ws),
+        other => Err(crate::HarnessError::Config(format!(
+            "不认识的导入来源 `{other}`（只支持 url / zip / dir）"
+        ))),
+    };
+    match res {
+        Ok(skills) => Json(json!({
+            "ok": true,
+            "count": skills.len(),
+            "skills": skills,
+        }))
+        .into_response(),
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+/// `POST /api/skills/pick-zip` —— 弹系统文件对话框选一个 zip 包。
+pub(crate) async fn pick_skill_zip() -> Response {
+    if !crate::pick_file::available() {
+        return Json(json!({"ok": false, "unsupported": true})).into_response();
+    }
+    match tokio::task::spawn_blocking(|| {
+        crate::pick_file::pick_file("SKILL 压缩包 (*.zip)", "*.zip;*.skill", None)
+    })
+    .await
+    {
+        Ok(Ok(Some(path))) => Json(json!({"ok": true, "path": path})).into_response(),
+        Ok(Ok(None)) => Json(json!({"ok": false, "cancelled": true})).into_response(),
+        Ok(Err(e)) => bad_request(&e.to_string()),
+        Err(e) => server_error(crate::HarnessError::Other(format!("对话框线程失败: {e}"))),
     }
 }
 
