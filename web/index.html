@@ -428,7 +428,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
 #spbody .box{max-width:none;margin:0}
 #spbody .spsc .box{width:calc(100% - 40px);max-width:var(--w);margin:0 auto 4px;
   flex:none;padding:14px 12px 10px 14px;border-radius:20px}
-#spbody .spsc .box textarea{height:24px;max-height:110px;font:13px/1.5 var(--sans)}
+#spbody .spsc .box textarea{height:24px;max-height:110px;font:16px/1.5 var(--sans)}
 /* /goal 持久目标徽标（输入框上方） */
 #goalbar{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:5px 10px;border:.5px solid var(--line);border-radius:9px;background:var(--side);font:12px var(--sans);color:var(--fg2);overflow:hidden;white-space:nowrap}
 #goalbar.on{display:flex}
@@ -1885,40 +1885,23 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spbstate i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:inline-block}
 .spbstate.load i{background:var(--fg2);animation:spbblink calc(1s * var(--animd)) ease-in-out infinite}
 @keyframes spbblink{50%{opacity:.25}}
-/* 辅助对话面板 */
+/* 辅助对话面板
+   不另起一套排版：消息节点直接复用主对话的 .msg .u > .ub / .msg .a > .ab，
+   字体、字号、行高、气泡圆角与内距、段间距、工具卡间距全部由主对话那几条
+   规则决定。这里只负责容器本身（滚动区、内边距、宽度兜底），一旦在这里
+   覆盖字号或间距，两边就会再次走偏。
+   内边距与主对话 #chat 的左右 20px 对齐，输入框 .box 也是 calc(100% - 40px)，
+   三者同一条中缝。 */
 .spsc{padding:0;display:flex;flex-direction:column;height:100%}
-.spsc .msgs{flex:1;min-height:0;overflow:auto;padding:12px 12px 4px;font:13px/1.6 var(--sans);display:flex;flex-direction:column}
-.spsc .m{margin-bottom:10px;white-space:pre-wrap;word-break:break-word;max-width:100%}
-/* 用户气泡跟主对话一样是「按内容收缩、靠右」，不是整条横杠 */
-.spsc .m.u{align-self:flex-end;width:fit-content;max-width:82%;background:var(--bubble);border-radius:12px;padding:7px 12px;margin:2px 0 10px}
-.spsc .m.a{color:var(--fg)}
-.spsc .m.err{color:var(--uch4)}
-/* 侧栏正文排版：.sab 之前完全没有样式，浏览器默认的 h2/ul/pre 边距在 420px
-   的窄栏里会把内容撑得七零八落（标题比正文大一倍、列表缩进两指宽、块间空隙
-   一大片）。这里按主对话的节奏整体收一档。 */
-.spsc .m.a{width:100%;white-space:normal}
-.spsc .sab{font:13px/1.68 var(--sans);word-break:break-word;overflow-wrap:anywhere}
-.spsc .sab>*:first-child{margin-top:0}
-.spsc .sab>*:last-child{margin-bottom:0}
-.spsc .sab p{margin:0 0 .58em}
-.spsc .sab h1,.spsc .sab h2,.spsc .sab h3,.spsc .sab h4,.spsc .sab h5,.spsc .sab h6{
-  margin:.72em 0 .34em;font-weight:600;line-height:1.42;font-size:13.5px;letter-spacing:0}
-.spsc .sab h1{font-size:15px}
-.spsc .sab h2{font-size:14px}
-.spsc .sab ul,.spsc .sab ol{margin:0 0 .68em;padding-left:1.25em}
-.spsc .sab li{margin:.14em 0}
-.spsc .sab li>ul,.spsc .sab li>ol{margin:.1em 0 .2em}
-.spsc .sab pre{margin:.35em 0 .75em;padding:8px 10px;border-radius:8px;overflow:auto;
-  font:12px/1.55 var(--mono);background:var(--hov);border:.5px solid var(--line)}
-.spsc .sab code{font:12px var(--mono);background:var(--hov);border-radius:4px;padding:1px 4px}
-.spsc .sab pre code{background:none;padding:0;font-size:12px}
-.spsc .sab table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;font-size:12px;margin:.3em 0 .75em}
-.spsc .sab th,.spsc .sab td{padding:4px 8px;border:.5px solid var(--line)}
-.spsc .sab blockquote{margin:.4em 0 .7em;padding-left:10px;border-left:2px solid var(--line);color:var(--fg2)}
-.spsc .sab hr{border:0;border-top:.5px solid var(--line);margin:.8em 0}
-.spsc .sab img{max-width:100%;height:auto;border-radius:8px}
-.spsc .sab .arow{margin-top:6px}
-.spsc .stools{margin:0 0 4px}
+.spsc .msgs{flex:1;min-height:0;overflow:auto;padding:20px 20px 4px;display:flex;flex-direction:column}
+.spsc .msgs>.msg{flex:none;min-width:0;max-width:100%}
+.spsc .msgs>.msg.err{color:var(--uch4);font:13px/1.6 var(--sans);white-space:pre-wrap;word-break:break-word}
+/* 窄栏兜底：正文不许溢出；用户气泡的 max-width 仍归主对话的 .ub 管（85%），
+   这里不能改成 100%，否则长消息会从「收缩气泡」变成整条横杠。 */
+.spsc .msgs .ab{max-width:100%;overflow-wrap:anywhere}
+/* 工具卡区：间距跟主对话的 .tgrp 一致，空的时候整个收掉 */
+.spsc .stools{margin:.55em 0}
+.spsc .stools:empty{display:none}
 .spcbar{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;padding:8px 10px 10px}
 .spcbar .sbtn{padding:4px 9px;font-size:11.5px}
 .spsc .in{border-top:.5px solid var(--line);padding:9px 10px;display:flex;gap:8px;align-items:flex-end}
@@ -20028,7 +20011,7 @@ function spSideSync(host, tab) {
   list.forEach((m, i) => {
     let n = box.children[i];
     if (!n) { n = document.createElement('div'); box.append(n); }
-    const cls = 'm ' + (m.role === 'user' ? 'u' : m.role === 'error' ? 'err' : 'a');
+    const cls = 'msg ' + (m.role === 'user' ? 'u' : m.role === 'error' ? 'err' : 'a');
     if (n.className !== cls) n.className = cls;
     // 节点可能被下一条消息复用（重新生成会 splice 掉旧消息，新消息正好落到
     // 同一个 DOM 节点上）。身份变了必须整块重建，否则 .arow 的 onclick 闭包
@@ -20044,17 +20027,18 @@ function spSideSync(host, tab) {
     // 就地编辑中：跳过这个节点，别把 textarea 和保存/取消按钮冲掉。
     if (n.dataset.editing === '1') return;
     if (m.role === 'assistant') {
-      // 骨架一次建好：工具卡片区 + 正文区。之后只增量更新，不再整块重画，
-      // 否则每来一个 text.delta 都会把工具卡片重建一遍。
+      // 骨架一次建好：工具卡片区 + 正文区（.ab 就是主对话的正文类）。
+      // 之后只增量更新，不再整块重画，否则每来一个 text.delta 都会把工具卡片
+      // 重建一遍。
       // 也要检查子节点是否真的存在：spSideEdit 会清空 innerHTML，如果只信
-      // dataset.init，后面 querySelector('.sab') 会拿到 null 并抛异常。
-      if (!n.dataset.init || !n.querySelector('.stools') || !n.querySelector('.sab')) {
-        n.innerHTML = '<div class="stools"></div><div class="sab"></div>';
+      // dataset.init，后面 querySelector('.ab') 会拿到 null 并抛异常。
+      if (!n.dataset.init || !n.querySelector('.stools') || !n.querySelector('.ab')) {
+        n.innerHTML = '<div class="stools"></div><div class="ab"></div>';
         n.dataset.init = '1';
         delete n.dataset.tx;
       }
       const toolsBox = n.querySelector('.stools');
-      const ab = n.querySelector('.sab');
+      const ab = n.querySelector('.ab');
       // 工具卡片：按 callId 复用节点；结果到达后 fillToolCard 整体重写。
       (m.tools || []).forEach(t => {
         let card = [...toolsBox.querySelectorAll('[data-call]')]
@@ -20117,8 +20101,16 @@ function spSideSync(host, tab) {
           if (ts) ts.textContent = fmtWhen(m.ts);
         }
       }
-    } else if (n.textContent !== m.text) {
-      n.textContent = m.text;
+    } else if (m.role === 'error') {
+      if (n.textContent !== m.text) n.textContent = m.text;
+    } else {
+      // 用户气泡：跟主对话同一个 .ub（按内容收缩、贴右），不是整条横杠
+      let ub = n.querySelector('.ub');
+      if (!ub) {
+        n.innerHTML = '<div class="ub"></div>';
+        ub = n.querySelector('.ub');
+      }
+      if (ub.textContent !== m.text) ub.textContent = m.text;
     }
   });
   spSidePending(host, tab);
@@ -20813,13 +20805,13 @@ function spSideEdit(tab, i, at, node, m) {
   const box = document.createElement('textarea');
   box.className = 'tx';
   box.value = m.text || '';
-  box.style.cssText = 'width:100%;font:13px/1.6 var(--sans);margin:6px 0;resize:vertical;min-height:44px';
+  box.style.cssText = 'margin:6px 0;min-height:44px';
   const bar = document.createElement('div');
   bar.className = 'macts';
   bar.style.cssText = 'opacity:1;transform:none;justify-content:flex-start';
   bar.innerHTML = '<button class="btn" data-save>' + t('save') + '</button>' +
                   '<button class="btn" data-cancel>' + t('close') + '</button>';
-  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .stools/.sab 还在，
+  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .stools/.ab 还在，
   // 直接去取 ab.dataset.tx 时抛 TypeError，整个侧聊从此不再刷新。
   node.innerHTML = '';
   delete node.dataset.init;
