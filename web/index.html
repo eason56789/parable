@@ -92,6 +92,12 @@ body.has-bg #main{border-radius:0;box-shadow:none}
    方块。有底图时改为透明，只保留文字与悬停反馈。 */
 body.has-bg .sbtn{background:transparent;border-color:transparent}
 body.has-bg .sbtn:hover{background:color-mix(in srgb,var(--hov) 60%,transparent)}
+/* 输入框那一块：底座渐隐层（#comp::before）与盒体原本都是实色，压在模糊画面
+   上就是一块深色板，边缘还能看出接缝。有底图/毛玻璃时改成与 #main 同一档
+   --bg-a 的半透明，桌面能透上来，接缝也就没了。
+   输入框里的文字仍然压在「模糊底 + 半透明面」上，对比度不掉。 */
+body.has-bg #comp::before{background:linear-gradient(transparent,color-mix(in srgb,var(--bg) var(--bg-a),transparent) 26px)}
+body.has-bg .box{background:color-mix(in srgb,var(--input) var(--bg-a),transparent)}
 /* 顶部渐隐蒙版（#main::after，52px，从实色 var(--bg) 起头 + 8px 模糊）是
    纯视觉修饰：有底图时它就是压在画面顶端的一条黑带。直接整层去掉，
    画面完全干净（滚动内容的可读性由文字本身保证）。 */
