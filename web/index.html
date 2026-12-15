@@ -5969,14 +5969,55 @@ function bindTeamPage(root) {
 /* ---------------------------------------------------------------- streaming render */
 const chat = $('#chat'), feed = $('#feed');
 let stick = true;
-// 滚动回调里直接读 scrollHeight 会强制同步布局；合并到下一帧，一帧最多读一次几何值。
+/* 判定「贴底」的容差。原来是 90px——流式期间内容一帧能长几十像素，
+   于是「离底 90px 也算贴底」，用户往上滚一格立刻又被 follow() 拽回底部。 */
+const STICK_SLOP = 12;
+/* 用户「想往上读」的意图必须从输入事件同步拿到，不能事后用 scroll 位置反推：
+   follow() 每帧都会把 scrollTop 写回 scrollHeight，等 scroll 回调读到几何值时
+   位置早被改回去了，于是永远判成贴底——这就是「输出时向上翻不动」。
+   所以滚轮/触摸/键盘一有上翻动作就先松开跟随，位置判定只负责「重新贴底」。 */
 let scrollRaf = 0;
+const syncJump = () => {
+  $('#jump').classList.toggle('on', !stick && document.body.classList.contains('chat'));
+};
+const releaseFollow = () => {
+  if (!stick) return;
+  stick = false;
+  syncJump();
+};
+chat.addEventListener('wheel', e => {
+  // 往上滚（含触控板双指）立即松开。往下滚不抢回跟随：交给贴底判定，
+  // 这样滚回底部时新 token 自然继续跟手，回底按钮也会自己收起来。
+  if (e.deltaY < 0) releaseFollow();
+}, { passive: true });
+/* 触摸：手指往下拖 = 内容往上走。 */
+let touchY = 0;
+chat.addEventListener('touchstart', e => {
+  touchY = e.touches.length ? e.touches[0].clientY : 0;
+}, { passive: true });
+chat.addEventListener('touchmove', e => {
+  if (!e.touches.length || !touchY) return;
+  if (e.touches[0].clientY - touchY > 6) {
+    releaseFollow();
+    touchY = e.touches[0].clientY;
+  }
+}, { passive: true });
+/* 拖滚动条 / 中键自动滚：也不该被流式输出拽回去。 */
+chat.addEventListener('mousedown', e => {
+  if (e.target === chat && e.offsetX >= chat.clientWidth) releaseFollow();
+});
+chat.addEventListener('keydown', e => {
+  if (e.key === 'PageUp' || e.key === 'Home' || e.key === 'ArrowUp') releaseFollow();
+});
+// 滚动回调里直接读 scrollHeight 会强制同步布局；合并到下一帧，一帧最多读一次几何值。
 chat.addEventListener('scroll', () => {
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
-    stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90;
-    $('#jump').classList.toggle('on', !stick && document.body.classList.contains('chat'));
+    const gap = chat.scrollHeight - chat.scrollTop - chat.clientHeight;
+    // 只有真的回到贴底才恢复跟随：上翻留下的那点余量不会被下一帧吃掉。
+    stick = gap <= STICK_SLOP;
+    syncJump();
   });
 });
 /* 跟随滚动：每个 token 都读一次 scrollHeight 会强制同步布局，几千个 delta 下来
@@ -5993,7 +6034,7 @@ const follow = () => {
 $('#jump').onclick = () => {
   stick = true;
   chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' });
-  $('#jump').classList.remove('on');
+  syncJump();
 };
 
 /* ---------------------------------------------------------------- 左侧快速跳转 */
@@ -8990,6 +9031,7 @@ function startTurnUI() {
   turnSawTool = false;
   turnT0 = Date.now();
   stick = true;
+  syncJump();
   follow();
   tidyTurnFooters();
 }
