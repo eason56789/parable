@@ -4,8 +4,11 @@
 //! server in-process (`harness::server::serve`, 127.0.0.1 + random port +
 //! per-run token) and points the webview at `http://127.0.0.1:<port>/?token=…`.
 //! No Tauri IPC is used; the page is the same single-file UI a browser tab
-//! would load. Closing the window interrupts any running turn, then the
-//! process exits.
+//! would load. Closing the main window does not kill the process: it hides to
+//! the system tray and keeps serving in the background (agent turn keeps
+//! running, phone pairing keeps working); clicking the tray icon or launching
+//! the app again brings the window back, and only the tray's "退出" item (or
+//! process exit from elsewhere) tears everything down.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -20,7 +23,17 @@ use tokio::sync::RwLock;
 /// 一轮刚亮起的指示器一起关掉。
 static OVERLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// 用户是否真的要求退出（托盘菜单「退出 Parable」）。
+/// 为 false 时主窗收到 CloseRequested 只隐藏到托盘，不结束进程。
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
+    // 单实例：第二次启动只负责把已运行的实例叫到前台（哪怕它缩在托盘里），
+    // 自己立刻退出——否则固定端口 7789 冲突会让「再点一次图标」毫无反应。
+    if single_instance::notify_existing() {
+        return;
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -30,6 +43,10 @@ fn main() {
 
     let app = tauri::Builder::default()
         .setup(|app| {
+            // 系统托盘：关闭主窗后缩到这里继续在后台跑。
+            if let Err(e) = setup_tray(app.handle()) {
+                tracing::warn!("tray icon unavailable: {e}");
+            }
             let cdp_port: u16 = std::env::var("PARABLE_CDP_PORT")
                 .ok()
                 .and_then(|p| p.parse().ok())
@@ -400,6 +417,19 @@ fn main() {
         // 的桌面快照（已缩小=>天然模糊）」。WebView2 的内容走 DirectComposition，
         // 任何 DWM 背板（Mica/Acrylic）都会把 webview 整个盖掉（实测两种
         // API 都是白屏），所以只能反过来让页面自己画这层模糊。
+        // 点主窗关闭（包括页面里自绘的 #wc-x 按钮）→ 隐藏到托盘，不退出进程。
+        // 真正退出走托盘菜单「退出 Parable」，那时 QUIT_REQUESTED 为 true，放行。
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !QUIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             glass_pos,
             glass_pos_wait,
@@ -409,6 +439,16 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to build tauri application");
+
+    // 后台线程等待「第二个实例请求显示」的信号，转到主线程把主窗叫出来。
+    {
+        let wake_handle = app.handle().clone();
+        single_instance::watch(move || {
+            let h = wake_handle.clone();
+            let hh = h.clone();
+            let _ = h.run_on_main_thread(move || show_main_window(&hh));
+        });
+    }
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
@@ -427,6 +467,162 @@ fn main() {
             }
         }
     });
+}
+
+/// 系统托盘（主线程 setup 时调用）：菜单两项——显示主窗口 / 退出 Parable，
+/// 左键单击图标也直接唤回主窗口（不弹菜单）。托盘建不出来只记日志，
+/// 主窗口仍可正常使用（只是关窗隐藏后没法从托盘恢复，故仍会隐藏）。
+fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    // 图标优先用 exe 里嵌的应用图标（Windows 上 generate_context! 会从
+    // 资源加载默认图标）；万一拿不到，退回编译期打包的 32×32 原始 RGBA。
+    static TRAY_ICON_RGBA: &[u8] = include_bytes!("../icons/tray-32.rgba");
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .unwrap_or_else(|| tauri::image::Image::new(TRAY_ICON_RGBA, 32, 32));
+
+    let show_item = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray-quit", "退出 Parable", true, None::<&str>)?;
+    let menu = MenuBuilder::new(app)
+        .item(&show_item)
+        .separator()
+        .item(&quit_item)
+        .build()?;
+
+    TrayIconBuilder::with_id("parable-tray")
+        .icon(icon)
+        .tooltip("Parable")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "tray-show" => show_main_window(app),
+            "tray-quit" => {
+                QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+/// 把主窗口从隐藏 / 最小化 / 背后叫到前台并聚焦（托盘点击、二次启动唤醒共用）。
+/// 用 get_window 而不是 get_webview_window：主窗里还挂了 "browser" 子 webview，
+/// 后者要求窗口内所有 webview 都同标签才认，会返回 None。
+fn show_main_window(app: &tauri::AppHandle) {
+    let Some(win) = app.get_window("main") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+/// 单实例（Windows 命名内核对象，不引第三方 crate）：
+/// 首个实例创建 `Local\ParableDesktopInstance` 互斥量并保持打开；后续启动
+/// 的进程发现互斥量已存在 → 打开 `Local\ParableDesktopShow` 事件并 SetEvent
+/// → 立即退出。首个实例有一条后台线程在等这个事件，收到后把主窗叫到前台。
+mod single_instance {
+    #[cfg(windows)]
+    mod imp {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+
+        type Handle = isize;
+        const ERROR_ALREADY_EXISTS: i32 = 183;
+        const EVENT_MODIFY_STATE: u32 = 0x0002;
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const WAIT_OBJECT_0: u32 = 0;
+        const INFINITE: u32 = 0xFFFF_FFFF;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateMutexW(
+                attrs: *const std::ffi::c_void,
+                owner: i32,
+                name: *const u16,
+            ) -> Handle;
+            fn CreateEventW(
+                attrs: *const std::ffi::c_void,
+                manual_reset: i32,
+                initial: i32,
+                name: *const u16,
+            ) -> Handle;
+            fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> Handle;
+            fn SetEvent(ev: Handle) -> i32;
+            fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+        }
+
+        fn wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        /// 首个实例创建的自动复位事件句柄（0 表示未创建）。
+        static SHOW_EVENT: AtomicIsize = AtomicIsize::new(0);
+
+        /// 返回 true = 已有实例在运行（已尝试唤醒它），调用方应退出。
+        pub fn notify_existing() -> bool {
+            let name = wide("Local\\ParableDesktopInstance");
+            let event_name = wide("Local\\ParableDesktopShow");
+            unsafe {
+                let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+                let already =
+                    std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS);
+                if !already && mutex != 0 {
+                    // 本进程是唯一实例：句柄故意不关，进程存活期间一直持有。
+                    let ev = CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr());
+                    SHOW_EVENT.store(ev, Ordering::SeqCst);
+                    return false;
+                }
+                // 已有实例：它刚启动时可能还没来得及建事件，重试一会儿再放弃。
+                for _ in 0..40 {
+                    let ev = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, event_name.as_ptr());
+                    if ev != 0 {
+                        SetEvent(ev);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                true
+            }
+        }
+
+        /// 起后台线程等唤醒信号；每次收到信号调一次 `on_show`。
+        pub fn watch<F: FnMut() + Send + 'static>(mut on_show: F) {
+            let ev = SHOW_EVENT.load(Ordering::SeqCst);
+            if ev == 0 {
+                return;
+            }
+            std::thread::spawn(move || loop {
+                let r = unsafe { WaitForSingleObject(ev, INFINITE) };
+                if r == WAIT_OBJECT_0 {
+                    on_show();
+                }
+            });
+        }
+    }
+
+    #[cfg(not(windows))]
+    mod imp {
+        pub fn notify_existing() -> bool {
+            false
+        }
+        pub fn watch<F: FnMut() + Send + 'static>(_on_show: F) {}
+    }
+
+    pub use imp::{notify_existing, watch};
 }
 
 /// 显示/隐藏接管指示器覆盖窗（主线程调用）。

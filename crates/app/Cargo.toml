@@ -16,7 +16,8 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
-tauri = { version = "2", features = ["unstable"] }
+# tray-icon：后台驻留——关闭主窗后缩到系统托盘，托盘可重新打开/退出。
+tauri = { version = "2", features = ["unstable", "tray-icon"] }
 serde_json = { workspace = true }
 # 手机远程连接：无账号的公网 HTTPS 隧道。用本地源码避免联网拉依赖；
 # 协议与 opencode 用的 @opentunnel/client 完全一致。

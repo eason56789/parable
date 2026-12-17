@@ -546,10 +546,14 @@ pub fn build_router(state: SharedState) -> Router {
         .nest("/api", api)
         .route("/", get(index))
         .route("/index.html", get(index))
-        // 接管指示器覆盖窗的页面：纯 CSS 动画（四边彩光 + 顶部胶囊），
+        // 接管指示器覆盖窗的页面：四边流光（预渲染透明 WebM 条带）+ 顶部胶囊，
         // 无任何 API 调用与数据，桌面壳的 overlay 窗口加载它。挂在 /
         // 的守卫之下（Host/Origin + security headers）。
         .route("/overlay", get(overlay_page))
+        // 溢光条带素材：编译期 include_bytes! 打进二进制（离线烘焙，见
+        // examples/gen_overlay_glow.rs），不依赖安装目录里另外带文件。
+        .route("/overlay/glow-h.webm", get(overlay_glow_h))
+        .route("/overlay/glow-v.webm", get(overlay_glow_v))
         .fallback(get(index))
         .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
@@ -1872,61 +1876,30 @@ pub(crate) async fn overlay_page() -> Response {
   html,body{margin:0;height:100%;background:transparent;overflow:hidden;
     font:600 13px/1 "Segoe UI",system-ui,sans-serif;user-select:none}
 
-  /* ── 四边彩虹流光 ─────────────────────────────────────────────
-     每条边一根全宽/全高的条带：彩虹沿边「流动」（background-position
-     动画，size 200% + 首尾同色 → 平移一个 tile 无缝循环），向屏幕内
-     用 mask 做高斯式衰减 —— 越靠屏幕边缘不透明度越高，越靠内越透明
-     直到消失。filter:blur() 做高斯模糊柔化色带。
-     不透明度的 75% 上限由**组**承担（.glow 的 opacity），而不是各条带
-     自己：四条边在四个角必然重叠，若各自 .75 叠加会到 ~94%；放进同一个
-     opacity 分组后，重叠部分先在组内合成、再统一乘 0.75，因此竖条可以
-     铺满整高、四角完全填满，而不突破上限。
-     各条带向外溢出 2vmin（overscan）：blur 采样会从元素外框带入透明，
-     不外溢的话最贴屏幕边的一圈反而被模糊冲淡；外层 overflow:hidden
-     把溢出部分裁在视口内。
-     prefers-reduced-motion 时静止为静态彩虹边。 */
-  /* 淡入淡出：.glow 的最终不透明度上限是 .75（四边叠加不突破），
-     显隐靠 body.show-glow 切换 —— 出现时 0→.75，消失时 .75→0。
-     用 opacity 而不是 display，才能真正看到渐变过程。 */
-  .glow{position:fixed;inset:0;opacity:0;pointer-events:none;overflow:hidden;
-    transition:opacity .45s ease}
-  body.show-glow .glow{opacity:.75}
-  /* 胶囊一起淡入淡出（进场稍慢一点点，先亮边再出字） */
-  .pill{opacity:0;transition:opacity .45s ease,width .5s cubic-bezier(.2,.8,.2,1)}
-  body.show-glow .pill{opacity:1}
-  .edge{position:absolute;filter:blur(1.1vmin);
-    will-change:background-position}
-  .et,.eb{left:0;right:0;height:calc(15vmin + 2vmin);
-    background:linear-gradient(90deg,
-      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d);
-    background-size:200% 100%;
-    animation:flowH 7s linear infinite}
-  .el,.er{top:-2vmin;bottom:-2vmin;width:calc(15vmin + 2vmin);
-    background:linear-gradient(180deg,
-      #ff4d4d,#ff9d2e,#ffe14d,#6fe86f,#4dd7ff,#5b7cff,#b55cff,#ff4dd2,#ff4d4d);
-    background-size:100% 200%;
-    animation:flowV 6s linear infinite}
-  .et{top:-2vmin;
-    -webkit-mask-image:linear-gradient(to bottom,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-            mask-image:linear-gradient(to bottom,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%)}
-  .eb{bottom:-2vmin;
-    -webkit-mask-image:linear-gradient(to top,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-            mask-image:linear-gradient(to top,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-    animation-direction:reverse}
-  .el{left:-2vmin;
-    -webkit-mask-image:linear-gradient(to right,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-            mask-image:linear-gradient(to right,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%)}
-  .er{right:-2vmin;
-    -webkit-mask-image:linear-gradient(to left,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-            mask-image:linear-gradient(to left,#fff 0%,rgba(255,255,255,.72) 22%,rgba(255,255,255,.4) 48%,rgba(255,255,255,.15) 72%,transparent 100%);
-    animation-direction:reverse}
-  /* size 200% 时位移一个 tile = 200% 百分比位（offset = 容器×pct），
-     首尾同色故循环无接缝。 */
-  @keyframes flowH{to{background-position:200% 0}}
-  @keyframes flowV{to{background-position:0 200%}}
-  @media (prefers-reduced-motion: reduce){
-    .edge{animation:none}
-  }
+  /* ── 四边彩虹流光（预渲染视频条带）─────────────────────────────
+     以前是 4 条 CSS 渐变条带 + mask + filter:blur + 无限 background-position
+     动画在 WebView2 里实时合成，窗口只是停在屏幕外也在空转烧 GPU。现在换成
+     两段离线烘焙好的透明 WebM（assets/overlay-glow-h.webm / -v.webm，生成器
+     见 examples/gen_overlay_glow.rs），页面只负责按视口尺寸拉伸摆放 <video>：
+       - 横向条带：铺满整宽、高 17vmin（上沿 2vmin 是屏外 overscan，视频按
+         17vmin 烘焙；底部一条用 scaleY(-1) 镜像复用同一段视频）
+       - 纵向条带：铺满整高、宽 17vmin（左侧 -2vmin 同理；右侧 scaleX(-1)）
+     尺寸全用 vmin，所以 1080p / 2K / 4K、16:9 / 16:10 / 带鱼屏都能贴边。
+     !! 空闲态（body 没有 .show-glow）: .glow visibility:hidden，视频暂停，
+        页面零动画、零重绘 —— 合成器彻底闲着，不占 GPU。 */
+  .glow{position:fixed;inset:0;pointer-events:none;overflow:hidden;
+    opacity:0;visibility:hidden;
+    transition:opacity .45s ease, visibility 0s linear .45s}
+  body.show-glow .glow{opacity:1;visibility:visible;
+    transition:opacity .45s ease, visibility 0s}
+  .glow video{position:absolute;display:block;border:0;background:transparent;
+    object-fit:fill;pointer-events:none}
+  .gh{height:17vmin;width:100%;left:0}
+  .gh.top{top:-2vmin}
+  .gh.bot{bottom:-2vmin;transform:scaleY(-1)}
+  .gv{width:17vmin;height:100%;top:0}
+  .gv.left{left:-2vmin}
+  .gv.right{right:-2vmin;transform:scaleX(-1)}
 
   /* ── 顶部居中胶囊 ─────────────────────────────────────────────
      接管中显示模型给的「这一步在干什么」（≤10 字）；每次 desktop 调用
@@ -1942,14 +1915,19 @@ pub(crate) async fn overlay_page() -> Response {
        整体以 left:50% + translate(-50%) 在屏幕上水平居中 ——
        居中点是「文字与三点组合」的中心，不是文字自己的中心。 */
     height:34px;padding:0 11px;border-radius:10px;
-    background:rgba(22,21,20,.62);
-    -webkit-backdrop-filter:blur(18px) saturate(1.5);
-            backdrop-filter:blur(18px) saturate(1.5);
+    /* 不再用 backdrop-filter：透明覆盖窗下面的桌面不参与页面合成，这层
+       backdrop 模糊本来就看不到桌面，只会强制一次多余的背景回读。 */
+    background:rgba(22,21,20,.72);
     border:1px solid rgba(255,255,255,.16);
     box-shadow:0 8px 28px rgba(0,0,0,.42),
                inset 0 1px 0 rgba(255,255,255,.20),
                0 0 20px rgba(120,140,255,.16);
-    color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden}
+    color:#f4f1ec;letter-spacing:.3px;white-space:nowrap;overflow:hidden;
+    /* 胶囊随边缘光一起淡入淡出（进场稍慢一点点，先亮边再出字） */
+    opacity:0;visibility:hidden;
+    transition:opacity .45s ease,width .5s cubic-bezier(.2,.8,.2,1),visibility 0s linear .45s}
+  body.show-glow .pill{opacity:1;visibility:visible;
+    transition:opacity .45s ease,width .5s cubic-bezier(.2,.8,.2,1),visibility 0s}
   /* 顶部高光：一条从左上到右上的白色渐隐细带，叠在边框内侧 */
   .pill::before{content:'';position:absolute;left:0;right:0;top:0;height:1px;
     background:linear-gradient(90deg,transparent,rgba(255,255,255,.55) 22%,rgba(255,255,255,.75) 50%,rgba(255,255,255,.55) 78%,transparent);
@@ -1994,23 +1972,28 @@ pub(crate) async fn overlay_page() -> Response {
   /* 三点是正常 flex 子项：宽度自然计入胶囊（之前绝对定位 + JS 硬编码
      留白，实测三点压在文字上）。.txt 与 #dots 之间由 gap 分隔。 */
   #dots{display:inline-flex;gap:3px;flex:none}
-  .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;flex:none;
-    animation:bounce 1.2s ease-in-out infinite}
-  .dot:nth-child(2){animation-delay:.15s;background:#b59bff}
-  .dot:nth-child(3){animation-delay:.3s;background:#7fe0ff}
+  .dot{width:5px;height:5px;border-radius:50%;background:#8fa4ff;flex:none;opacity:.35}
+  .dot:nth-child(2){background:#b59bff}
+  .dot:nth-child(3){background:#7fe0ff}
+  /* 三点弹跳只在接管进行时存在：空闲态不挂任何 animation，合成器零唤醒 */
+  body.show-glow .dot{animation:bounce 1.2s ease-in-out infinite}
+  body.show-glow .dot:nth-child(2){animation-delay:.15s}
+  body.show-glow .dot:nth-child(3){animation-delay:.3s}
   @keyframes bounce{0%,100%{transform:translateY(0);opacity:.35}
     40%{transform:translateY(-4px);opacity:1}}
   @media (prefers-reduced-motion: reduce){
-    .dot{animation:none;opacity:.9}
+    body.show-glow .dot{animation:none;opacity:.9}
     .txt>span{transition:none}
   }
 </style></head>
 <body>
-  <div class="glow">
-    <div class="edge et"></div>
-    <div class="edge eb"></div>
-    <div class="edge el"></div>
-    <div class="edge er"></div>
+  <!-- 四边流光：两段预渲染透明视频，按方向拉伸铺到四条边（底/右镜像复用）。
+       不写 autoplay：脚本只在接管激活时 play()，结束时 pause()，空闲零开销。 -->
+  <div class="glow" id="glow" aria-hidden="true">
+    <video id="vht" class="gh top" src="/overlay/glow-h.webm" muted loop playsinline preload="auto"></video>
+    <video id="vhb" class="gh bot" src="/overlay/glow-h.webm" muted loop playsinline preload="auto"></video>
+    <video id="vvl" class="gv left" src="/overlay/glow-v.webm" muted loop playsinline preload="auto"></video>
+    <video id="vvr" class="gv right" src="/overlay/glow-v.webm" muted loop playsinline preload="auto"></video>
   </div>
   <div class="pill" id="pill">
     <span class="txt" id="txt"><span class="still" id="t1">Parable 正在接管你的电脑</span></span>
@@ -2029,6 +2012,15 @@ pub(crate) async fn overlay_page() -> Response {
   const pill = document.getElementById('pill');
   const txt = document.getElementById('txt');
   const dots = document.getElementById('dots');
+  const vids = [...document.querySelectorAll('#glow video')];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* 边缘光视频只在接管激活（body.show-glow）期间播放：空闲态暂停 + 隐藏，
+     页面不产生任何动画/重绘，WebView2 合成器不工作，GPU 占用为 0。 */
+  function playGlow() {
+    if (calm) return;            // 减少动态：停在首帧，显示静态彩虹边
+    vids.forEach(v => { const p = v.play(); if (p && p.catch) p.catch(() => {}); });
+  }
+  function stopGlow() { vids.forEach(v => { try { v.pause(); } catch (e) {} }); }
   const qs = new URLSearchParams(location.search);
   const token = qs.get('token') || '';
   // 演示模式不需要 token（不连 SSE），必须在 token 守卫之前分流。
@@ -2039,6 +2031,7 @@ pub(crate) async fn overlay_page() -> Response {
   let curText = cur.textContent;
   let busy = false;      // 动画进行中：新的 step 直接覆盖目标文本，不排队
   let doneTimer = 0;
+  let stopTimer = 0;     // 淡出后暂停视频的定时器（新一轮接管要取消它）
 
   /* 换字：旧的模糊左移出场，新的从右模糊进入，两段各 100ms（合计 0.2s）。
      容器宽度同步过渡到新文字的宽度 —— 先量出文本自然宽度再设 width，
@@ -2107,6 +2100,8 @@ pub(crate) async fn overlay_page() -> Response {
     // 即使壳层没来得及隐藏窗口，页面自己也会消失）。
     doneTimer = setTimeout(() => {
       document.body.classList.remove('show-glow');   // 0.45s 淡出
+      clearTimeout(stopTimer);
+      stopTimer = setTimeout(stopGlow, 520);        // 淡完立刻暂停视频，回到零渲染
       setTimeout(() => {
         document.body.style.transition = 'opacity .3s';
         document.body.style.opacity = '0';
@@ -2116,10 +2111,12 @@ pub(crate) async fn overlay_page() -> Response {
 
   function resetPill() {
     clearTimeout(doneTimer);
+    clearTimeout(stopTimer);
     document.body.style.opacity = '1';
     document.body.classList.add('show-glow');   // 边缘光 + 胶囊淡入
     pill.classList.remove('done');
     dots.style.display = '';
+    playGlow();
   }
 
   /* 演示模式（?demo=1）：不连 SSE，自己循环演一遍完整过程——
@@ -2219,5 +2216,35 @@ pub(crate) async fn overlay_page() -> Response {
         axum::http::HeaderValue::from_static("no-store, must-revalidate"),
     );
     apply_html_security_headers(resp.headers_mut());
+    resp
+}
+
+/// 预渲染的接管流光条带（透明 VP9/WebM，见 examples/gen_overlay_glow.rs）：
+/// 编译期打进二进制，overlay 页按 vmin 拉伸贴到四条边，任意分辨率/宽高比
+/// 都能适配。两张合计 < 100 KB。
+static OVERLAY_GLOW_H: &[u8] = include_bytes!("../assets/overlay-glow-h.webm");
+static OVERLAY_GLOW_V: &[u8] = include_bytes!("../assets/overlay-glow-v.webm");
+
+async fn overlay_glow_h() -> Response {
+    overlay_video(OVERLAY_GLOW_H)
+}
+
+async fn overlay_glow_v() -> Response {
+    overlay_video(OVERLAY_GLOW_V)
+}
+
+fn overlay_video(bytes: &'static [u8]) -> Response {
+    let mut resp = axum::body::Body::from(bytes).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("video/webm"),
+    );
+    // 内容随二进制版本走（URL 不带 hash），有效期拉满即可；页面是 no-store，
+    // 升级后重载 overlay 页会重新拉新素材。
+    h.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
     resp
 }
