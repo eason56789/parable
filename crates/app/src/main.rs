@@ -417,8 +417,10 @@ fn main() {
         // 的桌面快照（已缩小=>天然模糊）」。WebView2 的内容走 DirectComposition，
         // 任何 DWM 背板（Mica/Acrylic）都会把 webview 整个盖掉（实测两种
         // API 都是白屏），所以只能反过来让页面自己画这层模糊。
-        // 点主窗关闭（包括页面里自绘的 #wc-x 按钮）→ 隐藏到托盘，不退出进程。
-        // 真正退出走托盘菜单「退出 Parable」，那时 QUIT_REQUESTED 为 true，放行。
+        // 点主窗关闭（#wc-x）或系统关闭（Alt+F4 / 任务栏）→ 不直接退出也不
+        // 直接隐藏，先交给页面按「关闭窗口时」设置处理：弹窗让用户选「后台
+        // 运行 / 直接关闭」（可记住），页面再回调 app_hide / app_quit。
+        // 页面尚未就绪时兜底隐藏到托盘，保证不丢「关窗即后台」的默认行为。
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -426,7 +428,19 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !QUIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
                     api.prevent_close();
-                    let _ = window.hide();
+                    // Window 本身没有 eval；主 webview（window "main" 的默认
+                    // webview，label 也是 "main"）才有。注意不能用
+                    // get_webview_window("main")（挂了 browser 子 webview 会返回 None）。
+                    if let Some(wv) = window.app_handle().get_webview("main") {
+                        let _ = wv.eval(
+                            "if(window.__parableCloseRequest){window.__parableCloseRequest()}\
+                             else{try{window.__TAURI_INTERNALS__.invoke('app_hide')}catch(e){}}",
+                        );
+                    } else {
+                        // 极端兜底：拿不到主 webview 时退回旧行为（隐藏到托盘），
+                        // 否则 prevent_close 后没有任何动作会让窗口关不掉。
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -435,7 +449,9 @@ fn main() {
             glass_pos_wait,
             glass_shot,
             browser_rect,
-            browser_load
+            browser_load,
+            app_hide,
+            app_quit
         ])
         .build(tauri::generate_context!())
         .expect("failed to build tauri application");
@@ -1405,6 +1421,24 @@ fn browser_rect(
         webview.show().ok();
     }
     Ok(())
+}
+
+/// 关闭窗口时用户选「后台运行」：只隐藏主窗口，进程、托盘、任务与手机连接
+/// 全部继续运行（由页面关闭弹窗 invoke）。
+#[tauri::command]
+fn app_hide(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_window("main") {
+        let _ = win.hide();
+    }
+}
+
+/// 关闭窗口时用户选「直接关闭」（或设置里记住直接关闭）：放行退出，
+/// RunEvent::Exit 会中断正在运行的回合（由页面关闭弹窗 invoke）。
+#[tauri::command]
+fn app_quit(app: tauri::AppHandle) {
+    QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    app.exit(0);
 }
 
 /// 让子 webview 自己导航（侧栏地址栏用；agent 走 CDP，不需要这个）。

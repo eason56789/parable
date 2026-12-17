@@ -11,3 +11,8 @@ commands.allow = ["glass_pos", "glass_pos_wait", "glass_shot"]
 identifier = "allow-browser-pane"
 description = "侧栏内置浏览器：把视口矩形同步给同窗口的原生子 WebView2"
 commands.allow = ["browser_rect", "browser_load"]
+
+[[permission]]
+identifier = "allow-close-choice"
+description = "关闭主窗口时由页面选择后台运行（隐藏到托盘）或直接关闭（退出进程）"
+commands.allow = ["app_hide", "app_quit"]

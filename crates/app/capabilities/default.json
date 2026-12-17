@@ -13,6 +13,7 @@
     "core:window:allow-minimize",
     "core:window:allow-close",
     "allow-glass-bg",
-    "allow-browser-pane"
+    "allow-browser-pane",
+    "allow-close-choice"
   ]
 }

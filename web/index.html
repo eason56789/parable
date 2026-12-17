@@ -121,11 +121,13 @@ body.has-bg .cfmb,body.has-bg #aum .aumb,body.has-bg #injm .aumb{background:colo
    Assets）里的标题栏码位，和系统原生标题栏一模一样：
      E921 最小化  E922 最大化  E923 还原  E8BB 关闭
    字体缺失时回落到 Segoe UI Symbol，再不行才是无字形（不会出现方框乱码）。 */
-/* 窗口控制键常驻在窗口右上角，不属于 #tb：设置/插件/定时任务这些页面是
-   盖住整个 #win 的覆盖层（#pg z-index:3），如果按钮留在 #tb 里就会被一起
-   盖掉。这里用 fixed 锚到视口右上角，z-index 高于所有页面层和弹层，任何
-   页面下都能点到。 */
-#winctl{display:none;position:fixed;right:0;top:0;height:46px;z-index:60}
+/* 窗口控制键常驻在窗口右上角，不属于 #tb，也不属于 #win：
+   设置/插件/定时任务这些页面是盖住整个 #win 的覆盖层（#modal z-index:50），
+   而 #win 在带底图时本身是 z-index:1 的层叠上下文（body.has-bg #win），
+   留在 #win 里（哪怕 fixed）也会整体被 #modal 压住，设置页就看不到三按钮。
+   所以 DOM 上直接挂在 body 下，fixed 锚到视口右上角，z-index 高于所有页面层
+   和弹层（.mdl 200 / #tkm 130 / #toast 140），任何页面下都能点到。 */
+#winctl{display:none;position:fixed;right:0;top:0;height:46px;z-index:220}
 body.desktop #winctl{display:flex}
 /* 悬停高亮铺满整格（和原生标题栏一致）：不要 padding 内缩，也不留圆角，
    色块必须顶到相邻按钮的边界和工具栏上下沿，否则看起来像一块浮在中间的
@@ -1156,26 +1158,34 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .fi b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
 .fi svg{width:15px;height:15px;flex:none;color:var(--fg2)}
 .fi [data-is=react] svg{color:#61dafb}
-.diff{display:flex;align-items:center;gap:4px;font-family:var(--mono);font-size:13px;line-height:1.2;margin-left:4px;white-space:nowrap;flex:none}
-.diff .add{color:var(--diff-add)}
-.diff .del{color:var(--diff-del)}
+/* +N/-M 增删统计：与 UI 同族的无衬线 + 等宽数字（tabular-nums），细字重改成
+   600 让数字在标题旁立得住；每个计数做成浅色胶囊，增删两个数之间的间距、
+   胶囊高度和对齐统一，不再用等宽字体挤成 `+33 -0` 一串。 */
+.diff{display:flex;align-items:center;gap:5px;margin-left:8px;white-space:nowrap;flex:none;
+  font:500 12px/1 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:.01em;color:var(--fg2)}
+.diff .add,.diff .del{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:5px;line-height:1}
+.diff .add{color:var(--diff-add);background:color-mix(in srgb,var(--diff-add) 12%,transparent)}
+.diff .del{color:var(--diff-del);background:color-mix(in srgb,var(--diff-del) 12%,transparent)}
+.diff .rolln{height:1em;line-height:1}
 /* ---- 工具卡动效（ZCode 同款） ------------------------------------
    ① bash/shell 卡：命令打字输出时一道亮光扫过文字（.sweep 用
    background-clip:text 让光带真正穿过字形，与 .shim 骨架同语言）；
    输出完成后「执行中」状态（三个错峰脉冲点）显示在命令后面。
    ② write/edit 卡：diff 的 +N/-M 数字滚动（odometer）——旧值向上
    模糊平移退出、新值自下而入，数值逐级增加。 */
-.ecmd{display:flex;align-items:center;gap:7px;padding:6px 0 4px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--code-fg);white-space:nowrap;overflow:hidden}
+/* 工具卡里的命令行/输出用主题正文色（--fg），不再借用深色代码块专用
+   的 --code-fg（在浅色底上几乎看不见，深色主题里也和正文有色差）。 */
+.ecmd{display:flex;align-items:center;gap:7px;padding:6px 0 4px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--fg);white-space:nowrap;overflow:hidden}
 .ec.collapsed .ecmd{padding-top:0;padding-bottom:0}
 .ecmd .ecmd-ps{color:var(--fg2);flex:none;user-select:none}
 .ecmd .ecmd-tx{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .ecmd .ecmd-tx.sweep{
   background:linear-gradient(100deg,
-    var(--code-fg) 0%,var(--code-fg) 36%,
+    var(--fg) 0%,var(--fg) 36%,
     color-mix(in srgb,var(--accent) 52%,#fff) 47%,
     color-mix(in srgb,var(--accent) 88%,#fff) 50%,
     color-mix(in srgb,var(--accent) 52%,#fff) 53%,
-    var(--code-fg) 64%,var(--code-fg) 100%);
+    var(--fg) 64%,var(--fg) 100%);
   background-size:260% 100%;background-repeat:no-repeat;
   -webkit-background-clip:text;background-clip:text;
   -webkit-text-fill-color:transparent;color:transparent;
@@ -1222,7 +1232,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .ec .dc-in>.rawargs{padding:3px 0 2px;border-bottom:0}
 .dc>.df,.dc>.dc-in{min-height:0}
 .dc-in{overflow:hidden;min-height:0}
-.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--code-fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
+.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .df{padding-top:0;padding-bottom:0}
 /* 滚动条融入深色主题，去掉 Chrome 默认亮灰的“撕裂感” */
 *::-webkit-scrollbar{width:10px;height:10px}
@@ -1233,11 +1243,11 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 *::-webkit-scrollbar-corner{background:transparent}
 *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--fg2) 30%,transparent) transparent}
 .df div{display:flex;position:relative;white-space:pre}
-.df .ln{width:2.6em;flex:none;text-align:right;padding-right:1em;color:var(--code-ln);user-select:none;border-right:1px solid rgba(255,255,255,.1);margin-right:1em}
-.df .ad{background:rgba(52,211,153,.15)}
-.df .ad .ln{color:#34d399;border-right-color:#34d399}
-.df .rm{background:rgba(248,113,113,.15)}
-.df .rm .ln{color:#f87171;border-right-color:#f87171}
+.df .ln{width:2.6em;flex:none;text-align:right;padding-right:1em;color:var(--fg2);opacity:.72;user-select:none;border-right:1px solid var(--line);margin-right:1em}
+.df .ad{background:color-mix(in srgb,var(--diff-add) 13%,transparent)}
+.df .ad .ln{color:var(--diff-add);opacity:1;border-right-color:color-mix(in srgb,var(--diff-add) 55%,transparent)}
+.df .rm{background:color-mix(in srgb,var(--diff-del) 13%,transparent)}
+.df .rm .ln{color:var(--diff-del);opacity:1;border-right-color:color-mix(in srgb,var(--diff-del) 55%,transparent)}
 .pm{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.5s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.4s * var(--animd))}
 .pm>div{overflow:hidden;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 12px;transition:padding calc(.5s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec[data-st=wait] .pm{grid-template-rows:1fr;opacity:1}.ec[data-st=wait] .pm>div{padding:10px 12px;margin-top:6px;border-radius:8px;box-shadow:inset 0 .5px 0 var(--line);background:color-mix(in srgb,var(--accent) 5%,transparent)}
@@ -1358,6 +1368,44 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 #tkm #tkm-yes:hover{filter:brightness(1.06)}
 .tkm-timer{margin-top:10px;text-align:center;font:11.5px var(--sans);color:var(--fg2);
   opacity:.75}
+/* ── 关闭窗口确认弹窗（#closem）──────────────────────────────────
+   点关闭（或 Alt+F4）先问：后台运行（隐藏到托盘，任务继续）还是直接关闭
+   （退出进程）。可勾选记住，之后走设置里的「关闭窗口时」。
+   z-index 132 高于普通弹层与接管确认（130），低于窗口控制键（220）。 */
+#closem{position:fixed;inset:0;z-index:132;display:grid;place-items:center;padding:20px;
+  background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
+  opacity:0;pointer-events:none;
+  transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
+#closem.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#closem .clsmb{width:min(440px,92vw);padding:20px 20px 16px}
+#closem.open .cfmb{opacity:1;transform:none}
+.clsm-t{font:600 15.5px var(--sans);color:var(--fg)}
+.clsm-d{margin:5px 0 14px;font:12.5px/1.55 var(--sans);color:var(--fg2)}
+.clsm-opts{display:flex;flex-direction:column;gap:8px}
+.clsm-opt{display:flex;align-items:center;gap:11px;width:100%;padding:10px 11px;text-align:left;cursor:pointer;
+  border:.5px solid var(--line);border-radius:11px;background:var(--input);color:var(--fg);
+  transition:border-color calc(.18s * var(--animd)),background-color calc(.18s * var(--animd)),transform calc(.18s * var(--animd))}
+.clsm-opt:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--hov)}
+.clsm-opt:active{transform:scale(.985)}
+.clsm-opt[data-ca="quit"]:hover{border-color:color-mix(in srgb,var(--danger-text) 55%,var(--line))}
+.clsm-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;flex:none;
+  background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
+.clsm-opt[data-ca="quit"] .clsm-ic{background:color-mix(in srgb,var(--danger-text) 13%,transparent);color:var(--danger-text)}
+.clsm-ic svg{width:18px;height:18px}
+.clsm-tx{display:flex;flex-direction:column;gap:2px;min-width:0}
+.clsm-tx b{font:600 13.5px var(--sans);color:var(--fg)}
+.clsm-tx small{font:12px/1.45 var(--sans);color:var(--fg2)}
+.clsm-rem{margin-top:12px;font-size:12.5px;color:var(--fg2)}
+/* 自绘复选框：原生 checkbox 在深色下会渲染成一块亮白方块，和弹窗主题打架 */
+.clsm-rem input{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin:0;padding:0;flex:none;
+  border:1px solid var(--line);border-radius:4px;background:var(--input);display:grid;place-items:center;cursor:pointer;
+  transition:background-color calc(.16s * var(--animd)),border-color calc(.16s * var(--animd))}
+.clsm-rem input:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.clsm-rem input:checked{background:var(--accent);border-color:var(--accent)}
+.clsm-rem input:checked::after{content:'';width:8px;height:4px;border-left:2px solid #fff;border-bottom:2px solid #fff;
+  transform:rotate(-45deg) translateY(-1px)}
+.clsm-ft{display:flex;justify-content:flex-end;margin-top:12px}
+.clsm-ft .btn{height:32px;padding:0 14px}
 /* 弹窗里 .tk-form 去掉自带边框/留白：卡片本身就是容器，避免「框中框」。 */
 .aum-bd .tk-form{margin:0;padding:0;border:0;border-radius:0;gap:10px}
 /* 弹窗内表单：控件统一间距与盒模型，行内控件等宽自适应，文本框整行撑满。 */
@@ -1653,7 +1701,7 @@ body.spmax #sdp{position:fixed;inset:46px 0 0 0;width:100vw;max-width:none;z-ind
 /* ---------------------------------------------------------------- 图片灯箱
    ZCode 同构：全屏暗底 + 居中图片，顶部浮动工具条（缩放下限 50% / 上限 300%），
    图片可拖动平移、滚轮缩放、双击复位、←/→ 多图切换、右键菜单四项。
-   层级压在窗口控制按钮（#winctl z-index 60）之上，否则右上角会被挡住。 */
+   层级压在窗口控制按钮（#winctl z-index 220）之下，灯箱按钮随之下移避让。 */
 #iv{position:fixed;inset:0;z-index:200;display:grid;place-items:center;
   background:rgba(0,0,0,.82);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   opacity:0;pointer-events:none;transition:opacity calc(.2s * var(--animd)) ease}
@@ -1693,8 +1741,8 @@ body.desktop #iv-close{top:calc(46px + 12px)}
   border-radius:50%;display:grid;place-items:center;cursor:pointer;color:#fff;
   background:rgba(0,0,0,.42);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
   transition:background-color calc(.16s * var(--animd))}
-/* 桌面壳右上角是自绘的窗口控制条（#winctl，46px 高、z-index 60）。灯箱层级
-   更高，× 压在那一带上会把最小化/关闭挡住——下移一档让开。 */
+/* 桌面壳右上角是自绘的窗口控制条（#winctl，固定 46px 高、z-index 220）。
+   灯箱里把关闭 × 下移一档，避开窗口控制按钮的落点。 */
 body.desktop #iv-close{top:calc(46px + 12px)}
 #iv-close:hover{background:rgba(0,0,0,.62)}
 #iv-close svg{width:17px;height:17px}
@@ -2855,15 +2903,6 @@ body.kbopen{height:var(--vvh,100%)}
     <button class="ib" id="r2-ws-btn" data-ic="folder" title="工作区面板" aria-expanded="false" aria-controls="r2-ws"></button>
     <button class="ib" id="r2-env-btn" data-ic="monitor" title="Environment 面板" aria-expanded="false" aria-controls="r2-env"></button>
   </header>
-  <!-- 无边框窗口的自绘控制键：只在桌面壳里显示（__PARABLE_DESKTOP 由
-       initialization_script 注入），浏览器里没有系统按钮可替代，故隐藏。
-       放在 #win 直属而不是 #tb 里 —— 设置等页面是盖住 #win 的覆盖层，
-       放在 #tb 里会被一起盖掉。 -->
-  <div id="winctl">
-    <button id="wc-min" title="最小化">&#xE921;</button>
-    <button id="wc-max" title="最大化 / 还原">&#xE922;</button>
-    <button id="wc-x" title="关闭">&#xE8BB;</button>
-  </div>
   <div id="body">
     <div id="scr"></div>
     <div id="r2-scr"></div>
@@ -3047,12 +3086,38 @@ body.kbopen{height:var(--vvh,100%)}
     </aside>
   </div>
 </div>
+<!-- 无边框窗口的自绘控制键：只在桌面壳里显示（__PARABLE_DESKTOP 由
+     initialization_script 注入），浏览器里没有系统按钮可替代，故隐藏。
+     必须放在 #win 外面、作为 body 直接子级：设置等页面（#modal）盖住 #win，
+     而带底图时 #win 是 z-index:1 的层叠上下文，放在里面会被一起压到 #modal 下面。 -->
+<div id="winctl">
+  <button id="wc-min" title="最小化">&#xE921;</button>
+  <button id="wc-max" title="最大化 / 还原">&#xE922;</button>
+  <button id="wc-x" title="关闭">&#xE8BB;</button>
+</div>
 <div id="modal" role="dialog" aria-modal="true" aria-label="设置"><div id="setdrag" data-tauri-drag-region></div><div id="card"><nav id="snav"></nav><div id="sp"></div></div></div>
 <div id="cmdk"><div class="cmdb"><input id="cmdin" class="cmdin" placeholder="搜索对话或输入命令…" spellcheck="false" autocomplete="off"><div class="cmdl" id="cmdl"></div><div class="cmdf"><span><b>↑↓</b>选择</span><span><b>↵</b>打开</span><span><b>esc</b>关闭</span></div></div></div>
 <div id="kbd"><div class="kbdc" id="kbdc"></div></div>
 <div id="cfm"><div class="cfmb">
   <div class="cfmt"></div>
   <div class="cfma"><button class="btn ghost" data-cf="0"></button><button class="btn danger" data-cf="1"></button></div>
+</div></div>
+<!-- 关闭窗口确认：后台运行（隐藏到托盘）/ 直接关闭（退出进程），可勾选记住。 -->
+<div id="closem" role="dialog" aria-modal="true" aria-labelledby="clsm-t"><div class="cfmb clsmb">
+  <div class="clsm-t" id="clsm-t"></div>
+  <div class="clsm-d" id="clsm-d"></div>
+  <div class="clsm-opts">
+    <button type="button" class="clsm-opt" id="clsm-bg" data-ca="background">
+      <span class="clsm-ic" data-ic="monitor"></span>
+      <span class="clsm-tx"><b id="clsm-bg-t"></b><small id="clsm-bg-d"></small></span>
+    </button>
+    <button type="button" class="clsm-opt" id="clsm-quit" data-ca="quit">
+      <span class="clsm-ic" data-ic="x"></span>
+      <span class="clsm-tx"><b id="clsm-quit-t"></b><small id="clsm-quit-d"></small></span>
+    </button>
+  </div>
+  <label class="tkm-remember clsm-rem"><input type="checkbox" id="clsm-remember"><span id="clsm-remember-t"></span></label>
+  <div class="clsm-ft"><button type="button" class="btn ghost" id="clsm-cancel"></button></div>
 </div></div>
 <!-- 内置目录浏览器：服务端弹不了系统文件夹对话框时的兜底（浏览器直连）。
      系统对话框可用时前端根本不会用到这个。 -->
@@ -3560,6 +3625,12 @@ const L = {
     tkm_detail:'Parable 将通过屏幕截图与辅助功能读取屏幕，并把鼠标移动、点击、键盘输入（含中文输入法）直接发送到真实的窗口。模型可以看到屏幕上的全部内容——包括其他应用里未加密显示的信息。只影响当前这一轮对话；你随时可以在「设置 → 权限与思考」里关闭「默认允许桌面接管」恢复每次询问。',
     tkm_remember:'记住我的选择，不再询问', tkm_yes:'是', tkm_no:'否',
     tkm_timer:'{n} 秒后未应答将自动拒绝',
+    clsm_title:'关闭 Parable', clsm_desc:'选择关闭窗口后的处理方式，可勾选记住。',
+    clsm_bg:'后台运行', clsm_bg_d:'隐藏窗口到系统托盘，任务、连接与手机远程访问继续运行',
+    clsm_quit:'直接关闭', clsm_quit_d:'退出程序并结束正在进行的任务',
+    clsm_remember:'记住我的选择（可在 设置 → 通用 中修改）', clsm_cancel:'取消',
+    closeAction:'关闭窗口时', closeActionH:'点关闭按钮（或 Alt+F4）时的处理方式；关窗弹窗里勾选「记住」会同步到这里',
+    ca_ask:'每次询问', ca_background:'后台运行', ca_quit:'直接关闭',
     pcAllow:'默认允许桌面接管', pcAllowH:'开启后，模型操作你的电脑（desktop 工具：截屏、读屏、控制鼠标键盘、管理窗口）不再弹出确认框。关闭即恢复每轮询问。',
     sysprev:'预览下一轮发出的 system 原文',
     dsk:'DeepSeek 搜索 API Key', dskh:'填入后启用 deepseek_search 工具（DeepSeek 内置搜索引擎，返回带评分的网页结果）；留空则该工具不可用',
@@ -3961,6 +4032,12 @@ const L = {
     tkm_detail:'Parable will read the screen via screenshots and accessibility APIs, and send real mouse movement, clicks and keyboard input (including CJK IME) directly to your windows. The model can see everything on screen — including any information displayed unencrypted in other apps. This only lasts for the current turn; you can turn off "Allow desktop takeover by default" in Settings → Permissions at any time to restore per-turn prompts.',
     tkm_remember:'Remember my choice, don\'t ask again', tkm_yes:'Yes', tkm_no:'No',
     tkm_timer:'Auto-denied after {n}s without an answer',
+    clsm_title:'Close Parable', clsm_desc:'Choose what happens when you close the window. You can remember this choice.',
+    clsm_bg:'Run in background', clsm_bg_d:'Hide to the system tray — tasks, connections and phone access keep running',
+    clsm_quit:'Quit now', clsm_quit_d:'Exit the app and stop any running task',
+    clsm_remember:'Remember my choice (change it later in Settings → General)', clsm_cancel:'Cancel',
+    closeAction:'When closing the window', closeActionH:'What the close button (or Alt+F4) does; ticking “Remember” in the close dialog updates this setting',
+    ca_ask:'Ask every time', ca_background:'Run in background', ca_quit:'Quit now',
     pcAllow:'Allow desktop takeover by default', pcAllowH:'When on, the model operating your computer (desktop tools: screenshot, read screen, control mouse/keyboard, manage windows) no longer asks for confirmation. Turn off to restore per-turn prompts.',
     sysprev:'Preview the raw system text sent next turn',
     dsk:'DeepSeek search API key', dskh:'Enables the deepseek_search tool (DeepSeek\u2019s in-house search engine, returns scored web results); leave empty to keep the tool disabled',
@@ -4161,6 +4238,8 @@ const DEF = {
   httpProxy:'', httpNoProxy:'', modelIoLog:false, enterMode:'enter', browserHeadless:true, linkTarget:'side',
   // OS 级桌面接管预允许（takeover）：默认关 = 每个 turn 首次 desktop 操作都问
   desktopAllow:false,
+  // 关闭主窗口时的行为（仅桌面壳）：ask=每次询问 / background=后台运行 / quit=直接关闭
+  closeAction:'ask',
   sessionRetentionDays:0, hooks:[], profiles:[], activeProfile:''
 };
 // 本地缓存不落敏感字段：搜索/模型 API Key 只由服务端 /config 下发到内存，
@@ -8427,15 +8506,18 @@ function fillToolCard(e, display, ok, title, animate) {
     // animate 仅在 live 事件与影子重放路径为真；落库重建直接落定值。
     const addN = Number(display.added) || 0;
     const delN = Number(display.removed) || 0;
-    diff.innerHTML = '<span class="add">+<span class="rolln" data-v="0"></span></span> <span class="del">-<span class="rolln" data-v="0"></span></span>';
+    // 为 0 的增/删不再占位：`-0` 没有信息量，只留真正发生的计数。
+    const statHtml = (cls, sign, n) =>
+      n > 0 ? '<span class="' + cls + '">' + sign + '<span class="rolln" data-v="0"></span></span>' : '';
+    diff.innerHTML = statHtml('add', '+', addN) + statHtml('del', '-', delN);
     const rollAdd = diff.querySelector('.add .rolln');
     const rollDel = diff.querySelector('.del .rolln');
     if (animate) {
-      rollNum(rollAdd, addN);
-      rollNum(rollDel, delN);
+      if (rollAdd) rollNum(rollAdd, addN);
+      if (rollDel) rollNum(rollDel, delN);
     } else {
-      [rollAdd, rollDel].forEach((el, i) => {
-        const v = i === 0 ? addN : delN;
+      [[rollAdd, addN], [rollDel, delN]].forEach(([el, v]) => {
+        if (!el) return;
         el.dataset.v = String(v);
         el.textContent = '';
         const s = document.createElement('span');
@@ -14624,6 +14706,7 @@ const SC = {
     { k:'toolThink', t:'tg', l:'toolThink', h:'toolThinkH' },
     { k:'followupMode', t:'seg', l:'followupMode', h:'followupModeH', o:['queue','steer'], i:1, p:'fu_' },
     { k:'enterMode', t:'seg', l:'enterMode', h:'enterModeH', o:['enter','ctrl'], i:1, p:'em_' },
+    { k:'closeAction', t:'seg', l:'closeAction', h:'closeActionH', o:['ask','background','quit'], i:1, p:'ca_', d:1 },
     { k:'notify', t:'tg', l:'notify', h:'notifyH' },
     { k:'notifySound', t:'tg', l:'notifySound', h:'notifySoundH' },
     { k:'autoArchiveDays', t:'seg', l:'autoArchive', h:'autoArchiveH', o:[0,3,7,14,30], i:1, p:'aar_', num:1 },
@@ -14750,7 +14833,7 @@ function nav() {
 const TAB_KW = {
   sp:'提示词 系统提示词 变量 占位符 模板 昵称 助手名 prompt system variable placeholder template',
   inj:'注入 提示词注入 模式注入 优先级 位置 injection priority position mode',
-  g:'名字 语言 偏好 思考 思考强度 工具 工具调用 name prompt lang tool think',
+  g:'名字 语言 偏好 思考 思考强度 工具 工具调用 关闭 后台 托盘 退出 记住 name prompt lang tool think close background tray quit',
   s:'搜索 密钥 key deepseek anysearch 供应商 搜索接口 pref',
   a:'主题 深色 浅色 字体 字号 宽度 强调色 配色 侧栏 theme font size width accent',
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
@@ -22987,7 +23070,70 @@ if (window.__PARABLE_DESKTOP) {
   const byId = id => document.getElementById(id);
   byId('wc-min').onclick = () => inv('plugin:window|minimize');
   byId('wc-max').onclick = () => inv('plugin:window|internal_toggle_maximize');
-  byId('wc-x').onclick = () => inv('plugin:window|close');
+
+  /* ---- 关闭窗口：后台运行 / 直接关闭（可记住） ----
+     点 #wc-x 或系统关闭（Alt+F4 / 任务栏，由 Rust on_window_event 通过 eval
+     调 window.__parableCloseRequest）统一走这里：S.closeAction 为 ask 弹窗
+     选择，否则直接执行记住的动作。后台运行调 app_hide 隐藏到托盘，直接关闭
+     调 app_quit 退出进程（RunEvent::Exit 会中断运行中的回合）。 */
+  const closeDlg = byId('closem');
+  let closeDlgKey = null;
+  const hideCloseAsk = () => {
+    if (!closeDlg.classList.contains('open')) return;
+    closeDlg.classList.remove('open');
+    if (closeDlgKey) { document.removeEventListener('keydown', closeDlgKey, true); closeDlgKey = null; }
+  };
+  const doCloseAction = act => {
+    hideCloseAsk();
+    try {
+      const p = window.__TAURI_INTERNALS__.invoke(act === 'quit' ? 'app_quit' : 'app_hide');
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  };
+  const openCloseAsk = () => {
+    if (closeDlg.classList.contains('open')) return;
+    byId('clsm-t').textContent = t('clsm_title');
+    byId('clsm-d').textContent = t('clsm_desc');
+    byId('clsm-bg-t').textContent = t('clsm_bg');
+    byId('clsm-bg-d').textContent = t('clsm_bg_d');
+    byId('clsm-quit-t').textContent = t('clsm_quit');
+    byId('clsm-quit-d').textContent = t('clsm_quit_d');
+    byId('clsm-remember-t').textContent = t('clsm_remember');
+    byId('clsm-cancel').textContent = t('clsm_cancel');
+    byId('clsm-remember').checked = false;
+    closeDlg.classList.add('open');
+    closeDlgKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); hideCloseAsk(); }
+      else if (e.key === 'Tab') {
+        const fs = [...closeDlg.querySelectorAll('button,input')].filter(el => !el.disabled);
+        if (!fs.length) return;
+        e.preventDefault();
+        const i = fs.indexOf(document.activeElement);
+        fs[(i + (e.shiftKey ? -1 : 1) + fs.length) % fs.length].focus();
+      }
+    };
+    document.addEventListener('keydown', closeDlgKey, true);
+    setTimeout(() => { try { byId('clsm-bg').focus(); } catch (e) {} }, 30);
+  };
+  const requestClose = () => {
+    const act = S.closeAction || 'ask';
+    if (act === 'background' || act === 'quit') { doCloseAction(act); return; }
+    openCloseAsk();
+  };
+  window.__parableCloseRequest = requestClose;
+  closeDlg.querySelectorAll('.clsm-opt').forEach(b => {
+    b.onclick = () => {
+      const act = b.dataset.ca === 'quit' ? 'quit' : 'background';
+      if (byId('clsm-remember').checked) {
+        S.closeAction = act;
+        try { localStorage.setItem('cd-s', JSON.stringify(sanitizeSettings(S))); } catch (e) {}
+      }
+      doCloseAction(act);
+    };
+  });
+  byId('clsm-cancel').onclick = () => hideCloseAsk();
+  closeDlg.addEventListener('click', e => { if (e.target === closeDlg) hideCloseAsk(); });
+  byId('wc-x').onclick = () => requestClose();
   // 最大化/还原图标跟随窗口状态。判定用宽松阈值（工作区减去 40px）而不是
   // 精确相等：最大化后视口仍会被系统边框内缩几像素，高 DPI 下更明显，
   // 精确比较会把“已最大化”判成还原。
