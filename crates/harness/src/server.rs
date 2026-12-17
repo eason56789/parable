@@ -2171,6 +2171,7 @@ pub(crate) async fn overlay_page() -> Response {
       }
     } catch (e) { /* 服务不可达：下轮再试 */ }
   }
+  pollState();
   setInterval(pollState, 2000);
 
   async function connect() {

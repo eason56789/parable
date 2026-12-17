@@ -22,6 +22,15 @@ use tokio::sync::RwLock;
 /// 代号，若期间又开始了新的接管就放弃隐藏——否则上一轮 5s 倒计时会把新
 /// 一轮刚亮起的指示器一起关掉。
 static OVERLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 窗口位置/尺寸变化代数 + 通知：毛玻璃采样改为事件驱动，不再阻塞线程 1ms 轮询。
+static GLASS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static GLASS_NOTIFY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+/// 侧栏子 webview 惰性创建串行化（避免并发 IPC/事件同时触发两次 add_child）。
+static BROWSER_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 覆盖窗创建串行化：权限弹窗预热与 takeover.active 可能几乎同时触发。
+static OVERLAY_CREATE_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 覆盖窗当前是否已显示：轮询兜底会反复发 takeover.active，已显示时直接短路。
+static OVERLAY_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 用户是否真的要求退出（托盘菜单「退出 Parable」）。
 /// 为 false 时主窗收到 CloseRequested 只隐藏到托盘，不结束进程。
@@ -107,8 +116,9 @@ fn main() {
                 // across launches so the UI's localStorage (theme/settings/
                 // toolThink …) survives a restart. 7788 is left to the dev
                 // browser server; 7789 is the desktop shell's own origin.
-                const DESKTOP_PORT: u16 = 7789;
-                match server::serve(token.clone(), config, DESKTOP_PORT).await {
+                let desktop_port: u16 = std::env::var("PARABLE_DESKTOP_PORT")
+                    .ok().and_then(|p| p.parse().ok()).unwrap_or(7789);
+                match server::serve(token.clone(), config, desktop_port).await {
                     Ok((port, state, _server_task)) => {
                         // Stash the state so window-close can stop running turns.
                         // 克隆一份 Arc 给下面的接管指示器订阅任务。
@@ -157,11 +167,18 @@ fn main() {
                         // 先趁窗口还没建，把整张桌面抓进毛玻璃的世界图：之后
                         // 窗口盖住的那块也有真实内容，不会拿自己照自己。
                         glass::seed();
-                        let win_built = WebviewWindowBuilder::new(
+                        let mut wb = WebviewWindowBuilder::new(
                             &handle,
                             "main",
                             WebviewUrl::External(parsed),
-                        )
+                        );
+                        // 调试/测试隔离用：同一账号下并行跑多个实例时指定独立 WebView2 数据目录。
+                        if let Ok(dir) = std::env::var("PARABLE_MAIN_DATA_DIR") {
+                            if !dir.is_empty() {
+                                wb = wb.data_directory(dir.into());
+                            }
+                        }
+                        let win_built = wb
                         .title("Parable")
                         .inner_size(1280.0, 800.0)
                         .min_inner_size(480.0, 400.0)
@@ -222,176 +239,92 @@ fn main() {
                             }
                         }
 
-                        // ── 侧栏内置浏览器：同窗口子 WebView2 ─────────────
-                        // 主窗口本身就是 WebView2，这里再挂一块**子 webview**：
-                        // 它才是真正的浏览器视图，agent 通过 CDP 控制的也是它。
-                        // 侧栏不再用「截图 + 坐标回放」镜像，选中/输入法/视频/
-                        // DevTools 都回归原生行为，也去掉了整条抓图轮询。
-                        //
-                        // 两个已知约束（都是踩过的坑）：
-                        //  1. Windows 上 add_child 必须在主线程执行（WebView2 的
-                        //     「组或资源状态不正确」），且不能写在同步命令/事件
-                        //     回调里 —— 所以起一个线程 + run_on_main_thread。
-                        //  2. Tauri 要求「不同 browser args 必须配不同 data
-                        //     directory」，子 webview 用独立 profile 目录，
-                        //     和主窗口的 WebView2 环境互不影响。
-                        //
-                        // CDP 端口只绑 127.0.0.1，随机取空闲端口；harness 通过
-                        // PARABLE_BROWSER_CDP_PORT 连它，而不是自己去拉 Edge。
-                        // （端口和变量都在 setup 顶部就定好了。）
-                        let bw_dir = Config::home_dir().join("parable-webview");
-                        let _ = std::fs::create_dir_all(&bw_dir);
-                        {
-                            let h = handle.clone();
-                            let dir = bw_dir.clone();
-                            std::thread::spawn(move || {
-                                let (tx, rx) = std::sync::mpsc::channel::<bool>();
-                                let args = format!(
-                                    "--remote-debugging-port={bw_port} \
-                                     --no-first-run --no-default-browser-check \
-                                     --disable-backgrounding-occluded-windows \
-                                     --renderer-process-limit=1 \
-                                     --js-flags=--max-old-space-size=256"
-                                );
-                                let h2 = h.clone();
-                                if h.run_on_main_thread(move || {
-                                    let url: tauri::Url = "about:blank"
-                                        .parse()
-                                        .expect("about:blank must parse");
-                                    let res = {
-                                        let Some(win) = h2.get_window("main") else {
-                                            let _ = tx.send(false);
-                                            return;
-                                        };
-                                        win.add_child(
-                                            tauri::webview::WebviewBuilder::new(
-                                                "browser",
-                                                WebviewUrl::External(url),
-                                            )
-                                            .data_directory(dir)
-                                            .additional_browser_args(&args),
-                                            tauri::Position::Logical(
-                                                tauri::LogicalPosition::new(-4000.0, -4000.0),
-                                            ),
-                                            tauri::Size::Logical(tauri::LogicalSize::new(
-                                                900.0, 700.0,
-                                            )),
-                                        )
-                                    };
-                                    match res {
-                                        Ok(wv) => {
-                                            let _ = wv.hide();
-                                            tracing::info!(
-                                                "child webview 'browser' created (cdp {bw_port})"
-                                            );
-                                            let _ = tx.send(true);
-                                        }
-                                        Err(e) => {
-                                            tracing::error!("child webview failed: {e}");
-                                            let _ = tx.send(false);
-                                        }
-                                    }
-                                })
-                                .is_err()
-                                {
-                                    tracing::error!("failed to dispatch child webview creation");
-                                };
-                                // 等主线程跑完，确保 harness 起来之前 webview 已经在。
-                                let _ = rx.recv_timeout(std::time::Duration::from_secs(20));
-                            });
-                        }
+                        // ── 侧栏内置浏览器改为按需创建（见 ensure_browser_blocking）──
+                        // 不再随启动常驻一个独立 profile 的 WebView2 进程组：只有真正打开侧栏
+                        // 浏览器或 agent 调用 browser_* 工具时才创建，后台省 ~300MB 内存。
                         // ── 接管指示器覆盖窗 ─────────────────────────────
-                        // harness 的 TakeoverGate（takeover.rs）在 desktop_* 工具
-                        // 获批后发 `takeover.active` 事件；这里订阅同一 EventHub
-                        // 控制一个全屏透明、置顶、点击穿透、不抢焦点的 "overlay"
-                        // 窗口显示 /overlay 页（四边彩虹流光 + 顶部胶囊 + 三点
-                        // 动画），turn 结束/中断时隐藏复用。
-                        //
-                        // **启动时预建（隐藏态）而不是收到首个事件才建**：
-                        // WebView2 建窗 + 加载 /overlay 要几百毫秒，惰性创建会
-                        // 让「模型第一个 computer use 操作」期间边缘光还没亮起来
-                        // ——正是用户报的那个现象。预建后事件到达只需 show()。
-                        // 窗口创建与显隐都必须在主线程（同 browser 窗口的注释）。
+                        // harness 的 TakeoverGate 在 desktop_* 工具获批时发 takeover.* 事件。
+                        // 覆盖窗不再启动时预建：独立 WebView2 常驻太吃内存（后台多出几百 MB）。
+                        // 收到权限确认弹窗（takeover.request）时隐藏态预热；首个真实接管事件
+                        // 到来时缺窗补建；结束宽限期后销毁窗口、释放渲染进程内存。创建走
+                        // 阻塞线程池（build 内部会调度主线程），显隐回主线程执行。
                         {
                             let ov_handle = handle.clone();
                             let ov_url = format!("http://127.0.0.1:{port}/overlay?token={token}");
-                            {
-                                let h = ov_handle.clone();
-                                let u = ov_url.clone();
-                                let hh = h.clone();
-                                let _ = h.run_on_main_thread(move || {
-                                    overlay_ensure(&hh, &u);
-                                });
-                            }
                             let ov_state = Arc::clone(&state);
                             // 订阅之前若已有接管在进行（订阅晚于首个事件），
                             // 用当前状态补一次显隐，避免漏掉这次。
                             let already = ov_state.agent.desktop.takeover.is_active();
                             if already {
-                                let h = ov_handle.clone();
-                                let u = ov_url.clone();
-                                let hh = h.clone();
-                                let _ = h.run_on_main_thread(move || {
-                                    overlay_set_visible(&hh, &u, true);
-                                });
+                                overlay_open_async(&ov_handle, &ov_url);
                             }
                             tauri::async_runtime::spawn(async move {
                                 let mut rx = ov_state.hub.subscribe();
                                 loop {
                                     match rx.recv().await {
                                         Ok(ev) => {
-                                            // active=true → 立刻显窗；
-                                            // ended → 前端先播「接管结束，5s 后退出」，
-                                            // 到点才真正隐藏（宽限由事件里的 graceMs 给，
-                                            // 与后端 END_GRACE_SECS 同一份定义）。
-                                            let (show, delay_ms) = match ev.kind.as_str() {
+                                            if ev.kind == "tool.call" {
+                                                let tool = ev.payload.get("tool")
+                                                    .and_then(|v| v.as_str()).unwrap_or("");
+                                                if tool.starts_with("browser_") || tool.starts_with("desktop_") || tool.starts_with("computer_") {
+                                                    let h = ov_handle.clone();
+                                                    tauri::async_runtime::spawn_blocking(move || {
+                                                        let _ = ensure_browser_blocking(&h);
+                                                    });
+                                                }
+                                                continue;
+                                            }
+                                            match ev.kind.as_str() {
+                                                "takeover.request" => {
+                                                    // 权限确认弹窗出现时预热覆盖窗：用户点「允许」
+                                                    // 通常要几秒，足够把页面与素材加载好。
+                                                    // 注意：build() 内部要回主线程创建窗口，若在
+                                                    // 主线程上调用会死锁，必须丢到阻塞线程池。
+                                                    let h = ov_handle.clone();
+                                                    let url = ov_url.clone();
+                                                    tauri::async_runtime::spawn_blocking(move || {
+                                                        if h.get_webview_window("overlay").is_none() {
+                                                            overlay_ensure(&h, &url);
+                                                        }
+                                                    });
+                                                    // 若一直没批准（取消/拒绝），45s 后回收渲染进程。
+                                                    let ver = OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                                    let st = Arc::clone(&ov_state);
+                                                    let h2 = ov_handle.clone();
+                                                    tauri::async_runtime::spawn(async move {
+                                                        tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+                                                        if OVERLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) != ver { return; }
+                                                        if st.agent.desktop.takeover.is_active() { return; }
+                                                        let hh = h2.clone();
+                                                        let _ = h2.run_on_main_thread(move || overlay_close(&hh));
+                                                    });
+                                                    continue;
+                                                }
                                                 "takeover.active" => {
-                                                    let on = ev
-                                                        .payload
-                                                        .get("active")
-                                                        .and_then(|v| v.as_bool())
-                                                        .unwrap_or(false);
-                                                    (on, 0u64)
+                                                    let on = ev.payload.get("active")
+                                                        .and_then(|v| v.as_bool()).unwrap_or(false);
+                                                    // active=false 由 takeover.ended 负责延时收尾；
+                                                    // 这里只处理点亮，避免把结束倒计时提前打断。
+                                                    if !on { continue; }
+                                                    OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                                    overlay_open_async(&ov_handle, &ov_url);
+                                                    continue;
                                                 }
                                                 "takeover.ended" => {
-                                                    let g = ev
-                                                        .payload
-                                                        .get("graceMs")
-                                                        .and_then(|v| v.as_u64())
-                                                        .unwrap_or(5000);
-                                                    (false, g)
+                                                    let g = ev.payload.get("graceMs")
+                                                        .and_then(|v| v.as_u64()).unwrap_or(5000);
+                                                    let ver = OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                                    let h2 = ov_handle.clone();
+                                                    tauri::async_runtime::spawn(async move {
+                                                        // 等前端淡出播完再销毁窗口，把渲染进程内存还给系统。
+                                                        tokio::time::sleep(std::time::Duration::from_millis(g + 700)).await;
+                                                        if OVERLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) != ver { return; }
+                                                        let hh = h2.clone();
+                                                        let _ = h2.run_on_main_thread(move || overlay_close(&hh));
+                                                    });
+                                                    continue;
                                                 }
                                                 _ => continue,
-                                            };
-                                            let h = ov_handle.clone();
-                                            let url = ov_url.clone();
-                                            if delay_ms > 0 {
-                                                // 先把延时任务起好；期间若又有新的接管
-                                                // 开始（active=true），下面的窗口会比较
-                                                // 版本号放弃这次隐藏。
-                                                let ver = OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                                                tauri::async_runtime::spawn(async move {
-                                                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                                                    if OVERLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) != ver {
-                                                        return;   // 期间又开始了新接管
-                                                    }
-                                                    let hh = h.clone();
-                                                    let _ = h.run_on_main_thread(move || {
-                                                        overlay_set_visible(&hh, &url, false);
-                                                    });
-                                                });
-                                            } else {
-                                                // 亮起时打断任何挂起的隐藏倒计时。
-                                                OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                                let hh = h.clone();
-                                                let _ = h.run_on_main_thread(move || {
-                                                    // 窗口若已丢失（预建失败/被关掉），
-                                                    // 先补建再显示 —— 不允许静默不显示。
-                                                    if show && hh.get_webview_window("overlay").is_none() {
-                                                        overlay_ensure(&hh, &url);
-                                                    }
-                                                    overlay_set_visible(&hh, &url, show);
-                                                });
                                             }
                                         }
                                         // Lagged：指示器只关心最新状态，丢掉中间
@@ -425,6 +358,23 @@ fn main() {
             if window.label() != "main" {
                 return;
             }
+            match event {
+                tauri::WindowEvent::Moved(_)
+                | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    GLASS_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(n) = GLASS_NOTIFY.get() { n.notify_waiters(); }
+                    if matches!(event, tauri::WindowEvent::Resized(_)) {
+                        if let Some(wv) = window.app_handle().get_webview("main") {
+                            let min = window.is_minimized().unwrap_or(false);
+                            let _ = wv.eval(&format!(
+                                "window.__parableSetHidden&&window.__parableSetHidden({})", min
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !QUIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
                     api.prevent_close();
@@ -450,6 +400,7 @@ fn main() {
             glass_shot,
             browser_rect,
             browser_load,
+            browser_ensure,
             app_hide,
             app_quit
         ])
@@ -545,6 +496,9 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
+    if let Some(wv) = app.get_webview("main") {
+        let _ = wv.eval("window.__parableSetHidden&&window.__parableSetHidden(false)");
+    }
 }
 
 /// 单实例（Windows 命名内核对象，不引第三方 crate）：
@@ -590,8 +544,9 @@ mod single_instance {
 
         /// 返回 true = 已有实例在运行（已尝试唤醒它），调用方应退出。
         pub fn notify_existing() -> bool {
-            let name = wide("Local\\ParableDesktopInstance");
-            let event_name = wide("Local\\ParableDesktopShow");
+            let suffix = std::env::var("PARABLE_INSTANCE_SUFFIX").unwrap_or_default();
+            let name = wide(&format!("Local\\ParableDesktopInstance{suffix}"));
+            let event_name = wide(&format!("Local\\ParableDesktopShow{suffix}"));
             unsafe {
                 let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
                 let already =
@@ -711,6 +666,28 @@ fn client_hostname(profile: &str) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("no hostname in tunnel profile"))
 }
 
+/// 异步拉起覆盖窗：在阻塞线程池里确保窗口已创建（build 内部会调度回主线程，
+/// 绝不能从主线程直接调），再回主线程显示。所有「打开覆盖窗」路径统一走这里。
+fn overlay_open_async(handle: &tauri::AppHandle, url: &str) {
+    if OVERLAY_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let h = handle.clone();
+    let u = url.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        if h.get_webview_window("overlay").is_none() {
+            overlay_ensure(&h, &u);
+        }
+        if h.get_webview_window("overlay").is_some() {
+            let h2 = h.clone();
+            let u2 = u.clone();
+            let _ = h.run_on_main_thread(move || overlay_set_visible(&h2, &u2, true));
+        } else {
+            tracing::error!("overlay unavailable after ensure; skip show");
+        }
+    });
+}
+
 fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
     match handle.get_webview_window("overlay") {
         Some(w) => {
@@ -722,31 +699,41 @@ fn overlay_set_visible(handle: &tauri::AppHandle, url: &str, active: bool) {
                 let _ = w.set_always_on_top(true);
                 let _ = w.set_ignore_cursor_events(true);
                 let _ = w.set_focusable(false);
+                OVERLAY_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
                 tracing::info!("overlay shown at {:?}", w.outer_position());
             } else {
-                // 不用 hide()：隐藏后的 WebView2 会被节流，页面里的轮询
-                // 定时器从 2s 掉到分钟级，下一轮接管恢复得极慢；而且
-                // hide→show 在部分显卡上不会重新触发合成，表现为「窗口
-                // 在但什么都不显示」。改成把窗口移到屏幕外 —— 对用户
-                // 不可见，但页面始终是「可见窗口」，不节流、合成正常。
-                let _ = w.set_position(tauri::PhysicalPosition::new(-32000, -32000));
-                tracing::info!("overlay parked off-screen");
+                // 结束就销毁窗口并释放渲染进程内存，不再屏幕外常驻。
+                OVERLAY_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
+                let _ = w.destroy();
+                tracing::info!("overlay window destroyed (memory released)");
             }
         }
         None => {
-            // 窗口不在（启动时预建失败、用户手动关掉了、或显示器重插）：
-            // 只要是要显示，就补建一次。**绝不允许「在操作电脑却没有框」**——
-            // 这是硬要求，宁可这帧晚一点也不能静默不显示。
+            // 窗口不在时不要在主线程里补建：build() 会等主线程，直接死锁。
+            // 调用方（takeover.active / overlay_open_async）已在后台线程先 ensure。
             if active {
-                overlay_ensure(handle, url);
+                tracing::warn!("overlay show requested but window is missing; reopening asynchronously");
+                overlay_open_async(handle, url);
             }
         }
     }
 }
 
-/// 预建覆盖窗（隐藏态）。应用启动时调用一次，之后显隐只走 show/hide，
-/// 避免「首个 computer use 操作时窗口还在加载」的空窗期。
+fn overlay_close(handle: &tauri::AppHandle) {
+    OVERLAY_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = handle.get_webview_window("overlay") {
+        let _ = w.destroy();
+        tracing::info!("overlay window destroyed (memory released)");
+    }
+}
+
+/// 创建覆盖窗（屏幕外预热）。收到权限确认弹窗时首次创建；事件到达前若
+/// 窗口不存在会补建一次，绝不允许操作电脑时没有框。
 fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
+    if handle.get_webview_window("overlay").is_some() {
+        return;
+    }
+    let _guard = OVERLAY_CREATE_GUARD.lock().unwrap_or_else(|p| p.into_inner());
     if handle.get_webview_window("overlay").is_some() {
         return;
     }
@@ -757,15 +744,13 @@ fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
             return;
         }
     };
-    // 独立 data directory：Tauri 要求不同 browser args 配不同 data directory
-    //（同 browser 窗口的注释），覆盖窗带自己的精简参数，就给它一个专属目录。
+    // 独立 data directory + 精简参数：只在接管期间存活，结束后销毁释放。
     let data_dir = Config::home_dir().join("parable-overlay");
     let _ = std::fs::create_dir_all(&data_dir);
-    let args = "--no-first-run --no-default-browser-check \
-                --renderer-process-limit=1 \
-                --disable-gpu-shader-disk-cache \
-                --js-flags=--max-old-space-size=64"
-        .to_string();
+    #[cfg(windows)]
+    let args = "--no-first-run --no-default-browser-check --renderer-process-limit=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=64".to_string();
+    #[cfg(not(windows))]
+    let args = "--no-first-run --no-default-browser-check --renderer-process-limit=1 --js-flags=--max-old-space-size=64".to_string();
     match WebviewWindowBuilder::new(handle, "overlay", WebviewUrl::External(parsed))
         .title("Parable takeover")
         .decorations(false)
@@ -774,10 +759,8 @@ fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
-        // 创建即为「可见」，但先停到屏幕外：visible(false) 的窗口在
-        // WebView2 里不会正常合成页面，show() 之后时常一片空白（这正是
-        // 「第二次接管没有边缘光」的根因）。停在屏幕外既能预热渲染管线，
-        // 又不会打扰用户。
+        // 先停到屏幕外：visible(false) 的窗口在 WebView2 里不会正常合成，
+        // show() 之后常常一片空白；停在屏幕外既能预热渲染管线又不打扰用户。
         .position(-32000.0, -32000.0)
         .data_directory(data_dir)
         .additional_browser_args(&args)
@@ -789,7 +772,7 @@ fn overlay_ensure(handle: &tauri::AppHandle, url: &str) {
                 tracing::warn!("overlay set_ignore_cursor_events failed: {e}");
             }
             let _ = w.set_focusable(false);
-            tracing::info!("takeover overlay window prebuilt off-screen");
+            tracing::info!("takeover overlay window created off-screen (lazy, destroyed after use)");
         }
         Err(e) => tracing::error!("overlay window failed: {e}"),
     }
@@ -1322,36 +1305,34 @@ async fn glass_pos(_app: tauri::AppHandle) -> Option<Vec<i32>> {
     None
 }
 
-/// 长轮询：窗口位置一变就立刻返回，没变就挂着（最多等 timeout 毫秒）。
-///
-/// 页面那边就不需要「每 5ms 问一次」了 —— 那 5ms 平均就是 2.5ms 的盲区，
-/// 拖窗时肉眼能看出来。挂在阻塞线程里每 1ms 读一次 GetClientRect，几乎不占
-/// CPU，但发现变化到 JS 拿到只有 1ms + 一次 IPC。
+/// 长轮询：窗口位置一变就立刻返回，没变就等到 timeout 毫秒。
+/// 事件由 on_window_event 的 Moved/Resized 触发（Notify），不再开阻塞线程每
+/// 1ms 忙等，后台/静止时几乎没有唤醒。
 #[cfg(windows)]
 #[tauri::command]
 async fn glass_pos_wait(app: tauri::AppHandle, timeout: Option<u64>) -> Option<Vec<i32>> {
     let win = app.get_window("main")?;
     let limit = timeout.unwrap_or(1000).min(5000);
-    tauri::async_runtime::spawn_blocking(move || {
-        let first = glass::window_rect(&win)?;
-        let mut last = first;
-        let start = std::time::Instant::now();
-        loop {
-            let cur = glass::window_rect(&win)?;
-            if cur != last {
-                last = cur;
-                break;
-            }
-            if start.elapsed().as_millis() as u64 >= limit {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(limit);
+    let notify = GLASS_NOTIFY.get_or_init(tokio::sync::Notify::new);
+    loop {
+        let gen = GLASS_GEN.load(std::sync::atomic::Ordering::SeqCst);
+        let cur = glass::window_rect(&win)?;
+        if GLASS_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return Some(vec![cur.0, cur.1, cur.2, cur.3]);
         }
-        Some(vec![last.0, last.1, last.2, last.3])
-    })
-    .await
-    .ok()
-    .flatten()
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Some(vec![cur.0, cur.1, cur.2, cur.3]);
+        }
+        let fut = notify.notified();
+        tokio::pin!(fut);
+        fut.as_mut().enable();
+        if GLASS_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            continue;
+        }
+        let _ = tokio::time::timeout_at(deadline, fut).await;
+    }
 }
 
 #[cfg(not(windows))]
@@ -1428,6 +1409,9 @@ fn browser_rect(
 #[tauri::command]
 fn app_hide(app: tauri::AppHandle) {
     use tauri::Manager;
+    if let Some(wv) = app.get_webview("main") {
+        let _ = wv.eval("window.__parableSetHidden&&window.__parableSetHidden(true)");
+    }
     if let Some(win) = app.get_window("main") {
         let _ = win.hide();
     }
@@ -1441,12 +1425,83 @@ fn app_quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// 让子 webview 自己导航（侧栏地址栏用；agent 走 CDP，不需要这个）。
-#[tauri::command]
-fn browser_load(app: tauri::AppHandle, url: String) -> Result<(), String> {
+/// 惰性创建侧栏子 webview（同步版本，只能在非主线程调用；内部转到主线程 add_child）。
+fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
-    let Some(webview) = app.get_webview("browser") else {
+    if handle.get_webview("browser").is_some() {
         return Ok(());
+    }
+    let _guard = BROWSER_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+    if handle.get_webview("browser").is_some() {
+        return Ok(());
+    }
+    let bw_port: u16 = std::env::var("PARABLE_BROWSER_CDP_PORT")
+        .ok().and_then(|p| p.parse().ok()).unwrap_or(9223);
+    let bw_dir = Config::home_dir().join("parable-webview");
+    let _ = std::fs::create_dir_all(&bw_dir);
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let h = handle.clone();
+    let h2 = h.clone();
+    let dir = bw_dir.clone();
+    let args = format!(
+        "--remote-debugging-port={bw_port} \
+         --no-first-run --no-default-browser-check \
+         --disable-backgrounding-occluded-windows \
+         --renderer-process-limit=1 \
+         --disable-gpu-shader-disk-cache \
+         --disable-features=CalculateNativeWinOcclusion,BackForwardCache,MediaRouter,OptimizationHints,HardwareMediaKeyHandling \
+         --js-flags=--max-old-space-size=256"
+    );
+    h.run_on_main_thread(move || {
+        let Some(win) = h2.get_window("main") else {
+            let _ = tx.send(Err("main window missing".into()));
+            return;
+        };
+        let url: tauri::Url = "about:blank".parse().expect("about:blank must parse");
+        let res = win.add_child(
+            tauri::webview::WebviewBuilder::new("browser", WebviewUrl::External(url))
+                .data_directory(dir)
+                .additional_browser_args(&args),
+            tauri::Position::Logical(tauri::LogicalPosition::new(-4000.0, -4000.0)),
+            tauri::Size::Logical(tauri::LogicalSize::new(900.0, 700.0)),
+        );
+        match res {
+            Ok(wv) => {
+                let _ = wv.hide();
+                tracing::info!("child webview 'browser' created lazily (cdp {bw_port})");
+                let _ = tx.send(Ok(()));
+            }
+            Err(e) => {
+                tracing::error!("child webview failed: {e}");
+                let _ = tx.send(Err(e.to_string()));
+            }
+        }
+    }).map_err(|e| format!("dispatch browser creation: {e}"))?;
+    match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+        Ok(r) => r,
+        Err(_) => Err("browser webview creation timeout".into()),
+    }
+}
+
+/// 页面 / 壳层事件触发的惰性创建入口（幂等）。
+#[tauri::command]
+async fn browser_ensure(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 让子 webview 自己导航（侧栏地址栏用；agent 走 CDP，不需要这个）。
+/// 首次调用前若 browser 还没建，先按需创建再导航。
+#[tauri::command]
+async fn browser_load(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri::Manager;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app2))
+        .await
+        .map_err(|e| e.to_string())??;
+    let Some(webview) = app.get_webview("browser") else {
+        return Err("browser webview unavailable".into());
     };
     let u = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
     webview.navigate(u).map_err(|e| e.to_string())

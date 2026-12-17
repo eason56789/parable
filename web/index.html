@@ -505,11 +505,6 @@ body.chat #chat{opacity:1;pointer-events:auto}
 /* 收尾后「已工作 x 秒」是一道分节线而不是一行小字（ZCode 同款）：头部
    与过程之间用一条整宽细线切开，过程本身在下面平铺，不再套卡片。 */
 .wktop.done{padding-bottom:7px;border-bottom:.5px solid var(--line);margin-bottom:9px}
-/* 折叠态的一行摘要：过程全收进壳里之后，总得让人看见「这轮干了什么」。
-   ZCode 是「已执行 1 命令」这一行，只在折叠态出现（展开后组头自己会说）。 */
-.wkbrief{display:none;align-items:center;gap:6px;font:13px/1.5 var(--sans);color:var(--fg2);margin:-3px 0 9px}
-.wkbrief svg{width:14px;height:14px;flex:none;opacity:.85}
-.a.folded .wkbrief{display:flex}
 /* 后台任务结束的系统提示：居中的一行淡灰小字，像微信的「对方撤回了一条消息」。
    它不是任何一方说的话，所以不进气泡、不带按钮和时间。 */
 .sysnote{display:block;text-align:center;font:12px/1.7 var(--sans);color:var(--fg2);opacity:.5;
@@ -784,6 +779,8 @@ body.has-bg #modal.open{background:var(--bg);backdrop-filter:none;-webkit-backdr
 .sphd{padding:38px 44px 6px;max-width:1000px;margin:0 auto}
 .sphd h2{margin:0;font:600 26px var(--serif);color:var(--fg)}
 .sphd p{margin:6px 0 0;color:var(--fg2);font-size:13px}
+.setsec{font:600 11.5px var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--fg2);opacity:.62;margin:22px 0 2px;padding:0 2px}
+.setsec:first-child{margin-top:0}
 .setbody{padding:14px 44px 60px;max-width:1000px;margin:0 auto}
 /* 设置页窄屏：导航收成顶部横条（可横向滚动），内容占满剩余高度。
    不能沿用聊天页的移动端规则 —— 那会把 #card 变成纵向堆叠，
@@ -3644,7 +3641,7 @@ const L = {
     codeSizeh:'代码块、diff、终端输出的字号',
     densityh:'消息之间的留白，不影响字号',
     side:'默认展开侧边栏', stream:'逐字模糊动画', speed:'出字间隔', cd:'单字动画时长',
-    blur:'模糊强度', sf:'初始放大倍数', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
+    blur:'模糊强度', sf:'初始放大倍数', anim_visual:'视觉效果', anim_bgfx:'背景效果', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
     toast:'操作失败，请重试',
     export:'导出对话', exported:'已导出为 Markdown', export_none:'当前还没有对话',
     cm_pin:'置顶', cm_unpin:'取消置顶', cm_rename:'重命名', cm_cpid:'复制对话 ID', cm_delete:'删除', cm_renamed:'已重命名',
@@ -4053,7 +4050,7 @@ const L = {
     densityh:'Spacing between messages, not font size',
     accent:'Accent color', side:'Open sidebar by default', stream:'Blur-in text animation',
     speed:'Character interval', cd:'Per-character duration', blur:'Blur strength', sf:'Initial scale',
-    animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
+    anim_visual:'Visual effects', anim_bgfx:'Wallpaper effects', animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
     toast:'Action failed, please try again',
     export:'Export conversation', exported:'Exported as Markdown', export_none:'No conversation yet',
     cm_pin:'Pin', cm_unpin:'Unpin', cm_rename:'Rename', cm_cpid:'Copy conversation ID', cm_delete:'Delete', cm_renamed:'Renamed',
@@ -4348,7 +4345,9 @@ function applyBg() {
   // 浏览器里没有桌面壳，行为与原来完全一致。
   // 开关在「外观 → 窗口毛玻璃」，applyBg 是唯一入口，改设置即时生效。
   const glass = !!(window.__PARABLE_DESKTOP && S.glass !== false);
+  const hadGlass = document.body.classList.contains('glass');
   document.body.classList.toggle('glass', glass);
+  if (hadGlass !== glass && window.__parableGlassKick) window.__parableGlassKick();
   // 纯色值做一遍最基本的 #rrggbb 校验，避免把非法字符串写进 style。
   const solid = /^#[0-9a-fA-F]{6}$/.test(S.bgColor) ? S.bgColor : '#1e1e1e';
   root.style.setProperty('--bg-solid', solid);
@@ -7234,10 +7233,19 @@ function bgSysNote(ev) {
 let wkTimer = 0, wkStart = 0;
 
 /** 在顶部状态行上显示已用秒数。 */
+function wkSetLabel(a, text) {
+  const el = a && a.querySelector('.wktop');
+  if (!el) return;
+  el.dataset.wkbase = text;
+  const tx = el.querySelector('.wkx');
+  if (tx) tx.textContent = text;
+}
+
 function wkPaint(a) {
   if (!a) return;
   const el = a.querySelector('.wktop');
   if (!el || el.classList.contains('done')) return;
+  delete el.dataset.wkbase;
   // 与收尾定格统一走 fmtDur：天/时/分/秒只显示已到的单位（<1 分钟不显示「0 分」）。
   const tx = el.querySelector('.wkx');
   if (tx) {
@@ -7336,16 +7344,17 @@ function foldTurnProcess(a) {
   ab.insertBefore(wrap, kids[0]);
   for (let i = 0; i < cut; i++) inner.append(kids[i]);
   a.classList.add('folded');
-  // 折叠后过程整块看不见了，留一行计数摘要（ZCode：`已执行 1 命令`）——
-  // 否则「已工作 x 秒」下面是一片空白，看不出这轮到底动了什么。
+  // 折叠后把计数摘要并进「已工作 x 秒」同一行：`已工作 41 秒，调用 5 个工具`，
+  // 不再另起一行，头部信息更紧凑。
   const folded = [...inner.querySelectorAll('.ec')];
-  if (folded.length) {
-    const brief = document.createElement('div');
-    brief.className = 'wkbrief';
-    brief.append(document.createTextNode(tgCount(folded)));
-    const wt = a.querySelector(':scope > .wktop');
-    if (wt) wt.insertAdjacentElement('afterend', brief);
-    else ab.insertBefore(brief, wrap);
+  const wt = a.querySelector(':scope > .wktop');
+  if (wt) {
+    const tx = wt.querySelector('.wkx');
+    const base = wt.dataset.wkbase || (tx ? tx.textContent : '');
+    wt.dataset.wkbase = base;
+    if (tx) tx.textContent = folded.length
+      ? base + (S.lang === 'zh' ? '，' : ', ') + tgCount(folded)
+      : base;
   }
   return cut;
 }
@@ -7359,8 +7368,7 @@ function stopSpin(a, ms) {
     const total = ms != null ? ms : (wkStart ? Date.now() - wkStart : 0);
     el.classList.remove('on');
     el.classList.add('done');
-    const tx = el.querySelector('.wkx');
-    if (tx) tx.textContent = t('worked_done').replace('{t}', fmtDur(total));
+    wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(total)));
   }
   // 定格后不该再闪：收掉「工作中」那行的走光。
   wkUnshim(a);
@@ -7555,8 +7563,8 @@ function tgCount(cards) {
   let cmd = 0, tool = 0;
   for (const c of cards) { if (tgIsCmd(c)) cmd++; else tool++; }
   const parts = [];
-  if (cmd) parts.push(zh ? '已执行 ' + cmd + ' 命令' : (cmd === 1 ? 'Ran 1 command' : 'Ran ' + cmd + ' commands'));
-  if (tool) parts.push(zh ? '调用 ' + tool + ' 工具' : (tool === 1 ? 'Called 1 tool' : 'Called ' + tool + ' tools'));
+  if (cmd) parts.push(zh ? '已执行 ' + cmd + ' 条命令' : (cmd === 1 ? 'Ran 1 command' : 'Ran ' + cmd + ' commands'));
+  if (tool) parts.push(zh ? '调用 ' + tool + ' 个工具' : (tool === 1 ? 'Called 1 tool' : 'Called ' + tool + ' tools'));
   return parts.join(zh ? '，' : ', ');
 }
 
@@ -12437,6 +12445,9 @@ function ensureWorkBar(a) {
     a.insertBefore(el, a.firstChild);
     bindWkTop(a);
   }
+  const oldBrief = a.querySelector(':scope > .wkbrief');
+  if (oldBrief) oldBrief.remove();
+  delete el.dataset.wkbase;
   el.classList.remove('done');
   el.classList.add('on');
   a.classList.remove('folded');
@@ -12466,8 +12477,7 @@ function finishTurnBubble(a, dur) {
     const t1 = +a.dataset.tsMax || t0;
     total = Math.max(0, t1 - t0);
   }
-  const tx = el.querySelector('.wkx');
-  if (tx) tx.textContent = t('worked_done').replace('{t}', fmtDur(total));
+  wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(total)));
   const n = foldTurnProcess(a);
   a.classList.toggle('nofold', !n);
 }
@@ -14720,9 +14730,6 @@ const SC = {
     { k:'searchKey', t:'tx', l:'dsk', h:'dskh' }
   ],
   a:[
-    // 窗口毛玻璃只存在于桌面壳：浏览器里访问同一页面时这两行不显示（d:1）。
-    { k:'glass', t:'tg', l:'glassOn', h:'glassOnH', d:1 },
-    { k:'glassLevel', t:'rg', l:'glassLevel', h:'glassLevelH', min:0, max:100, step:5, u:'%', d:1 },
     { k:'theme', t:'th', l:'theme' },
     { k:'font', t:'seg', l:'font', o:['serif','sans','mono'], i:1 },
     { k:'size', t:'rg', l:'size', min:14, max:20, step:1, u:'px' },
@@ -14736,17 +14743,11 @@ const SC = {
     { k:'codeLineNumbers', t:'tg', l:'codeLN', h:'codeLNH' },
     { k:'codeWrap', t:'tg', l:'codeWrap', h:'codeWrapH' }
   ],
-  // 个性化：底图 + 显示参数。图片选择与裁剪预览是自定义控件（t:'bg'）。
+  // 个性化：启用底图、选择图片 / 纯色。透明度、模糊、缩放与裁剪统一收进「动画」页的视觉效果区。
   bg:[
     { k:'bgOn', t:'tg', l:'bgOn', h:'bgOnH' },
     { t:'bg' },
-    { k:'bgColor', t:'color', l:'bgSolid', h:'bgSolidH' },
-    { k:'bgOpacity', t:'rg', l:'bgOpacity', min:0, max:100, step:1, u:'%' },
-    { k:'bgBlur', t:'rg', l:'bgBlur', min:0, max:40, step:1, u:'px' },
-    { k:'bgBright', t:'rg', l:'bgBright', min:20, max:200, step:5, u:'%' },
-    { k:'bgZoom', t:'rg', l:'bgZoom', min:100, max:300, step:5, u:'%' },
-    { k:'bgX', t:'rg', l:'bgX', min:0, max:100, step:1, u:'%' },
-    { k:'bgY', t:'rg', l:'bgY', min:0, max:100, step:1, u:'%' }
+    { k:'bgColor', t:'color', l:'bgSolid', h:'bgSolidH' }
   ],
   p:[
     { k:'perm', t:'rl', l:'permT', h:'permH', o:PK },
@@ -14767,7 +14768,19 @@ const SC = {
     { k:'cd', t:'rg', l:'cd', min:200, max:1600, step:50, u:'ms' },
     { k:'blur', t:'rg', l:'blur', min:0, max:20, step:1, u:'px' },
     { k:'sf', t:'rg', l:'sf', min:1, max:3, step:0.1, u:'×' },
-    { t:'pv' }
+    { t:'pv' },
+    // ── 视觉效果：窗口毛玻璃与背景图的透明度/模糊/亮度/缩放/裁剪，全部集中在动画页 ──
+    { t:'hd', l:'anim_visual' },
+    // 窗口毛玻璃只存在于桌面壳：浏览器里访问同一页面时这两行不显示（d:1）。
+    { k:'glass', t:'tg', l:'glassOn', h:'glassOnH', d:1 },
+    { k:'glassLevel', t:'rg', l:'glassLevel', h:'glassLevelH', min:0, max:100, step:5, u:'%', d:1 },
+    { t:'hd', l:'anim_bgfx' },
+    { k:'bgOpacity', t:'rg', l:'bgOpacity', min:0, max:100, step:1, u:'%' },
+    { k:'bgBlur', t:'rg', l:'bgBlur', min:0, max:40, step:1, u:'px' },
+    { k:'bgBright', t:'rg', l:'bgBright', min:20, max:200, step:5, u:'%' },
+    { k:'bgZoom', t:'rg', l:'bgZoom', min:100, max:300, step:5, u:'%' },
+    { k:'bgX', t:'rg', l:'bgX', min:0, max:100, step:1, u:'%' },
+    { k:'bgY', t:'rg', l:'bgY', min:0, max:100, step:1, u:'%' }
   ],
   mcp:[
     { l:'mcpT', h:'mcpH', t:'mcp' }
@@ -15042,8 +15055,8 @@ function panel() {
     g: [t('s_g'), z ? '你的名字、语言、偏好与系统提示词。' : 'Your name, language, preferences and system prompt.'],
     s: [t('s_s'), z ? '选择搜索来源并配置搜索密钥。' : 'Pick a search source and configure its key.'],
     a: [t('s_a'), z ? '主题、字体、配色与布局。' : 'Theme, font, colors and layout.'],
-    bg: [t('s_bg'), z ? '上传一张底图，调节透明度、模糊、亮度与裁剪位置。' : 'Pick a wallpaper and tune its opacity, blur, brightness and crop.'],
-    n: [t('s_n'), z ? '动画速度、流式效果与视觉效果。' : 'Animation speed, streaming and visual effects.'],
+    bg: [t('s_bg'), z ? '启用底图，选择一张背景图片或纯色背景。' : 'Enable a wallpaper and pick an image or solid color.'],
+    n: [t('s_n'), z ? '所有动画、流式效果与视觉特效设置。' : 'All animation, streaming and visual-effect settings.'],
     p: [t('s_p'), z ? '控制 Parable 能对你的文件做什么，以及思考强度。' : 'Control what Parable may do to your files, and thinking effort.'],
     sp: [t('s_sp'), z ? '写系统提示词，插入日期、模型、工作区等变量，发送前自动替换。' : 'Write the system prompt and insert variables like date, model and workspace — replaced before sending.'],
     inj: [t('s_inj'), z ? '可开关的提示词片段，按优先级插入到系统提示词或对话的指定位置。' : 'Toggleable prompt fragments inserted at a chosen position, ordered by priority.'],
@@ -15056,6 +15069,13 @@ function panel() {
     (HD[1] ? '<p>' + esc(HD[1]) + '</p>' : '') + '</div><div class="setbody"></div>';
   const body = p.querySelector('.setbody');
   SC[tab].filter(c => !c.d || window.__PARABLE_DESKTOP).forEach(c => {
+    if (c.t === 'hd') {
+      const hd = document.createElement('div');
+      hd.className = 'setsec';
+      hd.textContent = t(c.l);
+      body.appendChild(hd);
+      return;
+    }
     const r = document.createElement('div');
     r.className = 'sr' + (['ta', 'th', 'pv', 'rl', 'rules'].includes(c.t) ? ' stk' : '');
     r.style.setProperty('--i', i++);
@@ -18602,6 +18622,19 @@ let spbRectLast = '';
 // 直接挪走会看到一块空白闪一下（设置页淡入的那一瞬间最明显）。
 let spbFrozen = false;
 let spbFreezing = false;
+let spbEnsured = false;
+let spbEnsuring = false;
+// 子 webview 不再随应用启动常驻：首次真正需要浏览器视图时才创建（省 300MB 后台内存）。
+function spbEnsureNative() {
+  if (!SPB_NATIVE || spbEnsured || spbEnsuring) return;
+  spbEnsuring = true;
+  try {
+    const p = window.__TAURI_INTERNALS__.invoke('browser_ensure');
+    if (p && p.then) p.then(() => { spbEnsured = true; spbEnsuring = false; spbRectLast = ''; spbApplyRect(); })
+                      .catch(() => { spbEnsuring = false; });
+    else { spbEnsured = true; spbEnsuring = false; }
+  } catch (e) { spbEnsuring = false; }
+}
 
 function spbPushRect(x, y, w, h, visible) {
   const key = [Math.round(x), Math.round(y), Math.round(w), Math.round(h), visible ? 1 : 0].join(',');
@@ -18636,6 +18669,7 @@ function spbApplyRect() {
   const emp = document.getElementById('spb-empty');
   if (emp) emp.hidden = !!st.url;
   const on = !blocked && !!st.url && r.width > 8 && r.height > 8;
+  if (on) spbEnsureNative();
   if (on) {
     // 原生回来了，冻结帧退场。
     const img = document.getElementById('spb-img');
@@ -18691,7 +18725,12 @@ if (SPB_NATIVE) {
   try {
     new ResizeObserver(spbApplyRect).observe(document.getElementById('spbody') || document.body);
   } catch (e) {}
-  setInterval(spbApplyRect, 400);
+  setInterval(() => {
+    if (document.hidden || document.body.classList.contains('sp0')) return;
+    const cur = SP.tabs.find(x => x.id === SP.active);
+    if (!cur || cur.kind !== 'browser') return;
+    spbApplyRect();
+  }, 1000);
 }
 
 function spSetW(w) {
@@ -19665,7 +19704,7 @@ async function spBrowserMeta(tab) {
   let m = null;
   // 同上：侧栏收起/窗口不可见时只保留低频探活，不跟着截图轮询一起烧请求。
   if (document.hidden || document.body.classList.contains('sp0')) {
-    st.metaT = setTimeout(() => spBrowserMeta(tab), 4000);
+    st.metaT = setTimeout(() => spBrowserMeta(tab), 12000);
     return;
   }
   try { m = await api('/browser/meta', { timeout: 9000 }); }
@@ -19692,7 +19731,7 @@ async function spBrowserShot(tab) {
         }
       }).catch(() => {});
     }
-    st.shotT = setTimeout(() => spBrowserShot(tab), 4000);
+    st.shotT = setTimeout(() => spBrowserShot(tab), document.hidden ? 12000 : 6000);
     spbApplyRect();
     return;
   }
@@ -22901,6 +22940,10 @@ if (window.__PARABLE_DESKTOP) {
      图比窗口四周多抓 28%，平移吃满这个余量、或者隔久了背后画面可能变了，
      才去后台线程重新抓一张（约十几毫秒，不占主线程）。 */
   let gShotting = false;
+  let gHid = false;              // 主窗隐藏/最小化：彻底停掉采样与抓图
+  let gKickRes = [];
+  function gKick() { const ws = gKickRes; gKickRes = []; ws.forEach(r => { try { r(); } catch (e) {} }); }
+  function gIdle() { return new Promise(r => gKickRes.push(r)); }
   let gCap = null; // 图片覆盖的世界矩形 {x,y,w,h}，CSS 像素
   let gWin = null; // 抓图那一刻的窗口矩形，CSS 像素
   let gLastShot = 0;
@@ -22960,7 +23003,7 @@ if (window.__PARABLE_DESKTOP) {
   }
 
   async function gShot() {
-    if (gShotting || !document.body.classList.contains('glass')) return;
+    if (gShotting || gHid || document.hidden || !document.body.classList.contains('glass')) return;
     gShotting = true;
     try {
       const r = await window.__TAURI_INTERNALS__.invoke('glass_shot');
@@ -23005,14 +23048,25 @@ if (window.__PARABLE_DESKTOP) {
      立刻把位移写下去（不等定时器、不等 rAF），所以从"窗口真的动了"到
      "背板跟着动"只有一次 IPC 的延迟。 */
   async function gWatch() {
+    let quick = true; // 启动/恢复/开启毛玻璃后第一次立刻取位置，不等长轮询超时
     for (;;) {
-      // 毛玻璃关掉时不必再让原生盯着窗口位置（关闭后那 1ms 轮询纯属白烧）
+      // 毛玻璃关掉、窗口隐藏/最小化：停在事件等待上，零轮询、零抓图。
       if (!document.body.classList.contains('glass')) {
-        await new Promise(r => setTimeout(r, 300));
+        gClear();
+        await gIdle();
+        quick = true;
+        continue;
+      }
+      if (gHid || document.hidden) {
+        await gIdle();
+        quick = true;
         continue;
       }
       try {
-        const p = await window.__TAURI_INTERNALS__.invoke('glass_pos_wait', { timeout: 200 });
+        // 原生侧改为事件驱动：拖窗时立刻返回；静止时最多等 900ms。
+        const p = await window.__TAURI_INTERNALS__.invoke('glass_pos_wait', { timeout: quick ? 0 : 900 });
+        quick = false;
+        if (gHid || document.hidden) { quick = true; continue; }
         if (p) {
           const k = gK();
           const t = performance.now();
@@ -23031,10 +23085,23 @@ if (window.__PARABLE_DESKTOP) {
         }
       } catch (e) {
         // 拿不到 / 被 ACL 拦：歇一下再来，画面停在上一张背板上
-        await new Promise(r => setTimeout(r, 60));
+        await new Promise(r => setTimeout(r, 400));
       }
     }
   }
+
+  window.__parableGlassKick = gKick;
+  window.__parableSetHidden = h => {
+    const nh = !!h;
+    if (nh === gHid) return;
+    gHid = nh;
+    if (!gHid) { try { gDraw(); } catch (e) {} }
+    gKick();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { try { gDraw(); } catch (e) {} }
+    gKick();
+  });
 
   /* 画位移：同步、廉价。位置直接用最近一次长轮询的结果 —— 那一次已经只差
      1ms + 一次提交，和窗口本身同帧；再叠速度外推反而会在停手 / 换向时"回弹"
@@ -23055,15 +23122,11 @@ if (window.__PARABLE_DESKTOP) {
     const far = Math.abs(dx) > padX * 0.9 || Math.abs(dy) > padY * 0.9;
     const moving = Math.abs(gPos.vx) + Math.abs(gPos.vy) > 30;
     // 在动：余量吃满就补一张；静止：隔久一点补一张，跟上桌面上的变化
-    const stale = performance.now() - gLastShot > (moving ? 420 : 1500);
+    const stale = performance.now() - gLastShot > (moving ? 420 : 2600);
     if (far || stale) gShot();
   }
 
-  function gFrame() {
-    requestAnimationFrame(gFrame);
-    gDraw();
-  }
-  requestAnimationFrame(gFrame);
+  // 不再常驻 rAF：位置由 gWatch 事件驱动，静止时零帧循环。
   gWatch();
   addEventListener('resize', () => gShot());
   const inv = c => { try { window.__TAURI_INTERNALS__.invoke(c); } catch (e) {} };
