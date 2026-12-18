@@ -395,6 +395,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            glass_native,
             glass_pos,
             glass_pos_wait,
             glass_shot,
@@ -802,27 +803,64 @@ fn fit_overlay_to_monitor(w: &tauri::WebviewWindow) {
 
 /// 窗口透明毛玻璃（Windows）。
 ///
-/// 走过的弯路，写在这里免得以后有人再踩：
-///   - `DWMWA_SYSTEMBACKDROP_TYPE = Acrylic`（Win11）和
-///     `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`（Win10）
-///     都会把窗口客户区替换成 DWM 的磨砂材料，而 WebView2 的内容走的是
-///     DirectComposition / 子 HWND，被这层材料整个盖掉 —— 实测两种 API
-///     都只剩一片均匀的模糊，界面完全不可见（重启、隐藏后再应用、去掉
-///     extend-frame 都试过）。所以原生背板这条路在 WebView2 上走不通。
+/// Windows 11 22H2（build 22621+）走原生 Acrylic：
+///   `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (3)` 交给 DWM 在窗口
+///   背后实时合成模糊材料，面板半透明后就能直接透出真实桌面，拖动零延迟、
+///   静止时没有抓图开销。窗口需要 `transparent(true)`，WebView2 的透明底色
+///   不会盖掉这层材料（在 build 28000 + WebView2 上实测内容与模糊都正常）。
 ///
-/// 现在采用的等价方案：让页面自己画这层玻璃。
-///   1. SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) 把自己从屏幕捕获里
-///      排除——截图时窗口位置露出的是它**背后**的桌面，而不是自己；
-///   2. 页面通过 invoke('glass_bg') 要一张「窗口正后方的桌面快照」：GDI 直接
-///      StretchBlt 缩到 1/8 再编码成 BMP，缩小本身就是模糊，页面再叠一层
-///      CSS blur 抹掉锯齿；
-///   3. 页面把面板降到半透明（web 侧 body.glass），这层快照就是"玻璃后面"。
-/// 窗口移动/缩放后页面会重新要一张，所以跟着走。代价是快照有几十毫秒延迟，
-/// 桌面在动的极端情况会看到一点点滞后——比起"整块界面消失"这个取舍很划算。
+/// 更老的系统（Windows 10 / Win11 21H2）退回页面自绘的截图方案：
+///   1. 页面向原生要一张「窗口正后方的桌面快照」：GDI 直接 StretchBlt 缩到
+///      1/10 再编码成 BMP，缩小本身就是模糊，页面再叠一层 CSS blur；
+///   2. 跳过窗口自己盖住的那块，把整屏缩略图维护成一张世界图，窗口移动时
+///      页面按位移平移上一张图，跟手且不闪；
+///   3. 页面把面板降到半透明（web 侧 body.glass），这层快照就是「玻璃后面」。
+/// 原生侧如果发现当前系统不支持 backdrop type，会保持 NATIVE=false，页面
+/// 仍然走截图路径，不会出现空白窗口。
 #[cfg(windows)]
 mod glass {
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::WebviewWindow;
+
+    /// 当前窗口是否已经启用 DWM 原生 Acrylic 背板（仅在 apply() 成功后置真）。
+    /// 页面通过 glass_native 查询：为真时不再启动截图协程，避免不透明快照把
+    /// 原生背板盖住，也省掉采样开销。
+    static NATIVE: AtomicBool = AtomicBool::new(false);
+
+    pub fn is_native() -> bool {
+        NATIVE.load(Ordering::SeqCst)
+    }
+
+    #[repr(C)]
+    struct OsVersionInfoW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform_id: u32,
+        csd_version: [u16; 128],
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+    }
+
+    /// Windows 11 22H2（22621）起支持 DWMWA_SYSTEMBACKDROP_TYPE 的系统背板。
+    /// Win10 / Win11 21H2 返回 false，继续走截图玻璃。
+    fn native_supported() -> bool {
+        let mut info = OsVersionInfoW {
+            size: std::mem::size_of::<OsVersionInfoW>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform_id: 0,
+            csd_version: [0; 128],
+        };
+        let ok = unsafe { RtlGetVersion(&mut info) } == 0;
+        ok && info.major >= 10 && info.build >= 22621
+    }
 
     #[repr(C)]
     #[derive(Default)]
@@ -920,6 +958,8 @@ mod glass {
     const COLORONCOLOR: i32 = 3;
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3; // Acrylic
     const DWMWCP_ROUND: i32 = 2;
 
     /// 快照缩小倍数：1/8 已经足够糊，再大只是白白多传几十 KB。
@@ -955,6 +995,26 @@ mod glass {
                 &corner as *const i32 as *const c_void,
                 4,
             );
+            // Windows 11 22H2+：直接用 DWM 的原生 Acrylic 背板（实时模糊桌面），
+            // 页面侧探测到 glass_native() 后就不再截图。
+            if native_supported() {
+                let backdrop = DWMSBT_TRANSIENTWINDOW;
+                let hr = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    &backdrop as *const i32 as *const c_void,
+                    4,
+                );
+                if hr >= 0 {
+                    NATIVE.store(true, Ordering::SeqCst);
+                    tracing::info!(target: "parable::glass", "native acrylic backdrop enabled");
+                } else {
+                    tracing::warn!(
+                        target: "parable::glass",
+                        "native backdrop refused (hr=0x{hr:08x}), falling back to snapshot glass"
+                    );
+                }
+            }
         }
     }
 
@@ -1007,6 +1067,10 @@ mod glass {
     /// 启动时（窗口还没建）先抓一张整屏当底图：这样窗口屁股底下那块一开始
     /// 就有真实内容，不会出现「自己照自己」的重影。
     pub fn seed() {
+        // 新版系统走原生 Acrylic，不需要预抓整屏底图（省一次全屏 GDI 拷贝与内存）。
+        if native_supported() {
+            return;
+        }
         let mut guard = MAP.lock().unwrap();
         if guard.is_none() {
             *guard = build_map();
@@ -1159,6 +1223,10 @@ mod glass {
     pub fn snapshot_padded(
         w: &tauri::Window,
     ) -> Option<((i32, i32, i32, i32), (i32, i32, i32, i32), String)> {
+        // 原生 Acrylic 已启用：不再抓截图，避免旧路径的静态快照盖住实时背板。
+        if NATIVE.load(Ordering::SeqCst) {
+            return None;
+        }
         let (wx, wy, ww, wh) = window_rect(w)?;
         let padx = (ww as f32 * PAD) as i32;
         let pady = (wh as f32 * PAD) as i32;
@@ -1293,6 +1361,25 @@ mod glass {
 // `window: WebviewWindow`。同窗口挂了子 webview（侧栏 browser）之后，
 // Tauri 的 IPC 会把调用方解析成普通 Webview，取 WebviewWindow 会直接失败
 // （"current webview is not a WebviewWindow"），毛玻璃整层就没了。
+#[cfg(windows)]
+#[tauri::command]
+async fn glass_native(app: tauri::AppHandle) -> bool {
+    // 正常情况下 apply() 在窗口建好后就已经执行完；这里兜一次并发竞态：
+    // 页面脚本若比 apply() 更早问到，补应用一次再返回结果。
+    if !glass::is_native() {
+        if let Some(w) = app.get_webview_window("main") {
+            glass::apply(&w);
+        }
+    }
+    glass::is_native()
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn glass_native() -> bool {
+    false
+}
+
 #[cfg(windows)]
 #[tauri::command]
 async fn glass_pos(app: tauri::AppHandle) -> Option<Vec<i32>> {

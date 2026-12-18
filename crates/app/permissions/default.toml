@@ -4,8 +4,8 @@
 # "Command ... not allowed by ACL"。
 [[permission]]
 identifier = "allow-glass-bg"
-description = "每帧读窗口位置 + 抓窗口后方的桌面快照，用作毛玻璃背板"
-commands.allow = ["glass_pos", "glass_pos_wait", "glass_shot"]
+description = "探测原生毛玻璃背板 + 每帧读窗口位置 + 抓窗口后方的桌面快照（旧系统回退）"
+commands.allow = ["glass_native", "glass_pos", "glass_pos_wait", "glass_shot"]
 
 [[permission]]
 identifier = "allow-browser-pane"

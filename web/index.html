@@ -2799,6 +2799,8 @@ body.glass #bg{background:transparent!important}
 body.glass #modal.open{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
 body.glass #card{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent)}
 body.glass #snav{background:color-mix(in srgb,var(--side) var(--bg-a),transparent)}
+/* 工作区 / Environment 侧栏也是独立面：原本是不透明底色，毛玻璃下按同一档透出桌面 */
+body.glass #r2-ws,body.glass #r2-env{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent)}
 /* 设置页开着时把应用界面藏起来：卡片是半透明的，不藏透出来的就是聊天页。 */
 body.glass.setopen #win{visibility:hidden}
 /* 插件 / 自动化 / 团队是自绘整页（#pg 铺满 --bg）：同样透出来；
@@ -4452,6 +4454,17 @@ function applyBg() {
   root.style.setProperty('--bg-a', a + '%');
   root.style.setProperty('--bg-a-fill',
     'color-mix(in srgb,var(--bg) ' + a + '%,transparent)');
+
+  // Windows 11 原生 Acrylic 背板：DWM 实时模糊窗口后面的桌面，页面不能再铺
+  // 任何不透明背板图（包括用户自定义底图），否则会把原生材料盖住。
+  if (glass && window.__parableGlassNative) {
+    img.style.backgroundImage = '';
+    img.style.opacity = '0';
+    img.style.filter = '';
+    img.style.transform = 'none';
+    root.style.setProperty('--bg-img', 'none');
+    return;
+  }
 
   if (!on) {
     // 纯色模式：清掉图片残留与设置页的底图重绘变量，让设置页也铺纯色。
@@ -23634,18 +23647,26 @@ if (window.__PARABLE_DESKTOP) {
   document.body.classList.add('glass');
   applyBg();
 
-  /* ---- 毛玻璃背板 ----
-     WebView2 的内容走 DirectComposition，DWM 的 Mica/Acrylic 背板会把它整个
-     盖掉（试过 SYSTEMBACKDROP_TYPE 和 SetWindowCompositionAttribute，两种都
-     只剩一片模糊、界面看不见）。所以反过来：原生把「窗口四周多抓一圈的桌面」
-     缩成小图（crates/app 的 glass 模块），这里铺到 #bg-img 上再叠 CSS blur。
+  /* ---- 毛玻璃背板（旧系统回退） ----
+     Windows 11 22H2+ 由原生 DWM 合成 Acrylic（crates/app 的 glass 模块设置
+     DWMWA_SYSTEMBACKDROP_TYPE），实时模糊桌面，页面只要把面降成半透明即可；
+     glass_native 返回 true 时下面这套截图协程会彻底待命，不抓图也不轮询。
 
-     跟手靠的是位移，不是刷新：一条独立协程不停向原生要窗口坐标（微秒级），
-     把上一张图按窗口位移反着平移回去 —— 图案就"钉"在桌面上，跟窗口走。
-     图比窗口四周多抓 28%，平移吃满这个余量、或者隔久了背后画面可能变了，
-     才去后台线程重新抓一张（约十几毫秒，不占主线程）。 */
+     更老的系统（Win10 / Win11 21H2）上 DWM 背板不可靠，仍由原生把「窗口四周
+     多抓一圈的桌面」缩成小图（crates/app 的 glass 模块），这里铺到 #bg-img
+     上再叠 CSS blur。跟手靠的是位移：一条独立协程不停向原生要窗口坐标，
+     把上一张图按窗口位移反着平移回去；图比窗口四周多抓 28%，平移吃满余量
+     或隔久了才去后台线程重抓。 */
   let gShotting = false;
   let gHid = false;              // 主窗隐藏/最小化：彻底停掉采样与抓图
+  let gNative = false;           // 当前系统是否已启用原生 Acrylic 背板
+  let gNativeReady = (async () => {
+    try {
+      gNative = !!(await window.__TAURI_INTERNALS__.invoke('glass_native'));
+    } catch (e) {}
+    window.__parableGlassNative = gNative;
+    if (gNative) { try { applyBg(); } catch (e) {} }
+  })();
   let gKickRes = [];
   function gKick() { const ws = gKickRes; gKickRes = []; ws.forEach(r => { try { r(); } catch (e) {} }); }
   function gIdle() { return new Promise(r => gKickRes.push(r)); }
@@ -23708,7 +23729,7 @@ if (window.__PARABLE_DESKTOP) {
   }
 
   async function gShot() {
-    if (gShotting || gHid || document.hidden || !document.body.classList.contains('glass')) return;
+    if (gShotting || gNative || gHid || document.hidden || !document.body.classList.contains('glass')) return;
     gShotting = true;
     try {
       const r = await window.__TAURI_INTERNALS__.invoke('glass_shot');
@@ -23754,7 +23775,16 @@ if (window.__PARABLE_DESKTOP) {
      "背板跟着动"只有一次 IPC 的延迟。 */
   async function gWatch() {
     let quick = true; // 启动/恢复/开启毛玻璃后第一次立刻取位置，不等长轮询超时
+    await gNativeReady;
     for (;;) {
+      // 原生 Acrylic 在实时合成：截图协程完全待命，零轮询、零抓图。
+      // 若之前走过截图路径，把残留的背板图清掉，交给 body.glass 透出原生材料。
+      if (gNative) {
+        if (gCap || !gCleared) { try { gClear(); } catch (e) {} }
+        await gIdle();
+        quick = true;
+        continue;
+      }
       // 毛玻璃关掉、窗口隐藏/最小化：停在事件等待上，零轮询、零抓图。
       if (!document.body.classList.contains('glass')) {
         gClear();
@@ -23812,6 +23842,7 @@ if (window.__PARABLE_DESKTOP) {
      1ms + 一次提交，和窗口本身同帧；再叠速度外推反而会在停手 / 换向时"回弹"
      一下（看到的就是拖完又瞬移）。 */
   function gDraw() {
+    if (gNative) return; // 原生背板自己会跟窗走，不需要页面搬运快照
     // 设置里关掉了毛玻璃（或本来就跑在浏览器里）：把背板交回 applyBg。
     if (!document.body.classList.contains('glass')) { gClear(); return; }
     gCleared = false;
