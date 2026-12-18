@@ -578,8 +578,9 @@ body.chat #main::after{opacity:1}
 .cp-ctx svg{width:13px;height:13px;flex:none;opacity:.75}
 .cp-empty{padding:4px 0;color:var(--fg2);font-size:12px}
 .dn svg{transform:rotate(180deg)}
-#comp{position:absolute;left:0;right:0;bottom:50%;transform:translateY(50%);padding:0 20px 14px;isolation:isolate;transition:bottom calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1),transform calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
-body.chat #comp{bottom:0;transform:none}
+#comp{position:absolute;left:0;right:0;bottom:0;transform:translateY(calc(-1 * var(--comp-shift,0px)));padding:0 20px 14px;isolation:isolate}
+html.comp-anim #comp{transition:transform calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
+body.chat #comp{transform:none}
 #comp::before{content:"";position:absolute;left:0;right:0;top:-26px;bottom:0;background:linear-gradient(transparent,var(--bg) 26px);opacity:0;transition:opacity calc(.6s * var(--animd));z-index:-1}
 body.chat #comp::before{opacity:1}
 .gr{display:flex;align-items:center;justify-content:center;gap:14px;font:400 40px/1.25 var(--serif);max-height:130px;margin-bottom:28px;overflow:hidden;transition:max-height calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.5s * var(--animd)),margin calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
@@ -14788,10 +14789,38 @@ $('#tp').onclick = e => {
   apply();
   tpRender();
 };
+/* #comp 定位：始终以 bottom:0 为锚，落地页再用像素级 --comp-shift 上移居中。
+   旧写法用 bottom:50% + translateY(50%)，百分比随 #comp 实时高度变化，
+   落地页内容收起/展开（输入多行、问答面板）时会连同 0.8s 过渡一起抖动。 */
+const compEl = $('#comp');
+let compLandH = 0, compAnimating = false, compAnimT = 0, compWasChat = document.body.classList.contains('chat');
+function syncCompShift(measureLanding) {
+  if (measureLanding && !document.body.classList.contains('chat')) compLandH = compEl.offsetHeight;
+  if (!compLandH) compLandH = compEl.offsetHeight;
+  const mainH = compEl.parentElement ? compEl.parentElement.clientHeight : innerHeight;
+  compEl.style.setProperty('--comp-shift', Math.max(0, (mainH - compLandH) / 2) + 'px');
+}
+syncCompShift(true);
+addEventListener('resize', () => syncCompShift(!document.body.classList.contains('chat')));
+new MutationObserver(() => {
+  const chatNow = document.body.classList.contains('chat');
+  if (chatNow === compWasChat) return;
+  compWasChat = chatNow;
+  compAnimating = true;
+  document.documentElement.classList.add('comp-anim');
+  clearTimeout(compAnimT);
+  const animd = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--animd')) || 0;
+  compAnimT = setTimeout(() => {
+    compAnimating = false;
+    document.documentElement.classList.remove('comp-anim');
+    syncCompShift(true);
+  }, Math.max(60, 820 * (animd > 0 ? animd : 0)));
+}).observe(document.body, {attributes: true, attributeFilter: ['class']});
 new ResizeObserver(() => {
-  document.documentElement.style.setProperty('--ch', $('#comp').offsetHeight + 'px');
+  document.documentElement.style.setProperty('--ch', compEl.offsetHeight + 'px');
+  if (!compAnimating && !document.body.classList.contains('chat')) syncCompShift(true);
   follow();
-}).observe($('#comp'));
+}).observe(compEl);
 
 let MODELS = [];
 function modelOk() {

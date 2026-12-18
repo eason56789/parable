@@ -407,6 +407,27 @@ fn retry_after_ms(resp: &reqwest::Response) -> Option<std::time::Duration> {
     Some(std::time::Duration::from_millis(v.saturating_mul(1000)))
 }
 
+/// 合并 Anthropic SSE 的 usage 字段。官方 message_start 给输入/缓存量、
+/// message_delta 给最终输出量；但部分兼容中转只在 message_delta 里补发全部
+/// usage。逐字段取最大值：缺字段或占位 0 不会覆盖已收到的有效值。
+fn merge_usage(usage: &mut Usage, u: &Value) {
+    let field = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    usage.input_tokens = usage.input_tokens.max(field("input_tokens"));
+    usage.output_tokens = usage.output_tokens.max(field("output_tokens"));
+    usage.cache_read_input_tokens = usage
+        .cache_read_input_tokens
+        .max(field("cache_read_input_tokens"));
+    let mut cache_creation = field("cache_creation_input_tokens");
+    if let Some(nested) = u.get("cache_creation").and_then(|x| x.as_object()) {
+        let sum: u64 = nested
+            .values()
+            .filter_map(|x| x.as_u64())
+            .fold(0u64, |a, b| a.saturating_add(b));
+        cache_creation = cache_creation.max(sum);
+    }
+    usage.cache_creation_input_tokens = usage.cache_creation_input_tokens.max(cache_creation);
+}
+
 fn stream_chunks<S>(byte_stream: S) -> impl Stream<Item = Result<StreamChunk, HarnessError>> + Send
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static,
@@ -447,12 +468,7 @@ where
                     match ev {
                         "message_start" => {
                             if let Some(u) = v.pointer("/message/usage") {
-                                usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0);
-                                usage.output_tokens = u["output_tokens"].as_u64().unwrap_or(0);
-                                usage.cache_read_input_tokens =
-                                    u["cache_read_input_tokens"].as_u64().unwrap_or(0);
-                                usage.cache_creation_input_tokens =
-                                    u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                                merge_usage(&mut usage, u);
                             }
                         }
                         "content_block_start" => {
@@ -555,10 +571,12 @@ where
                             }
                         }
                         "message_delta" => {
+                            // Anthropic 官方把最终 output_tokens 放在 message_delta；
+                            // 部分兼容中转（如本地 Anthropic 网关）还会在
+                            // message_delta.usage 里补发 input_tokens / cache 用量。
+                            // 逐字段合并，避免把 message_start 里已有的非零值覆盖成 0。
                             if let Some(u) = v.get("usage") {
-                                if let Some(o) = u["output_tokens"].as_u64() {
-                                    usage.output_tokens = o;
-                                }
+                                merge_usage(&mut usage, u);
                             }
                             // stop_reason 透传给上层(end_turn / max_tokens / tool_use …)
                             if let Some(sr) = v.pointer("/delta/stop_reason").and_then(|x| x.as_str()) {
@@ -713,6 +731,55 @@ mod tests {
         let body = build_body(&mk(Some(16384), Some(0.3), 1), true);
         assert_eq!(body["max_tokens"], json!(16384));
         assert!(body.get("temperature").is_none());
+    }
+
+    /// 部分 Anthropic 兼容中转把 input_tokens / cache 用量放在 message_delta
+    /// 而不是 message_start；两边都要合并，且不能被 0 覆盖。
+    #[tokio::test]
+    async fn stream_merges_usage_from_message_start_and_delta() {
+        let payload = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":23,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":456,\"output_tokens\":9}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+        let s = stream_chunks(futures::stream::iter(vec![
+            Ok::<Bytes, reqwest::Error>(Bytes::from_static(payload.as_bytes())),
+        ]));
+        futures::pin_mut!(s);
+        let mut done = None;
+        while let Some(item) = s.next().await {
+            if let Ok(StreamChunk::Done { usage, .. }) = item {
+                done = Some(usage);
+            }
+        }
+        let usage = done.expect("stream must finish with Done");
+        assert_eq!(usage.input_tokens, 23);
+        assert_eq!(usage.cache_read_input_tokens, 456);
+        assert_eq!(usage.output_tokens, 9);
+        assert_eq!(usage.cache_creation_input_tokens, 0);
+    }
+
+    #[test]
+    fn usage_merge_preserves_start_values_when_delta_has_zero() {
+        let mut usage = Usage {
+            input_tokens: 100,
+            output_tokens: 1,
+            cache_read_input_tokens: 900,
+            cache_creation_input_tokens: 20,
+        };
+        merge_usage(
+            &mut usage,
+            &json!({"input_tokens": 0, "output_tokens": 50, "cache_read_input_tokens": 0}),
+        );
+        assert_eq!(usage.input_tokens, 100);
+        assert_eq!(usage.output_tokens, 50);
+        assert_eq!(usage.cache_read_input_tokens, 900);
+        assert_eq!(usage.cache_creation_input_tokens, 20);
     }
 
     /// 折叠后空内容的 assistant 消息整条跳过：真实 API 会把空 text 块判 400，
