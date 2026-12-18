@@ -304,7 +304,8 @@ pub(crate) async fn session_messages(
             }
         })
         .collect::<Vec<_>>();
-    Json(json!({"messages": stored, "neutral": msgs})).into_response()
+    let turn_stats = state.store.turn_stats(&id).await;
+    Json(json!({"messages": stored, "neutral": msgs, "turnStats": turn_stats})).into_response()
 }
 
 pub(crate) async fn compact_session(

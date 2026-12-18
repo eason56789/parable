@@ -538,6 +538,38 @@ body.chat #main::after{opacity:1}
 @keyframes wkspin{to{transform:rotate(360deg)}}
 .acts{display:flex;gap:2px;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity calc(.5s * var(--animd)),transform calc(.5s * var(--animd))}
 .acts.show{opacity:1;transform:none;pointer-events:auto}.acts .ib{width:28px;height:28px}.acts .ib svg{width:16px;height:16px}
+/* 每条助手消息下方的金额按钮与悬浮用量面板（按钮上方弹出） */
+.costwrap{position:relative;display:inline-flex;align-items:center}
+.costpop{position:absolute;left:0;top:0;width:336px;max-width:min(336px,calc(100vw - 32px));
+  padding:16px;border-radius:16px;background:var(--bg);border:.5px solid var(--line);box-shadow:var(--shadow-pop);
+  color:var(--fg);font:12.5px/1.5 var(--sans);text-align:left;white-space:normal;z-index:calc(var(--z-pop) + 1);
+  opacity:0;visibility:hidden;transform:translateY(6px);pointer-events:none;cursor:default;
+  transition:opacity calc(.16s * var(--animd)),transform calc(.16s * var(--animd)),visibility calc(.16s * var(--animd))}
+.costwrap:hover .costpop,.costwrap:focus-within .costpop,.costwrap.open .costpop{opacity:1;visibility:visible;transform:none;pointer-events:auto}
+.costpop::after{content:"";position:absolute;left:0;right:0;top:100%;height:10px}
+.costpop.below::after{top:auto;bottom:100%}
+.cp-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.cp-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:var(--fg);white-space:nowrap}
+.cp-title svg{width:15px;height:15px;flex:none}
+.cp-amt{font-weight:600;font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap}
+.cp-amt.cp-amt-sm{font-size:15px;line-height:1.5;font-weight:600;color:var(--fg)}
+.cp-sub{margin-top:7px;font-size:11.5px;color:var(--fg2);overflow-wrap:anywhere}
+.cp-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.cp-metric{padding:7px 9px;border-radius:9px;background:var(--hov);min-width:0}
+.cp-metric span{display:block;font-size:10.5px;color:var(--fg2)}
+.cp-metric b{display:block;margin-top:2px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-card{margin-top:12px;padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--fg) 4%,var(--bg));border:.5px solid var(--line)}
+.cp-grp{display:grid;grid-template-columns:76px 1fr;gap:8px;padding:11px 0;border-top:.5px solid var(--line)}
+.cp-grp:first-child{border-top:0}
+.cp-label{font-weight:600;color:var(--fg);font-size:12.5px;line-height:1.4}
+.cp-label small{display:block;font-weight:400;font-size:11px;color:var(--fg2);margin-top:2px;white-space:nowrap}
+.cp-rows{display:grid;grid-template-columns:34px 1fr;row-gap:5px;align-items:center;min-width:0}
+.cp-row{display:contents}
+.cp-k{font-size:11px;color:var(--fg2);white-space:nowrap}
+.cp-v{text-align:right;color:var(--fg);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-ctx{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;font-size:11.5px;color:var(--fg2);text-align:center}
+.cp-ctx svg{width:13px;height:13px;flex:none;opacity:.75}
+.cp-empty{padding:4px 0;color:var(--fg2);font-size:12px}
 .dn svg{transform:rotate(180deg)}
 #comp{position:absolute;left:0;right:0;bottom:50%;transform:translateY(50%);padding:0 20px 14px;isolation:isolate;transition:bottom calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1),transform calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 body.chat #comp{bottom:0;transform:none}
@@ -3289,6 +3321,7 @@ const IC = {
   clock:'<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2 2"/>',
   plug:'<path d="M7.5 3v3.5M12.5 3v3.5"/><path d="M5 6.5h10V10a5 5 0 01-10 0z"/><path d="M10 15v2.5"/>',
   db:'<ellipse cx="10" cy="6" rx="6" ry="2.5"/><path d="M4 6v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6"/><path d="M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/>',
+  coin:'<circle cx="10" cy="10" r="7"/><path d="M7.4 6.4L10 9.6l2.6-3.2M10 9.6v4.6M7.8 10.6h4.4M7.8 12.3h4.4"/>',
   circle:'<circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.5" fill="currentColor" stroke="none"/>',
   terminal:'<rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 9l2 2-2 2M10 13h4"/>',
   globe:'<circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2 2.2 2 11.8 0 14M10 3c-2 2.2-2 11.8 0 14"/>',
@@ -7211,6 +7244,197 @@ function uMsg(q, idx, atts) {
   return d;
 }
 
+/* ---- 每条消息的本轮用量/DeepSeek 费用弹层 ----
+ * DeepSeek 官方价格（2026-12 查询）按百万 tokens、元：
+ *   deepseek-flash:   空闲 命中 0.02 / 未命中 1   / 输出 4
+ *                     高峰 命中 0.04 / 未命中 2   / 输出 8
+ *   deepseek-v4-pro:  空闲 命中 0.15 / 未命中 4.5 / 输出 13.5
+ *                     高峰 命中 0.30 / 未命中 9   / 输出 27
+ * 高峰时段为北京时间工作日 9:00-12:00、14:00-18:00；周末及法定节假日按空闲时段。
+ */
+const DEEPSEEK_PRICES = {
+  flash: { off: { hit: 0.02, miss: 1, out: 4 }, peak: { hit: 0.04, miss: 2, out: 8 } },
+  pro: { off: { hit: 0.15, miss: 4.5, out: 13.5 }, peak: { hit: 0.30, miss: 9, out: 27 } }
+};
+const DEEPSEEK_OFF_DAYS_2026 = (() => {
+  const set = new Set();
+  const ranges = [
+    ['2026-01-01', '2026-01-03'], ['2026-02-15', '2026-02-23'],
+    ['2026-04-04', '2026-04-06'], ['2026-05-01', '2026-05-05'],
+    ['2026-06-19', '2026-06-21'], ['2026-09-25', '2026-09-27'],
+    ['2026-10-01', '2026-10-07']
+  ];
+  for (const [a, b] of ranges) {
+    const end = Date.parse(b + 'T00:00:00Z');
+    for (let t = Date.parse(a + 'T00:00:00Z'); t <= end; t += 86400000) {
+      set.add(new Date(t).toISOString().slice(0, 10));
+    }
+  }
+  return set;
+})();
+const DEEPSEEK_MAKEUP_DAYS_2026 = new Set([
+  '2026-01-04', '2026-02-14', '2026-02-28', '2026-05-09', '2026-09-20', '2026-10-10'
+]);
+function deepseekPeakHour(tsMs) {
+  const ts = Number(tsMs) || Date.now();
+  const d = new Date(ts + 8 * 3600 * 1000);
+  const key = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  const dow = d.getUTCDay();
+  let workday = dow >= 1 && dow <= 5;
+  if (DEEPSEEK_OFF_DAYS_2026.has(key)) workday = false;
+  if (DEEPSEEK_MAKEUP_DAYS_2026.has(key)) workday = true;
+  if (!workday) return false;
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return (mins >= 9 * 60 && mins < 12 * 60) || (mins >= 14 * 60 && mins < 18 * 60);
+}
+function deepseekPricingFor(stats) {
+  const model = String(stats.model || '').toLowerCase();
+  const family = /(^|[^a-z])pro([^a-z]|$)/.test(model) ? 'pro' : 'flash';
+  const peak = deepseekPeakHour(stats.ts);
+  return {
+    family, peak,
+    prices: DEEPSEEK_PRICES[family][peak ? 'peak' : 'off'],
+    tierLabel: peak ? (S.lang === 'zh' ? '高峰时段' : 'peak hours') : (S.lang === 'zh' ? '空闲时段' : 'off-peak')
+  };
+}
+function fmtTok(n) { return (Number(n) || 0).toLocaleString('en-US'); }
+function fmtYuan(v) {
+  v = Number(v) || 0;
+  if (!(v > 0)) return '0 元';
+  if (v < 0.0000005) return '<0.000001 元';
+  return v.toFixed(6).replace(/\.?0+$/, '') + ' 元';
+}
+function costPopoverEmpty() {
+  const z = S.lang === 'zh';
+  return '<div class="cp-empty">' + esc(z ? '本轮暂无统计' : 'No usage recorded for this turn') + '</div>';
+}
+function costPopoverHtml(stats) {
+  if (!stats) return costPopoverEmpty();
+  const z = S.lang === 'zh';
+  const ds = !!stats.deepseekProvider;
+  const model = String(stats.model || '').trim() || '—';
+  const miss = Number(stats.inputTokens) || 0;
+  const hit = Number(stats.cacheRead) || 0;
+  const out = Number(stats.outputTokens) || 0;
+  const cw = Number(stats.cacheWrite) || 0;
+  const totalTok = miss + hit + out + cw;
+  const tpsTx = Number(stats.tps) > 0 ? Number(stats.tps).toFixed(1) + ' tok/s' : '—';
+  const ttftTx = Number(stats.ttftMs) > 0 ? fmtMs(stats.ttftMs) : '—';
+  const unitPrice = p => String(p) + (z ? ' 元 / 百万 tokens' : ' CNY / 1M tokens');
+  const row = (k, v) => '<div class="cp-row"><span class="cp-k">' + esc(k) + '</span><span class="cp-v">' + esc(v) + '</span></div>';
+  const grp = (label, sub, rows) => '<div class="cp-grp"><div class="cp-label">' + esc(label) +
+    (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div><div class="cp-rows">' + rows + '</div></div>';
+  let cost = 0, pr = null, dp = null;
+  if (ds) {
+    dp = deepseekPricingFor(stats);
+    pr = dp.prices;
+    cost = miss / 1e6 * pr.miss + hit / 1e6 * pr.hit + out / 1e6 * pr.out + cw / 1e6 * pr.miss;
+  }
+  let h = '<div class="cp-hd"><div class="cp-title">' + ic('coin') + esc(z ? '本轮消耗额度' : 'Turn cost') + '</div>';
+  h += ds
+    ? '<div class="cp-amt">' + esc(fmtYuan(cost)) + '</div>'
+    : '<div class="cp-amt cp-amt-sm">' + esc(fmtTok(totalTok) + ' tokens') + '</div>';
+  h += '</div>';
+  const sub = (z ? '模型 ' : 'Model ') + model;
+  h += '<div class="cp-sub">' + esc(ds ? sub + (z ? ' · 按「' + dp.tierLabel + '」价格计算' : ' · billed at ' + dp.tierLabel + ' rates') : sub) + '</div>';
+  h += '<div class="cp-metrics">' +
+    '<div class="cp-metric"><span>' + esc(z ? '输出速度' : 'Output speed') + '</span><b>' + esc(tpsTx) + '</b></div>' +
+    '<div class="cp-metric"><span>' + esc(z ? '首字时长' : 'First token') + '</span><b>' + esc(ttftTx) + '</b></div>' +
+    '</div>';
+  let groups = '';
+  if (ds) {
+    groups += grp(z ? '输入' : 'Input', z ? '缓存未命中' : 'Cache miss',
+      row(z ? '单价' : 'Unit price', unitPrice(pr.miss)) +
+      row(z ? '用量' : 'Usage', fmtTok(miss) + ' tokens') +
+      row(z ? '金额' : 'Cost', fmtYuan(miss / 1e6 * pr.miss)));
+    if (hit > 0) {
+      groups += grp(z ? '输入' : 'Input', z ? '缓存命中' : 'Cache hit',
+        row(z ? '单价' : 'Unit price', unitPrice(pr.hit)) +
+        row(z ? '用量' : 'Usage', fmtTok(hit) + ' tokens') +
+        row(z ? '金额' : 'Cost', fmtYuan(hit / 1e6 * pr.hit)));
+    }
+    if (cw > 0) {
+      groups += grp(z ? '输入' : 'Input', z ? '缓存写入' : 'Cache write',
+        row(z ? '单价' : 'Unit price', unitPrice(pr.miss)) +
+        row(z ? '用量' : 'Usage', fmtTok(cw) + ' tokens') +
+        row(z ? '金额' : 'Cost', fmtYuan(cw / 1e6 * pr.miss)));
+    }
+    groups += grp(z ? '输出' : 'Output', '',
+      row(z ? '单价' : 'Unit price', unitPrice(pr.out)) +
+      row(z ? '用量' : 'Usage', fmtTok(out) + ' tokens') +
+      row(z ? '金额' : 'Cost', fmtYuan(out / 1e6 * pr.out)));
+  } else {
+    groups += grp(z ? '输入' : 'Input', z ? '缓存未命中' : 'Cache miss',
+      row(z ? '用量' : 'Usage', fmtTok(miss) + ' tokens'));
+    if (hit > 0) {
+      groups += grp(z ? '输入' : 'Input', z ? '缓存命中' : 'Cache hit',
+        row(z ? '用量' : 'Usage', fmtTok(hit) + ' tokens'));
+    }
+    if (cw > 0) {
+      groups += grp(z ? '输入' : 'Input', z ? '缓存写入' : 'Cache write',
+        row(z ? '用量' : 'Usage', fmtTok(cw) + ' tokens'));
+    }
+    groups += grp(z ? '输出' : 'Output', '',
+      row(z ? '用量' : 'Usage', fmtTok(out) + ' tokens'));
+  }
+  h += '<div class="cp-card">' + groups + '</div>';
+  const limit = Number(stats.contextLimit) || 0;
+  if (limit > 0) {
+    const pct = Math.min(100, Math.round((Number(stats.contextUsed) || 0) / limit * 100));
+    h += '<div class="cp-ctx">' + ic('circle') + '<span>' +
+      esc((z ? '截至本轮，对话长度已用 ' : 'Context used up to this turn: ') + pct + '%') + '</span></div>';
+  }
+  return h;
+}
+function attachTurnStats(a, stats) {
+  if (!a || !stats) return;
+  a._turnStats = stats;
+  const wrap = a.querySelector('.costwrap');
+  if (!wrap) return;
+  const pop = wrap.querySelector('.costpop');
+  if (pop) pop.innerHTML = costPopoverHtml(stats);
+  const btn = wrap.querySelector('.costbtn');
+  if (btn) btn.title = S.lang === 'zh' ? (stats.deepseekProvider ? '本轮消耗' : '本轮用量') : 'Turn usage';
+}
+/** 浮层按按钮位置注入相对坐标（.costwrap 为定位容器）：优先放按钮上方；
+ *  上方被滚动容器或视口裁掉时翻到下方，并夹在聊天区左右边界内。
+ *  不能改成 fixed——.msg 的入场动画 fill-mode: both 会留下 transform/filter，
+ *  成为 fixed 的包含块，坐标会错位。 */
+function positionCostPop(wrap) {
+  const pop = wrap && wrap.querySelector('.costpop');
+  const btn = wrap && wrap.querySelector('.costbtn');
+  if (!pop || !btn) return;
+  const wr = wrap.getBoundingClientRect();
+  const r = btn.getBoundingClientRect();
+  const cr = (typeof chat !== 'undefined' && chat && chat.getBoundingClientRect)
+    ? chat.getBoundingClientRect() : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const gap = 8;
+  const pw = pop.offsetWidth || 336;
+  const ph = pop.offsetHeight || 0;
+  const minL = Math.max(8, cr.left + 4);
+  const maxR = Math.min(vw - 8, cr.right - 4);
+  const minT = Math.max(8, cr.top + 4);
+  const maxB = Math.min(vh - 8, cr.bottom - 4);
+  const leftV = Math.max(minL, Math.min(r.left - 10, maxR - pw));
+  let above = true;
+  let topV = r.top - ph - gap;
+  if (topV < minT) {
+    const bt = r.bottom + gap;
+    if (bt + ph <= maxB) { above = false; topV = bt; }
+    else topV = Math.max(minT, Math.min(topV, maxB - ph));
+  }
+  pop.classList.toggle('below', !above);
+  pop.style.left = (leftV - wr.left) + 'px';
+  pop.style.top = (topV - wr.top) + 'px';
+}
+document.addEventListener('scroll', () => {
+  document.querySelectorAll('.costwrap.open').forEach(positionCostPop);
+}, true);
+window.addEventListener('resize', () => {
+  document.querySelectorAll('.costwrap.open').forEach(positionCostPop);
+});
+
 function aMsg(idx, spin, ts) {
   const d = document.createElement('div');
   d.className = 'a msg';
@@ -7219,6 +7443,7 @@ function aMsg(idx, spin, ts) {
   // stream, so they land next to the tool call they actually preceded.
   // 顶部状态行：运行中「工作中 x 秒」（钉在最上方、不收起），完成后变
   // 「已工作 x 秒」开合头，点击折叠过程、只留最后一条消息（ZCode 式）。
+  const costTip = S.lang === 'zh' ? '本轮用量' : 'Turn usage';
   d.innerHTML =
     '<div class="wktop' + (spin ? ' on' : '') + '">' +
       '<span class="wkd"></span><span class="wkx"></span>' +
@@ -7228,6 +7453,8 @@ function aMsg(idx, spin, ts) {
     '<div class="arow">' +
     '<div class="acts">' +
     '<button class="ib" data-a="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
+    '<span class="costwrap"><button class="ib costbtn" type="button" title="' + esc(costTip) + '" aria-label="' + esc(costTip) + '">' + ic('coin') + '</button>' +
+    '<div class="costpop" role="tooltip">' + costPopoverEmpty() + '</div></span>' +
     '<button class="ib" data-a="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
     '<button class="ib" data-a="edit" title="' + t('editmsg') + '">' + ic('edit') + '</button>' +
     '<button class="ib danger" data-a="del" title="' + t('delmsg') + '">' + ic('trash') + '</button>' +
@@ -7235,6 +7462,11 @@ function aMsg(idx, spin, ts) {
     '<span class="ts' + (spin ? ' hide' : '') + '">' + esc(fmtWhen(ts)) + '</span>' +
     '</div>';
   bindWkTop(d);
+  const cw = d.querySelector('.costwrap');
+  if (cw) {
+    cw.addEventListener('mouseenter', () => positionCostPop(cw));
+    cw.addEventListener('focusin', () => positionCostPop(cw));
+  }
   feed.append(d);
   return d;
 }
@@ -10013,6 +10245,7 @@ function dispatch(ev) {
       hideRetryLine(); // 重连中被打断/重试耗尽：状态行随之撤除
       if (curA) {
         stopSpin(curA, ev.ms);
+        if (ev.turnStats) attachTurnStats(curA, ev.turnStats);
         setActs(curA, true);
         // 过程不再挪动 DOM（工具运行组就地折叠，由 MutationObserver 统一收拢）；
         // reconcileTail 会把正文删掉重追加，只在「顺序本来就等价」时才做。
@@ -10199,6 +10432,12 @@ $('#sbar').addEventListener('click', e => {
   const isActive = btn.classList.contains('active');
   document.querySelectorAll('.sbtn').forEach(b => b.classList.remove('active'));
   if (!isActive) btn.classList.add('active');
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.costwrap')) document.querySelectorAll('.costwrap.open').forEach(x => x.classList.remove('open'));
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.querySelectorAll('.costwrap.open').forEach(x => x.classList.remove('open'));
 });
 document.addEventListener('click', e => {
   if (!e.target.closest('#sbar')) {
@@ -10805,6 +11044,16 @@ ta.addEventListener('keydown', e => {
 sd.onclick = () => send();
 
 feed.addEventListener('click', e => {
+  // ---- 消息操作条：金额按钮（点击在触屏上切换弹层，桌面仍以 hover 为主）----
+  const cbtn = e.target.closest('.costbtn');
+  if (cbtn) {
+    e.preventDefault();
+    const w = cbtn.closest('.costwrap');
+    const on = w && w.classList.contains('open');
+    document.querySelectorAll('.costwrap.open').forEach(x => x.classList.remove('open'));
+    if (w && !on) { w.classList.add('open'); positionCostPop(w); }
+    return;
+  }
   // ---- 用户消息 ----
   const ur = e.target.closest('[data-ur]');
   if (ur) { regenUser(ur.closest('.u')); return; }
@@ -12856,6 +13105,7 @@ async function openSession(id, focusMsg) {
     if (el) el.classList.add('on');
 
     const msgs = res.messages || [];
+    const turnStats = res.turnStats || {};
     // 轮末改动摘要条：预取本会话的检查点（只留有实际改动的回合），
     // 按消息上的 turn 字段精确挂载；旧数据没有 turn 字段，回放时按
     // 每个气泡消费的消息时间范围兜底定位。
@@ -12912,6 +13162,9 @@ async function openSession(id, focusMsg) {
       // 要确认 DONE_TURNS 里那一轮确实属于这个气泡（历史里更早的轮次
       // 本来就是终态，不能被误改成"刚跑完"）。
       if (aTurns.length) a.dataset.turns = aTurns.join(',');
+      // 每条助手气泡挂载自己那一轮的模型/速度/首字/token/费用统计。
+      const st = [...aTurns].reverse().map(x => turnStats[x]).find(Boolean);
+      if (st) attachTurnStats(a, st);
       // 操作条交给末尾的 restamp()：拿到存储下标才显示，避免灰色不可点。
       setActs(a, true);
       a = null; ab = null; aHasTool = false;
@@ -12994,8 +13247,6 @@ async function openSession(id, focusMsg) {
         continue;
       }
 
-      // 助手消息：收集 turn id（新数据）与时间范围（旧数据兜底）
-      if (m.turn) aTurns.push(m.turn);
       aTsMin = Math.min(aTsMin, m.created_at || aTs);
       aTsMax = Math.max(aTsMax, m.created_at || aTs);
       for (const p of parts) {
@@ -13038,6 +13289,9 @@ async function openSession(id, focusMsg) {
           renderBlocks(ensureA(), p.text || '');
         }
       }
+      // 先让 parts 创建好气泡，再把 turn id 记到当前气泡上；ensureA() 新建气泡时
+      // 会清空 aTurns，放在它之前收集会被清掉（统计和变更摘要条都挂不上）。
+      if (m.turn) aTurns.push(m.turn);
     }
     closeA();
     // 收尾折叠（ZCode 式）：已完成的轮次盖「已工作 x 秒」开合头并把过程

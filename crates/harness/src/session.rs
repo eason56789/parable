@@ -141,6 +141,52 @@ pub struct Session {
     /// Lives and dies with the session; children reach it through their root.
     #[serde(default)]
     pub team: Option<crate::team::TeamState>,
+    /// Per-turn model/usage snapshots keyed by turn id, used by the message
+    /// cost popover (model name, speed, TTFT, token breakdown, cost).
+    #[serde(default)]
+    pub turn_stats: std::collections::BTreeMap<String, TurnStats>,
+}
+
+/// Per-turn usage snapshot persisted alongside the session so every assistant
+/// bubble can show its own model, speed, TTFT and token/cost breakdown after a
+/// reload. Old sessions simply default to an empty map.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnStats {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub provider_id: String,
+    #[serde(default)]
+    pub provider_name: String,
+    /// Snapshot of whether this turn's provider is DeepSeek (by provider id,
+    /// name or api.deepseek.com base URL) — not guessed in the browser.
+    #[serde(default)]
+    pub deepseek_provider: bool,
+    #[serde(default)]
+    pub ts: u64,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read: u64,
+    #[serde(default)]
+    pub cache_write: u64,
+    #[serde(default)]
+    pub tps: f64,
+    #[serde(default)]
+    pub ttft_ms: u64,
+    #[serde(default)]
+    pub wall_ms: u64,
+    #[serde(default)]
+    pub model_ms: u64,
+    #[serde(default)]
+    pub tool_ms: u64,
+    #[serde(default)]
+    pub context_used: u64,
+    #[serde(default)]
+    pub context_limit: u64,
 }
 
 /// A persistent objective, per dsh/zcode: one goal per session, a small state
@@ -383,6 +429,7 @@ impl SessionStore {
             usage: UsageTotals::default(),
             goal: None,
             team: None,
+            turn_stats: Default::default(),
         };
         if let Err(e) = self.persist(&s).await {
             tracing::error!("session {}: persist failed: {e}", s.meta.id);
@@ -398,6 +445,7 @@ impl SessionStore {
         let mut s = self.create(workspace, title).await;
         let hist = from.messages.len();
         s.messages = from.messages.clone();
+        s.turn_stats = from.turn_stats.clone();
         s.meta.model = from.meta.model.clone();
         s.meta.permission_mode = from.meta.permission_mode.clone();
         s.meta.thinking_level = from.meta.thinking_level;
@@ -940,6 +988,7 @@ impl SessionStore {
         wall_ms: u64,
         ctx_used: u64,
         telemetry: &SessionTelemetry,
+        turn_stats: Option<(&str, &TurnStats)>,
     ) {
         // cache 未命中先回源磁盘（照 update_meta 的兜底模式）。
         if !self.cache.lock().await.contains_key(id) {
@@ -968,6 +1017,11 @@ impl SessionStore {
             s.usage.ttft_ms = s.usage.ttft_ms.max(telemetry.ttft_ms);
             s.usage.model_ms = s.usage.model_ms.max(telemetry.model_ms);
             s.usage.tool_ms = s.usage.tool_ms.max(telemetry.tool_ms);
+            if let Some((turn_id, stats)) = turn_stats {
+                if !turn_id.is_empty() {
+                    s.turn_stats.insert(turn_id.to_string(), stats.clone());
+                }
+            }
             // 持锁落盘（返回 () 无法上抛，失败仍记日志；内存侧已累计，
             // 下一次成功写会把补上后的总量一并落盘）。
             let snapshot = s.clone();
@@ -992,6 +1046,10 @@ impl SessionStore {
 
     pub async fn messages(&self, id: &str) -> Vec<StoredMessage> {
         self.load(id).await.map(|s| s.messages).unwrap_or_default()
+    }
+
+    pub async fn turn_stats(&self, id: &str) -> std::collections::BTreeMap<String, TurnStats> {
+        self.load(id).await.map(|s| s.turn_stats).unwrap_or_default()
     }
 
     /// Replace the text of the message at `idx`, or of the whole group
@@ -1773,7 +1831,7 @@ mod tests {
             ctx_tools: 50,
             ctx_messages: 200,
         };
-        store.add_usage(&s.meta.id, &u, 1, 2, 1500, 350, &tel).await;
+        store.add_usage(&s.meta.id, &u, 1, 2, 1500, 350, &tel, None).await;
         // 换一个 store 从磁盘重新读取，确认遥测字段真的落了盘。
         let reloaded = SessionStore::new().load(&s.meta.id).await.expect("session on disk");
         assert_eq!(reloaded.usage.input_tokens, 10);
@@ -1795,6 +1853,61 @@ mod tests {
         assert_eq!(old.tps, 0.0);
         assert_eq!(old.model_ms, 0);
         assert_eq!(old.ctx_system, 0);
+    }
+
+    #[tokio::test]
+    async fn add_usage_persists_per_turn_stats_map() {
+        use crate::token::Usage;
+        let _home = TestHome::new("turn-stats-persist");
+        let store = SessionStore::new();
+        let s = store.create(".", "turn-stats").await;
+        let stats = TurnStats {
+            model: "deepseek-flash".into(),
+            provider_id: "p123".into(),
+            provider_name: "deepseek".into(),
+            deepseek_provider: true,
+            ts: 1_700_000_000_000,
+            input_tokens: 1041,
+            output_tokens: 4101,
+            cache_read: 0,
+            cache_write: 0,
+            tps: 37.5,
+            ttft_ms: 900,
+            wall_ms: 5000,
+            model_ms: 4200,
+            tool_ms: 800,
+            context_used: 5142,
+            context_limit: 128000,
+        };
+        store
+            .add_usage(
+                &s.meta.id,
+                &Usage::default(),
+                1,
+                0,
+                5000,
+                5142,
+                &SessionTelemetry::default(),
+                Some(("turn_abc", &stats)),
+            )
+            .await;
+        let reloaded = SessionStore::new().load(&s.meta.id).await.expect("session on disk");
+        let back = reloaded.turn_stats.get("turn_abc").expect("turn stats persisted");
+        assert_eq!(back.model, "deepseek-flash");
+        assert!(back.deepseek_provider);
+        assert_eq!(back.input_tokens, 1041);
+        assert_eq!(back.output_tokens, 4101);
+        assert_eq!(back.ttft_ms, 900);
+        assert!((back.tps - 37.5).abs() < 1e-9);
+        assert_eq!(back.context_limit, 128000);
+        let json = serde_json::to_value(&stats).unwrap();
+        assert_eq!(json["deepseekProvider"], serde_json::json!(true));
+        assert_eq!(json["outputTokens"], serde_json::json!(4101));
+        // 旧会话文件没有 turn_stats 字段时仍可反序列化。
+        let mut old_json = serde_json::to_value(&reloaded).unwrap();
+        old_json.as_object_mut().unwrap().remove("turn_stats");
+        let old: Session = serde_json::from_value(old_json).unwrap();
+        assert!(old.turn_stats.is_empty());
     }
 
     /// 回归断言：在隔离 home 下建会话，真实 `~/.parable/sessions` 的文件集合必须不变。
@@ -1851,6 +1964,7 @@ mod tests {
             usage: UsageTotals::default(),
             goal: None,
             team: None,
+            turn_stats: Default::default(),
         };
         store.insert_full(s.clone()).await.expect("first insert ok");
         let back = store.load("s_import1").await.expect("reload");
@@ -1869,6 +1983,7 @@ mod tests {
             usage: UsageTotals::default(),
             goal: None,
             team: None,
+            turn_stats: Default::default(),
         };
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
@@ -1980,6 +2095,7 @@ mod tests {
             usage: UsageTotals::default(),
             goal: None,
             team: None,
+            turn_stats: Default::default(),
         };
         assert!(store.insert_full(evil.clone()).await.is_err());
         evil.meta.id = "s_import_ok".into();
@@ -2178,6 +2294,7 @@ mod tests {
             usage: UsageTotals::default(),
             goal: None,
             team: Some(team),
+            turn_stats: Default::default(),
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Session = serde_json::from_str(&json).expect("deserialize");
@@ -2311,6 +2428,7 @@ mod tests {
                 usage: UsageTotals::default(),
                 goal: None,
                 team: None,
+                turn_stats: Default::default(),
             })
             .await
             .expect("seed messages");

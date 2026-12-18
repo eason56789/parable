@@ -1957,7 +1957,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 // 还没有解析出具体模型，model 留空。
                 self.finalize_turn(
                     session_id, turn_id, t_start, &Usage::default(), 0, "error",
-                    ctx_limit, 0, 0, 0, 0, 0, "", &Default::default(),
+                    ctx_limit, 0, 0, 0, 0, 0, "", "", "", false, &Default::default(),
                 )
                 .await;
                 return Err(e);
@@ -3082,7 +3082,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             model_ms,
             tool_ms,
             ttft_ms,
-            &model_id,
+            &current.model_id,
+            &current.provider_id,
+            &current.provider_name,
+            current.deepseek_provider,
             &tool_stats,
         )
         .await;
@@ -3149,6 +3152,9 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         tool_ms: u64,
         ttft_ms: u64,
         model: &str,
+        provider_id: &str,
+        provider_name: &str,
+        deepseek_provider: bool,
         tools: &std::collections::BTreeMap<String, (u64, u64, u64)>,
     ) {
         let wall = t_start.elapsed().as_millis() as u64;
@@ -3160,6 +3166,34 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             st.get(session_id)
                 .map(|s| s.ctx_system + s.ctx_tools + s.ctx_messages)
                 .unwrap_or(0)
+        };
+        // 本轮平均输出速度：与遥测口径一致，优先纯输出窗口；没有流式
+        // 窗口数据时退回整轮 wall（仍要求有输出 token 才计算）。
+        let turn_tps = if out_tokens > 0 {
+            let out_span = if out_span_ms >= 50 { out_span_ms } else { wall.max(1) };
+            (out_tokens as f64 * 1000.0 / out_span as f64).min(2000.0)
+        } else if turn_usage.output_tokens > 0 {
+            (turn_usage.output_tokens as f64 * 1000.0 / wall.max(1) as f64).min(2000.0)
+        } else {
+            0.0
+        };
+        let turn_stats = crate::session::TurnStats {
+            model: model.to_string(),
+            provider_id: provider_id.to_string(),
+            provider_name: provider_name.to_string(),
+            deepseek_provider,
+            ts: crate::event::now_ms(),
+            input_tokens: turn_usage.input_tokens,
+            output_tokens: turn_usage.output_tokens,
+            cache_read: turn_usage.cache_read_input_tokens,
+            cache_write: turn_usage.cache_creation_input_tokens,
+            tps: turn_tps,
+            ttft_ms,
+            wall_ms: wall,
+            model_ms,
+            tool_ms,
+            context_used: ctx_used,
+            context_limit: ctx_limit,
         };
         // 先更新内存统计，再把累计结果同步落盘：这样 /api/telemetry 在重启后
         // 仍能读到 TPS / TTFT / 模型与工具用时 / 上下文细分，而不是 0。
@@ -3212,6 +3246,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 wall,
                 ctx_used,
                 &telemetry,
+                Some((turn_id, &turn_stats)),
             )
             .await;
         // 侧栏会话状态小球按最近一轮结局上色：失败红 / 完成蓝。
@@ -3275,6 +3310,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 "modelMs": model_ms,
                 "toolMs": tool_ms,
                 "ttftMs": ttft_ms,
+                "turnStats": turn_stats,
             }),
         );
         self.publish_status_final(session_id, ctx_limit).await;
@@ -3650,10 +3686,19 @@ pub struct ModelCandidate {
     pub provider_id: String,
     pub provider_name: String,
     pub model_id: String,
+    /// 供应商本身是 DeepSeek（按 id/名称/base_url 判定，不按模型名猜），
+    /// 用于消息下方金额弹层的分时价格展示。
+    pub deepseek_provider: bool,
     pub vision: bool,
     pub tools: bool,
     pub thinking: bool,
     pub context: u64,
+}
+
+fn provider_is_deepseek(p: &ProviderConfig) -> bool {
+    p.id.to_ascii_lowercase().contains("deepseek")
+        || p.name.to_ascii_lowercase().contains("deepseek")
+        || p.base_url.to_ascii_lowercase().contains("deepseek.com")
 }
 
 /// 链上一条可调用模型：绑定好的 provider 实例 + 数据快照。
@@ -3712,6 +3757,7 @@ fn build_candidate(p: &ProviderConfig, m: &ModelConfig) -> ChainCandidate {
         provider_id: p.id.clone(),
         provider_name: p.name.clone(),
         model_id: m.id.clone(),
+        deepseek_provider: provider_is_deepseek(p),
         vision: m.vision,
         tools: m.tools,
         thinking: m.thinking,
@@ -4522,11 +4568,32 @@ mod tests {
             provider_id: provider_id.to_string(),
             provider_name: String::new(),
             model_id: model_id.to_string(),
+            deepseek_provider: false,
             vision,
             tools,
             thinking,
             context,
         }
+    }
+
+    #[test]
+    fn deepseek_provider_detection_uses_provider_not_model_name() {
+        let mk = |v: serde_json::Value| -> crate::config::ProviderConfig {
+            serde_json::from_value(v).expect("provider config")
+        };
+        assert!(provider_is_deepseek(&mk(serde_json::json!({
+            "id": "deepseek", "name": "DeepSeek"
+        }))));
+        assert!(provider_is_deepseek(&mk(serde_json::json!({
+            "id": "p1795874607902", "name": "deepseek", "base_url": "https:/api.deepseek.com/v1"
+        }))));
+        assert!(provider_is_deepseek(&mk(serde_json::json!({
+            "id": "custom", "name": "新供应商", "base_url": "https://api.deepseek.com/v1"
+        }))));
+        // 模型叫 DeepSeek 但供应商不是 DeepSeek 的不算。
+        assert!(!provider_is_deepseek(&mk(serde_json::json!({
+            "id": "opencode-free", "name": "OpenCode 免费模型"
+        }))));
     }
 
     #[test]
