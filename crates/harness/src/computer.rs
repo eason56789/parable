@@ -142,6 +142,14 @@ pub struct ComputerBridge {
     ensure_lock: tokio::sync::Mutex<()>,
     /// 当前绑定的页面 target（切标签页后重连要回到同一个）。
     target_id: Mutex<Option<String>>,
+    /// 侧栏/agent 当前激活的浏览器标签（桌面壳子 WebView2 的 label）。
+    /// None 表示未指定，自动回落到带 `window.__parableTab === "browser"` 的
+    /// target，再退到任意子 webview target。外置浏览器模式下忽略。
+    active_tab: Mutex<Option<String>>,
+    /// 当前 CDP 连接对应的浏览器标签 label（通过初始化脚本标记识别）。
+    current_tab: Mutex<Option<String>>,
+    /// 标签 label → CDP page target id 缓存（target id 在页面导航期间不变）。
+    tab_targets: Mutex<HashMap<String, String>>,
     /// 最近一次快照的 ref → 节点映射。ref 只对最近一次快照负责。
     ax_nodes: Mutex<HashMap<i64, AxNode>>,
     /// app 窗口标题只设置一次。
@@ -186,6 +194,33 @@ impl ComputerBridge {
         self.headless.read().map(|g| *g).unwrap_or(true)
     }
 
+    /// 切换当前激活的侧栏浏览器标签（桌面壳多子 WebView 模式）。
+    /// 断开现有 CDP 会话，下一次操作会重新发现并绑定到该标签对应的
+    /// page target（通过子 webview 初始化脚本注入的 `window.__parableTab`）。
+    pub async fn set_active_tab(&self, tab: Option<String>) -> Result<(), HarnessError> {
+        let next = tab.and_then(|t| {
+            let s = t.trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        });
+        let _guard = self.ensure_lock.lock().await;
+        let prev = self.active_tab.lock().await.clone();
+        if prev == next {
+            // 同一个标签也要刷新/丢弃旧连接：agent 的 browser_tabs 可能把 CDP
+            // 切到别的 target 了，UI 重新激活时应当回到这个标签。
+            if self.attached && next.is_some() {
+                *self.cdp.lock().await = None;
+                *self.current_tab.lock().await = None;
+            }
+            return Ok(());
+        }
+        *self.active_tab.lock().await = next;
+        if self.attached {
+            *self.cdp.lock().await = None;
+            *self.current_tab.lock().await = None;
+        }
+        Ok(())
+    }
+
     pub fn new() -> Self {
         // 调试端口随机取一个空闲端口,不再固定 9222:固定端口等于给本机其他
         // 进程一个可抢占/伪装的稳定入口。PARABLE_CDP_PORT 仍可显式指定。
@@ -206,6 +241,9 @@ impl ComputerBridge {
             child: Mutex::new(None),
             cdp: Mutex::new(None),
             target_id: Mutex::new(None),
+            active_tab: Mutex::new(None),
+            current_tab: Mutex::new(None),
+            tab_targets: Mutex::new(HashMap::new()),
             ax_nodes: Mutex::new(HashMap::new()),
             titled_once: std::sync::OnceLock::new(),
             headless: std::sync::RwLock::new(true),
@@ -401,6 +439,7 @@ impl ComputerBridge {
             let mut t = self.target_id.lock().await;
             *t = None;
         }
+        *self.current_tab.lock().await = None;
         self.jar_injected
             .store(false, std::sync::atomic::Ordering::Relaxed);
         Ok(())
@@ -607,6 +646,7 @@ impl ComputerBridge {
         }
         *cdp = None;
         *self.target_id.lock().await = None;
+        *self.current_tab.lock().await = None;
         if let Some(mut child) = self.child.lock().await.take() {
             // 整树击杀：renderer/GPU/utility 等孙进程一并终止，避免残留
             // 继续锁着 --user-data-dir 临时目录；拿不到 pid 时退回直接 kill。
@@ -702,6 +742,237 @@ impl ComputerBridge {
         Ok(true)
     }
 
+    /// 拉取当前调试端口上的全部页面 target。
+    async fn fetch_cdp_pages(&self, client: &reqwest::Client) -> Result<Vec<Value>, HarnessError> {
+        let list: Value = client
+            .get(format!("http://127.0.0.1:{}/json", self.port))
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|e| HarnessError::Tool(format!("CDP 发现失败: {e}")))?
+            .json()
+            .await
+            .map_err(|e| HarnessError::Tool(format!("CDP 发现响应异常: {e}")))?;
+        Ok(list
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|t| t["type"] == "page" || t["type"] == "webview")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// 在一条临时 CDP 连接里读取桌面壳注入的 `window.__parableTab` 标签标记。
+    /// 普通外置 Chromium 页面 / 主界面页面没有这个变量，返回 None。
+    async fn probe_tab_marker(ws_url: &str) -> Option<String> {
+        let mut probe = tokio::time::timeout(
+            std::time::Duration::from_millis(900),
+            Cdp::connect(ws_url),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let r = tokio::time::timeout(
+            std::time::Duration::from_millis(900),
+            probe.cmd(
+                "Runtime.evaluate",
+                json!({
+                    "expression": "(typeof window.__parableTab === 'string') ? window.__parableTab : ''",
+                    "returnByValue": true,
+                }),
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let v = r
+            .pointer("/result/value")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if v.is_empty() { None } else { Some(v) }
+    }
+
+    /// 把已选中的 page target 绑定为当前 CDP 会话。
+    async fn bind_page(
+        &self,
+        chosen: &Value,
+        tab_label: Option<String>,
+    ) -> Result<(), HarnessError> {
+        let ws_url = chosen["webSocketDebuggerUrl"]
+            .as_str()
+            .ok_or_else(|| HarnessError::Tool("页面目标缺少调试 WS 地址".into()))?
+            .to_string();
+        let tid = chosen["id"].as_str().unwrap_or("").to_string();
+        let mut cdp = Cdp::connect(&ws_url).await?;
+        // 首次连接（仅外置浏览器模式）：占标题（可见模式的窗口一眼可辨）；
+        // 无头时改写 UA，防站点按 HeadlessChrome 拦截（bot 检测）。
+        // 桌面壳子 WebView2 页面不能改写 document.title，否则侧栏标签标题
+        // 会被覆盖成 Parable。
+        if !self.attached && self.titled_once.set(true).is_ok() {
+            let _ = cdp
+                .cmd(
+                    "Runtime.evaluate",
+                    json!({
+                        "expression": "document.title = 'Parable'",
+                        "returnByValue": true,
+                    }),
+                )
+                .await;
+            if self.is_headless() {
+                if let Ok(r) = cdp
+                    .cmd(
+                        "Runtime.evaluate",
+                        json!({"expression": "navigator.userAgent", "returnByValue": true}),
+                    )
+                    .await
+                {
+                    let ua = r
+                        .pointer("/result/value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if ua.contains("Headless") {
+                        let fixed = ua.replace("HeadlessChrome", "Chrome");
+                        let _ = cdp
+                            .cmd("Network.setUserAgentOverride", json!({"userAgent": fixed}))
+                            .await;
+                    }
+                }
+            }
+        }
+        *self.cdp.lock().await = Some(cdp);
+        *self.target_id.lock().await = if tid.is_empty() { None } else { Some(tid) };
+        *self.current_tab.lock().await = tab_label;
+        Ok(())
+    }
+
+    /// 连接到一个页面 target 的 WS。`prefer` 为 Some 时优先绑回该 target id
+    /// （agent browser_tabs 切标签用）；不存在则回落第一个页面。
+    async fn connect_target(
+        &self,
+        client: &reqwest::Client,
+        prefer: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        let pages = self.fetch_cdp_pages(client).await?;
+        let chosen = pages
+            .iter()
+            .find(|t| {
+                prefer
+                    .map(|p| t["id"].as_str() == Some(p))
+                    .unwrap_or(false)
+            })
+            .or_else(|| pages.first())
+            .ok_or_else(|| HarnessError::Tool("没有可用的浏览器页面目标".into()))?
+            .clone();
+        self.bind_page(&chosen, None).await
+    }
+
+    /// 桌面壳多子 WebView2：按标签 label（`window.__parableTab` 标记）找到
+    /// 对应的 page target 再连接。`prefer_tab` 为 None 时优先 `browser`，
+    /// 其次任意带标记的子 webview，最后兼容旧行为回落到第一个页面。
+    async fn connect_labeled_target(
+        &self,
+        client: &reqwest::Client,
+        prefer_tab: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        let max_tries = if prefer_tab.is_some() { 24 } else { 20 };
+        let mut probe_failures: HashMap<String, u8> = HashMap::new();
+        for attempt in 0..max_tries {
+            let pages = match self.fetch_cdp_pages(client).await {
+                Ok(p) => p,
+                Err(e) => {
+                    if attempt + 1 >= max_tries {
+                        return Err(e);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+                    continue;
+                }
+            };
+            let page_ids: std::collections::HashSet<String> = pages
+                .iter()
+                .filter_map(|p| p["id"].as_str().map(|s| s.to_string()))
+                .collect();
+            {
+                let mut cache = self.tab_targets.lock().await;
+                cache.retain(|_, id| page_ids.contains(id));
+            }
+            let mut marker_by_id: HashMap<String, String> = {
+                let cache = self.tab_targets.lock().await;
+                cache.iter().map(|(tab, id)| (id.clone(), tab.clone())).collect()
+            };
+            // 对尚未命中缓存标记的页面做一次探针（每个页面最多探 4 次）。
+            for page in &pages {
+                let Some(id) = page["id"].as_str() else { continue };
+                if marker_by_id.contains_key(id) {
+                    continue;
+                }
+                if probe_failures.get(id).copied().unwrap_or(0) >= 4 {
+                    continue;
+                }
+                let Some(ws) = page["webSocketDebuggerUrl"].as_str() else { continue };
+                if let Some(mark) = Self::probe_tab_marker(ws).await {
+                    marker_by_id.insert(id.to_string(), mark.clone());
+                    self.tab_targets.lock().await.insert(mark, id.to_string());
+                } else {
+                    *probe_failures.entry(id.to_string()).or_insert(0) += 1;
+                }
+            }
+
+            if let Some(tab) = prefer_tab {
+                let chosen_id = self.tab_targets.lock().await.get(tab).cloned();
+                if let Some(id) = chosen_id {
+                    if let Some(page) = pages.iter().find(|p| p["id"].as_str() == Some(id.as_str())) {
+                        return self.bind_page(page, Some(tab.to_string())).await;
+                    }
+                }
+            } else {
+                let pick = pages
+                    .iter()
+                    .find(|p| {
+                        p["id"]
+                            .as_str()
+                            .and_then(|id| marker_by_id.get(id))
+                            .map(|m| m == "browser")
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| {
+                        pages.iter().find(|p| {
+                            p["id"]
+                                .as_str()
+                                .map(|id| marker_by_id.contains_key(id))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .or_else(|| pages.first());
+                if let Some(page) = pick {
+                    let label = page["id"]
+                        .as_str()
+                        .and_then(|id| marker_by_id.get(id))
+                        .cloned();
+                    return self.bind_page(page, label).await;
+                }
+            }
+            if attempt + 1 >= max_tries {
+                return Err(HarnessError::Tool(match prefer_tab {
+                    Some(tab) => format!(
+                        "浏览器标签页 `{tab}` 的页面目标还没就绪（子 WebView 可能尚未创建）"
+                    ),
+                    None => "没有可用的浏览器页面目标".into(),
+                }));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(if prefer_tab.is_some() {
+                160
+            } else {
+                200
+            }))
+            .await;
+        }
+        Err(HarnessError::Tool("没有可用的浏览器页面目标".into()))
+    }
+
     /// Ensure a CDP session to a page target. Launches a browser if none is
     /// listening on the debug port.
     async fn ensure(&self) -> Result<(), HarnessError> {
@@ -742,88 +1013,17 @@ impl ComputerBridge {
         } else if !self.chromium_listening(&client).await {
             self.launch_browser().await?;
         }
-        let r = self.connect_target(&client, None).await;
+        let r = if self.attached {
+            let want = self.active_tab.lock().await.clone();
+            self.connect_labeled_target(&client, want.as_deref()).await
+        } else {
+            self.connect_target(&client, None).await
+        };
         if r.is_ok() {
             // 浏览器起来后回放持久登录态（每次启动一次）。
             self.inject_jar_once().await;
         }
         r
-    }
-
-    /// 连接到一个页面 target 的 WS。`prefer` 为 Some 时优先绑回该 target
-    /// （切过标签页后断线重连的场景）；不存在则回落第一个页面。
-    async fn connect_target(
-        &self,
-        client: &reqwest::Client,
-        prefer: Option<&str>,
-    ) -> Result<(), HarnessError> {
-        let list: Value = client
-            .get(format!("http://127.0.0.1:{}/json", self.port))
-            .timeout(std::time::Duration::from_secs(5))
-            .send()
-            .await
-            .map_err(|e| HarnessError::Tool(format!("CDP 发现失败: {e}")))?
-            .json()
-            .await
-            .map_err(|e| HarnessError::Tool(format!("CDP 发现响应异常: {e}")))?;
-        let pages: Vec<&Value> = list
-            .as_array()
-            .map(|a| a.iter().filter(|t| t["type"] == "page").collect())
-            .unwrap_or_default();
-        let chosen = pages
-            .iter()
-            .copied()
-            .find(|t| {
-                prefer
-                    .map(|p| t["id"].as_str() == Some(p))
-                    .unwrap_or(false)
-            })
-            .or_else(|| pages.first().copied())
-            .ok_or_else(|| HarnessError::Tool("没有可用的浏览器页面目标".into()))?;
-        let ws_url = chosen["webSocketDebuggerUrl"]
-            .as_str()
-            .ok_or_else(|| HarnessError::Tool("页面目标缺少调试 WS 地址".into()))?
-            .to_string();
-        let tid = chosen["id"].as_str().unwrap_or("").to_string();
-        let mut cdp = Cdp::connect(&ws_url).await?;
-        // 首次连接：占标题（可见模式的窗口一眼可辨）；无头时改写 UA，
-        // 防站点按 HeadlessChrome 拦截（bot 检测）。
-        if self.titled_once.set(true).is_ok() {
-            let _ = cdp
-                .cmd(
-                    "Runtime.evaluate",
-                    json!({
-                        // 独立「Parable Browser」窗口已删除，这里只在可见模式下给
-                        // 受控页面一个可辨认的标题（不再叫 Parable Browser）。
-                        "expression": "document.title = 'Parable'",
-                        "returnByValue": true,
-                    }),
-                )
-                .await;
-            if self.is_headless() {
-                if let Ok(r) = cdp
-                    .cmd(
-                        "Runtime.evaluate",
-                        json!({"expression": "navigator.userAgent", "returnByValue": true}),
-                    )
-                    .await
-                {
-                    let ua = r
-                        .pointer("/result/value")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if ua.contains("Headless") {
-                        let fixed = ua.replace("HeadlessChrome", "Chrome");
-                        let _ = cdp
-                            .cmd("Network.setUserAgentOverride", json!({"userAgent": fixed}))
-                            .await;
-                    }
-                }
-            }
-        }
-        *self.cdp.lock().await = Some(cdp);
-        *self.target_id.lock().await = if tid.is_empty() { None } else { Some(tid) };
-        Ok(())
     }
 
     /// 端口上是否有一个我们认识的 Chromium 浏览器在监听:GET /json/version,
@@ -988,6 +1188,7 @@ impl ComputerBridge {
             }
         }
         *self.cdp.lock().await = None;
+        *self.current_tab.lock().await = None;
         self.ensure().await?;
         let mut cdp = self.cdp.lock().await;
         match cdp.as_mut() {

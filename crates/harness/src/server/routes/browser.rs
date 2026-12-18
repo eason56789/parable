@@ -4,6 +4,25 @@
 use crate::server::*;
 
 
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct BrowserActiveReq {
+    /// 桌面壳子 webview 标签 label（如 `browser` / `browser-2`）；空串清除。
+    #[serde(default)]
+    tab: Option<String>,
+}
+
+/// POST /api/browser/active — 切换侧栏当前激活的浏览器标签（多子 WebView 模式）。
+/// 后续 `/browser/*` 操作与 agent 浏览器工具都作用在该标签对应的 page target 上。
+pub(crate) async fn browser_active(
+    State(state): State<SharedState>,
+    Json(r): Json<BrowserActiveReq>,
+) -> Response {
+    match state.agent.computer.set_active_tab(r.tab).await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
 /// GET /api/browser/state — the controlled browser's current page.
 pub(crate) async fn browser_history_go<const DELTA: i32>(
     State(state): State<SharedState>,

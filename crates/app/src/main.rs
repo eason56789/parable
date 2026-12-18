@@ -269,7 +269,7 @@ fn main() {
                                                 if tool.starts_with("browser_") || tool.starts_with("desktop_") {
                                                     let h = ov_handle.clone();
                                                     tauri::async_runtime::spawn_blocking(move || {
-                                                        let _ = ensure_browser_blocking(&h);
+                                                        let _ = ensure_browser_blocking(&h, "browser");
                                                     });
                                                 }
                                                 continue;
@@ -401,6 +401,7 @@ fn main() {
             browser_rect,
             browser_load,
             browser_ensure,
+            browser_close,
         touch_drag_begin,
         touch_drag_move,
             app_hide,
@@ -1364,14 +1365,65 @@ async fn glass_shot(
     None
 }
 
-/// 把侧栏里的「浏览器视口」矩形告诉原生子 webview。
+/// 合法的浏览器子 webview 标签：`browser` 或 `browser-<字母数字/_-/>`。
+/// 前端每个侧栏浏览器标签对应一个独立子 WebView2，全部挂在主窗口下。
+fn is_browser_label(label: &str) -> bool {
+    label == "browser"
+        || (label.starts_with("browser-")
+            && label.len() <= 48
+            && label[8..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// 允许缺省（默认 `browser`）并校验标签，防止前端误传任意 label 操作到主界面 webview。
+fn browser_label(tab: Option<&str>) -> Result<String, String> {
+    let raw = tab.map(str::trim).unwrap_or("");
+    if raw.is_empty() {
+        return Ok("browser".to_string());
+    }
+    if is_browser_label(raw) {
+        Ok(raw.to_string())
+    } else {
+        Err(format!("invalid browser tab label: {raw}"))
+    }
+}
+
+/// 把一块子 webview 停到屏幕外：保持 900×700 的正常渲染视口（WebView2 被
+/// hide 会暂停合成/渲染，CDP 截图会卡死；缩到 1×1 又会截出 1 像素图）。
+fn park_browser_webview(webview: &tauri::Webview) {
+    webview
+        .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+            -4000.0, -4000.0,
+        )))
+        .ok();
+    webview
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(900.0, 700.0)))
+        .ok();
+    webview.show().ok();
+}
+
+/// 把除 `except` 外的所有浏览器子 webview 都停到屏幕外。多个子 WebView2 是
+/// 同窗口的独立 HWND，必须保证同一时刻只有当前激活标签那一块盖在侧栏上。
+fn park_other_browser_webviews(app: &tauri::AppHandle, except: Option<&str>) {
+    use tauri::Manager;
+    for (label, wv) in app.webviews() {
+        if !is_browser_label(&label) || Some(label.as_str()) == except {
+            continue;
+        }
+        park_browser_webview(&wv);
+    }
+}
+
+/// 把侧栏里的「浏览器视口」矩形告诉对应标签的原生子 webview。
 ///
 /// 参数都是相对窗口客户区的 CSS 像素（`getBoundingClientRect` 直接可用）。
-/// `visible=false` 时不销毁 webview，而是挪到屏幕外保持同样尺寸——销毁会丢掉
-/// 页面状态，缩到 1×1 又会让 agent 截到一张 1 像素的图。
+/// `visible=false` 时不销毁 webview，而是全部挪到屏幕外保持同样尺寸——销毁会
+/// 丢掉页面状态，缩到 1×1 又会让 agent 截到一张 1 像素的图。
 #[tauri::command]
 fn browser_rect(
     app: tauri::AppHandle,
+    tab: Option<String>,
     x: f64,
     y: f64,
     w: f64,
@@ -1379,29 +1431,22 @@ fn browser_rect(
     visible: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
-    let Some(webview) = app.get_webview("browser") else {
+    if !visible || w < 8.0 || h < 8.0 {
+        park_other_browser_webviews(&app, None);
+        return Ok(());
+    }
+    let label = browser_label(tab.as_deref())?;
+    let Some(webview) = app.get_webview(&label) else {
         return Ok(());
     };
-    if visible && w >= 8.0 && h >= 8.0 {
-        webview
-            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
-            .map_err(|e| e.to_string())?;
-        webview
-            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)))
-            .map_err(|e| e.to_string())?;
-        webview.show().map_err(|e| e.to_string())?;
-    } else {
-        // 离屏停靠：保持一个正常的渲染视口，agent 截图仍然有内容。
-        webview
-            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
-                -4000.0, -4000.0,
-            )))
-            .ok();
-        webview
-            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(900.0, 700.0)))
-            .ok();
-        webview.show().ok();
-    }
+    park_other_browser_webviews(&app, Some(&label));
+    webview
+        .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())?;
+    webview
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)))
+        .map_err(|e| e.to_string())?;
+    webview.show().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1536,14 +1581,21 @@ fn app_quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// 惰性创建侧栏子 webview（同步版本，只能在非主线程调用；内部转到主线程 add_child）。
-fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
+/// 惰性创建指定标签的侧栏子 webview（同步版本，只能在非主线程调用；
+/// 内部转到主线程 add_child）。
+///
+/// 多标签页共用同一个 WebView2 user-data-directory 和完全一致的启动参数：
+/// 这样所有子 webview 共享同一个浏览器进程（同一个 CDP 调试端口），但各自
+/// 拥有独立的页面 target、历史与 DOM；CDP 侧用 initialization_script 注入
+/// 的 `window.__parableTab` 把 target 与标签一一对应起来。
+fn ensure_browser_blocking(handle: &tauri::AppHandle, tab: &str) -> Result<(), String> {
     use tauri::Manager;
-    if handle.get_webview("browser").is_some() {
+    let label = browser_label(Some(tab))?;
+    if handle.get_webview(&label).is_some() {
         return Ok(());
     }
     let _guard = BROWSER_GUARD.lock().unwrap_or_else(|p| p.into_inner());
-    if handle.get_webview("browser").is_some() {
+    if handle.get_webview(&label).is_some() {
         return Ok(());
     }
     let bw_port: u16 = std::env::var("PARABLE_BROWSER_CDP_PORT")
@@ -1554,6 +1606,7 @@ fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
     let h = handle.clone();
     let h2 = h.clone();
     let dir = bw_dir.clone();
+    let lbl2 = label.clone();
     let args = format!(
         "--remote-debugging-port={bw_port} \
          --no-first-run --no-default-browser-check \
@@ -1569,8 +1622,11 @@ fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
             return;
         };
         let url: tauri::Url = "about:blank".parse().expect("about:blank must parse");
+        let marker = format!("window.__parableTab = \"{lbl2}\";");
+        let marker_eval = marker.clone();
         let res = win.add_child(
-            tauri::webview::WebviewBuilder::new("browser", WebviewUrl::External(url))
+            tauri::webview::WebviewBuilder::new(lbl2.as_str(), WebviewUrl::External(url))
+                .initialization_script(marker)
                 .data_directory(dir)
                 .additional_browser_args(&args),
             tauri::Position::Logical(tauri::LogicalPosition::new(-4000.0, -4000.0)),
@@ -1582,11 +1638,15 @@ fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
                 // 调用 Page.captureScreenshot 时经常卡到 45s 超时。停在屏幕外
                 // (-4000,-4000) 并保持可见，既有内容可截，又不打扰用户。
                 let _ = wv.show();
-                tracing::info!("child webview 'browser' created lazily (cdp {bw_port})");
+                // initialization_script 对文档创建时注入，但 WebView2 控制器
+                // 刚建好时的初始 about:blank 文档早于脚本注册，不会带标记；
+                // 手工补一次，否则 harness 第一次就识别不出该标签的 page target。
+                let _ = wv.eval(&marker_eval);
+                tracing::info!("child webview '{}' created lazily (cdp {bw_port})", lbl2);
                 let _ = tx.send(Ok(()));
             }
             Err(e) => {
-                tracing::error!("child webview failed: {e}");
+                tracing::error!("child webview '{}' failed: {e}", lbl2);
                 let _ = tx.send(Err(e.to_string()));
             }
         }
@@ -1599,25 +1659,39 @@ fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
 
 /// 页面 / 壳层事件触发的惰性创建入口（幂等）。
 #[tauri::command]
-async fn browser_ensure(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app))
+async fn browser_ensure(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+    let label = browser_label(tab.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app, &label))
         .await
         .map_err(|e| e.to_string())?
 }
 
-/// 让子 webview 自己导航（侧栏地址栏用；agent 走 CDP，不需要这个）。
-/// 首次调用前若 browser 还没建，先按需创建再导航。
+/// 让指定标签的子 webview 自己导航（恢复会话、初始化地址等；agent 走 CDP）。
+/// 首次调用前若该标签还没建，先按需创建再导航。
 #[tauri::command]
-async fn browser_load(app: tauri::AppHandle, url: String) -> Result<(), String> {
+async fn browser_load(app: tauri::AppHandle, url: String, tab: Option<String>) -> Result<(), String> {
     use tauri::Manager;
+    let label = browser_label(tab.as_deref())?;
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app2))
+    let lbl2 = label.clone();
+    tauri::async_runtime::spawn_blocking(move || ensure_browser_blocking(&app2, &lbl2))
         .await
         .map_err(|e| e.to_string())??;
-    let Some(webview) = app.get_webview("browser") else {
+    let Some(webview) = app.get_webview(&label) else {
         return Err("browser webview unavailable".into());
     };
     let u = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
     webview.navigate(u).map_err(|e| e.to_string())
+}
+
+/// 关闭一个侧栏浏览器标签对应的子 webview，释放它的渲染进程内存。
+#[tauri::command]
+fn browser_close(app: tauri::AppHandle, tab: String) -> Result<(), String> {
+    use tauri::Manager;
+    let label = browser_label(Some(&tab))?;
+    if let Some(webview) = app.get_webview(&label) {
+        webview.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 

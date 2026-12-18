@@ -3801,7 +3801,7 @@ const L = {
     sp_empty_fs:'选择一个文件查看内容。', sp_empty_git:'没有需要审查的变更。', sp_empty_conv:'这个对话还没有侧栏标签。',
     sp_empty_browser:'还没有打开页面。', spb_ph:'输入网址，如 example.com', spb_back:'后退', spb_fwd:'前进', spb_rl:'刷新',
     spb_hint:'点击、滚轮、键盘可直接操作页面；agent 的操作会实时反映在这里。', spb_text:'页面文本', sp_empty_term:'在下方输入命令。',
-    spb_ext:'在系统浏览器打开', spb_copy:'复制链接', spb_copied:'已复制链接', spb_hard:'强制刷新', spb_restart:'重启浏览器', spb_restarting:'正在重启浏览器…', spb_stop:'停止加载',
+    spb_ext:'在系统浏览器打开', spb_newtab:'新标签页', spb_copy:'复制链接', spb_copied:'已复制链接', spb_hard:'强制刷新', spb_restart:'重启浏览器', spb_restarting:'正在重启浏览器…', spb_stop:'停止加载',
     spb_resp:'响应式预览', spb_fill:'铺满侧栏', spb_default:'默认', spb_pane:'铺满', spb_desktop:'桌面', spb_tablet:'平板', spb_phone:'手机', spb_zoom:'缩放', spb_fit:'适应宽度',
     spb_pane_small:'侧栏太窄，无法按面板尺寸重排。',
     spb_loading:'加载中…', spb_ready:'已加载', spb_empty_title:'在侧栏浏览网页',
@@ -4215,7 +4215,7 @@ const L = {
     sp_empty_fs:'Pick a file to see its contents.', sp_empty_git:'No changes to review.', sp_empty_conv:'No side-pane tabs in this conversation yet.',
     sp_empty_browser:'No page open yet.', spb_ph:'Enter a URL, e.g. example.com', spb_back:'Back', spb_fwd:'Forward', spb_rl:'Reload',
     spb_hint:'Click, scroll or type directly on the page; agent actions show up here live.', spb_text:'Page text', sp_empty_term:'Type a command below.',
-    spb_ext:'Open in system browser', spb_copy:'Copy link', spb_copied:'Link copied', spb_hard:'Hard reload', spb_restart:'Restart browser', spb_restarting:'Restarting browser…', spb_stop:'Stop loading',
+    spb_ext:'Open in system browser', spb_newtab:'New tab', spb_copy:'Copy link', spb_copied:'Link copied', spb_hard:'Hard reload', spb_restart:'Restart browser', spb_restarting:'Restarting browser…', spb_stop:'Stop loading',
     spb_resp:'Responsive preview', spb_fill:'Fill sidebar', spb_default:'Default', spb_pane:'Fill', spb_desktop:'Desktop', spb_tablet:'Tablet', spb_phone:'Phone', spb_zoom:'Zoom', spb_fit:'Fit width',
     spb_pane_small:'The sidebar is too narrow to reflow the page.',
     spb_loading:'Loading…', spb_ready:'Loaded', spb_empty_title:'Browse in the sidebar',
@@ -18739,13 +18739,28 @@ async function spSideReload(tab) {
 
 /** 把某个会话的存档装进当前 SP（只换标签，开合/宽度是全局的）。 */
 function spHydrate(bucket) {
+  // 切会话会整组替换侧栏标签：上一个会话的原生子 webview 不再有入口，
+  // 不关掉就会一直挂在窗口里吃内存，也容易和新标签的 label 冲突。
+  if (SPB_NATIVE) spbCloseWebviews(SP.tabs);
   const tabs = (bucket && Array.isArray(bucket.tabs)) ? bucket.tabs : [];
-  SP.tabs = tabs.filter(tb => tb && SP_KIND[tb.kind]).map(tb => ({
-    id: tb.id || ('t' + (++SP.seq)),
-    kind: tb.kind,
-    title: tb.title || t(SP_KIND[tb.kind].t),
-    st: tb.st || {}
-  }));
+  SP.tabs = tabs.filter(tb => tb && SP_KIND[tb.kind]).map(tb => {
+    const st = tb.st || {};
+    delete st.wv;
+    return {
+      id: tb.id || ('t' + (++SP.seq)),
+      kind: tb.kind,
+      title: tb.title || t(SP_KIND[tb.kind].t),
+      st
+    };
+  });
+  // 每次打开/恢复/切会话都重新分配运行时 label（browser / browser-N），
+  // 原生子 WebView2 以这个 label + 注入标记对应各自的 CDP page target。
+  SP.tabs.forEach(tb => {
+    if (tb.kind === 'browser' && SPB_NATIVE) {
+      tb.st = tb.st || {};
+      tb.st.wv = spbNextLabel();
+    }
+  });
   SP.seq = SP.tabs.reduce((n, x) => Math.max(n, parseInt(String(x.id).slice(1), 10) || 0), SP.seq);
   if (!SP.tabs.length) { SP.active = null; return; }
   SP.active = SP.tabs.some(x => x.id === bucket.active) ? bucket.active : SP.tabs[SP.tabs.length - 1].id;
@@ -18754,11 +18769,32 @@ function spHydrate(bucket) {
 /** 恢复后的异步补内容：侧聊拉历史、浏览器重开上次的页面。 */
 function spKickRestore() {
   SP.tabs.filter(x => x.kind === 'sidechat' && x.st.sid && !x.st.msgs).forEach(tb => spSideReload(tb));
-  // 受控浏览器随软件重启回到引导页，这里把上次的地址重新打开，
-  // 否则「保留侧边栏」只剩一个空壳（地址栏还停在 browser-boot）。
-  const urls = SP.tabs.filter(x => x.kind === 'browser' && /^https?:\/\//i.test(x.st.url || ''))
-    .map(x => x.st.url);
-  if (!urls.length) return;
+  const btabs = SP.tabs.filter(x => x.kind === 'browser' && /^https?:\/\//i.test(x.st.url || ''));
+  if (!btabs.length) return;
+  if (SPB_NATIVE) {
+    // 多子 WebView：每个浏览器标签各自恢复自己的 URL，不走共享的 CDP
+    // active tab（否则恢复期间会把所有标签导航到同一个页面）。直接让壳层
+    // 对应的子 webview 导航即可，CDP 等用户切到该标签时再绑定。
+    btabs.forEach(tb => {
+      const label = spbTabWv(tb);
+      if (!label) return;
+      try {
+        Promise.resolve(window.__TAURI_INTERNALS__.invoke('browser_load', { tab: label, url: tb.st.url }))
+          .then(() => { spbReady.add(label); spbRectLast = ''; })
+          .catch(() => {});
+      } catch (e) {}
+    });
+    const active = SP.tabs.find(x => x.id === SP.active);
+    const target = (active && active.kind === 'browser') ? active : btabs[0];
+    setTimeout(() => {
+      if (!target || !SP.tabs.includes(target)) return;
+      spbSetHarnessTab(spbTabWv(target));
+      spbKick(target, 600, 1200);
+      spbApplyRect();
+    }, 800);
+    return;
+  }
+  const urls = btabs.map(x => x.st.url);
   setTimeout(() => {
     urls.forEach(u => { api('/browser/navigate', { method: 'POST', body: { url: u } }).catch(() => {}); });
     const bt = SP.tabs.find(x => x.kind === 'browser');
@@ -18861,26 +18897,100 @@ let spbRectLast = '';
 // 直接挪走会看到一块空白闪一下（设置页淡入的那一瞬间最明显）。
 let spbFrozen = false;
 let spbFreezing = false;
-let spbEnsured = false;
-let spbEnsuring = false;
-// 子 webview 不再随应用启动常驻：首次真正需要浏览器视图时才创建（省 300MB 后台内存）。
-function spbEnsureNative() {
-  if (!SPB_NATIVE || spbEnsured || spbEnsuring) return;
-  spbEnsuring = true;
+
+// ── 多子 WebView ─────────────────────────────────────────────────────
+// 每个侧栏浏览器标签对应一个独立原生子 WebView2，label 依次为
+// `browser`、`browser-1`、`browser-2`…（一次运行内递增，不复用，避免切会话
+// 后旧子 webview 尚未销毁完时撞 label）。首次真正需要浏览器时才创建；
+// 共享同一个 WebView2 数据目录和调试端口，壳层给每个子页注入
+// `window.__parableTab = "<label>"`，harness 靠它把 CDP target 对应到标签。
+let spbLabelSeq = 0;
+function spbNextLabel() {
+  const label = spbLabelSeq === 0 ? 'browser' : 'browser-' + spbLabelSeq;
+  spbLabelSeq++;
+  return label;
+}
+function spbTabWv(tab) {
+  if (!tab || !tab.st) return '';
+  if (!tab.st.wv && SPB_NATIVE && tab.kind === 'browser') tab.st.wv = spbNextLabel();
+  return tab.st.wv || '';
+}
+const spbReady = new Set();
+const spbPending = new Map();
+function spbEnsureNative(tab) {
+  if (!SPB_NATIVE || !tab || tab.kind !== 'browser') return Promise.resolve('');
+  const label = spbTabWv(tab);
+  if (!label) return Promise.resolve('');
+  if (spbReady.has(label)) return Promise.resolve(label);
+  if (spbPending.has(label)) return spbPending.get(label);
+  let p;
   try {
-    const p = window.__TAURI_INTERNALS__.invoke('browser_ensure');
-    if (p && p.then) p.then(() => { spbEnsured = true; spbEnsuring = false; spbRectLast = ''; spbApplyRect(); })
-                      .catch(() => { spbEnsuring = false; });
-    else { spbEnsured = true; spbEnsuring = false; }
-  } catch (e) { spbEnsuring = false; }
+    p = Promise.resolve(window.__TAURI_INTERNALS__.invoke('browser_ensure', { tab: label }))
+      .then(() => {
+        spbReady.add(label);
+        spbPending.delete(label);
+        spbRectLast = '';
+        return label;
+      })
+      .catch(() => { spbPending.delete(label); return ''; });
+  } catch (e) {
+    spbPending.delete(label);
+    return Promise.resolve('');
+  }
+  spbPending.set(label, p);
+  return p;
+}
+function spbReleaseTab(tab) {
+  if (!SPB_NATIVE || !tab || !tab.st || !tab.st.wv) return;
+  const label = tab.st.wv;
+  spbReady.delete(label);
+  spbPending.delete(label);
+  try {
+    const p = window.__TAURI_INTERNALS__.invoke('browser_close', { tab: label });
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+}
+function spbCloseWebviews(tabs) {
+  if (!SPB_NATIVE) return;
+  (tabs || []).forEach(t => { if (t && t.kind === 'browser') spbReleaseTab(t); });
+}
+// 激活标签 → harness CDP 绑定到该标签的 page target。串行发送，避免快速
+// 切换时两个 /browser/active 响应乱序，最后绑到旧标签。
+let spbActiveLabel = '';
+let spbActQ = Promise.resolve();
+function spbSetHarnessTab(label) {
+  if (!SPB_NATIVE) return Promise.resolve();
+  label = label || '';
+  if (spbActiveLabel === label) return spbActQ;
+  spbActiveLabel = label;
+  spbActQ = spbActQ.catch(() => {}).then(() =>
+    api('/browser/active', { method: 'POST', body: { tab: label } })
+      .catch(() => { if (spbActiveLabel === label) spbActiveLabel = ''; })
+  );
+  return spbActQ;
+}
+/** 当前 SP.active 是浏览器就切 harness 过去；若它刚被关掉，退到其它浏览器标签或清空。 */
+function spbSyncHarnessActive() {
+  if (!SPB_NATIVE) return;
+  const cur = SP.tabs.find(t => t.id === SP.active);
+  if (cur && cur.kind === 'browser') {
+    spbSetHarnessTab(spbTabWv(cur));
+    return;
+  }
+  const stillExists = SP.tabs.some(t => t.kind === 'browser' && t.st && t.st.wv === spbActiveLabel);
+  if (!stillExists) {
+    const bt = SP.tabs.find(t => t.kind === 'browser');
+    spbSetHarnessTab(bt ? spbTabWv(bt) : '');
+  }
 }
 
-function spbPushRect(x, y, w, h, visible) {
-  const key = [Math.round(x), Math.round(y), Math.round(w), Math.round(h), visible ? 1 : 0].join(',');
+function spbPushRect(tab, x, y, w, h, visible) {
+  const key = [tab || '', Math.round(x), Math.round(y), Math.round(w), Math.round(h), visible ? 1 : 0].join(',');
   if (key === spbRectLast) return;
   spbRectLast = key;
   try {
     window.__TAURI_INTERNALS__.invoke('browser_rect', {
+      tab: tab || null,
       x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), visible: !!visible,
     });
   } catch (e) {}
@@ -18894,7 +19004,7 @@ function spbApplyRect() {
   const tab = SP.tabs.find(t => t.id === SP.active);
   const host = document.getElementById('spb-host');
   if (!tab || tab.kind !== 'browser' || !host) {
-    spbPushRect(-4000, -4000, 900, 700, false);
+    spbPushRect(null, -4000, -4000, 900, 700, false);
     return;
   }
   const b = document.body;
@@ -18931,8 +19041,14 @@ function spbApplyRect() {
   const emp = document.getElementById('spb-empty');
   if (emp) emp.hidden = !!st.url;
   const on = !blocked && !!st.url && r.width > 8 && r.height > 8;
-  if (on) spbEnsureNative();
+  const label = spbTabWv(tab);
   if (on) {
+    spbSetHarnessTab(label);
+    if (!spbReady.has(label)) {
+      spbEnsureNative(tab).then(() => {
+        if (SPB_NATIVE && SP.active === tab.id) { spbRectLast = ''; spbApplyRect(); }
+      });
+    }
     // 原生回来了，冻结帧退场。
     const img = document.getElementById('spb-img');
     if (img && spbFrozen) { img.hidden = true; spbFrozen = false; }
@@ -18940,7 +19056,9 @@ function spbApplyRect() {
   // 左侧让出 6px 给 #spdrag：原生视图会吃掉指针事件，不让的话整条拖拽条
   // 在页面区域里就点不到了（只能抓顶部导航那一小段）。
   const gutter = 6;
-  spbPushRect(r.left + gutter, r.top, Math.max(0, r.width - gutter), r.height, on);
+  // 只有当前激活标签可见；可见时壳层会把其它标签子 webview 全部停到屏幕外。
+  spbPushRect(on ? label : null, on ? r.left + gutter : -4000, on ? r.top : -4000,
+    on ? Math.max(0, r.width - gutter) : 900, on ? r.height : 700, on);
 }
 
 /**
@@ -18963,6 +19081,7 @@ async function spbFreeze() {
       spbFrozen = true;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     } else {
+      await spbSetHarnessTab(spbTabWv(tab));
       const res = await api('/browser/state', { timeout: 5000 });
       if (res && res.screenshot) {
         st.shotB64 = res.screenshot;
@@ -18990,7 +19109,7 @@ if (SPB_NATIVE) {
   // 弹层/菜单开合即时让位（不等 1 秒保险轮询）。只监听 class/hidden 等
   // 属性变化与 body 直接子节点，不监听流式正文的文本节点变化。
   let spbObsT = 0;
-  const spbKick = () => {
+  const spbObsKick = () => {
     if (spbObsT) return;
     spbObsT = requestAnimationFrame(() => {
       spbObsT = 0;
@@ -18999,10 +19118,10 @@ if (SPB_NATIVE) {
     });
   };
   try {
-    new MutationObserver(spbKick).observe(document.body, {
+    new MutationObserver(spbObsKick).observe(document.body, {
       attributes: true, attributeFilter: ['class'], childList: true,
     });
-    new MutationObserver(spbKick).observe(document.body, {
+    new MutationObserver(spbObsKick).observe(document.body, {
       attributes: true, attributeFilter: ['class', 'hidden', 'style'], subtree: true,
     });
   } catch (e) {}
@@ -19126,9 +19245,10 @@ async function openLink(url, opts) {
   const target = (S && S.linkTarget) || 'side';
   if (target === 'system') { openExternal(url); return; }
   try {
-    // 已有浏览器标签就复用那一个：点第二个链接是"去下一个页面"，
-    // 不是又开一个面板（用户要的是同一个浏览器里的历史前进后退）。
-    let tab = SP.tabs.find(x => x.kind === 'browser');
+    // 已有浏览器标签就在其中导航（优先当前标签，其次最近一个浏览器标签）；
+    // 需要更多标签时用户可点标签栏「+」→ 浏览器卡片，或点浏览器工具栏的 +。
+    let tab = SP.tabs.find(x => x.kind === 'browser' && x.id === SP.active)
+      || SP.tabs.find(x => x.kind === 'browser');
     if (!tab) tab = spOpen('browser', { url });
     tab.st.url = url;
     tab.st.shotSig = null;
@@ -19138,7 +19258,8 @@ async function openLink(url, opts) {
     SP.open = true;
     SP.active = tab.id;
     spRender();
-    await api('/browser/navigate', { method: 'POST', body: { url } });
+    const ok = await spbAct(tab, '/browser/navigate', { url });
+    if (!ok) throw new Error('navigate failed');
     setTimeout(() => { if (SP.active === tab.id) spbKick(tab, 300, 900); }, 900);
   } catch (e) {
     openExternal(url);
@@ -19163,9 +19284,10 @@ function openExternal(url) {
 function spOpen(kind, opts) {
   document.body.classList.remove('sp0');
   SP.open = true;
-  // 内置浏览器是「同一个受控页面」的镜像，开多个 browser 标签只会让
-  // 两路轮询抢同一张截图。已有浏览器标签时直接聚焦复用它。
-  if (kind === 'browser') {
+  // 浏览器版（非桌面壳）没有原生子 WebView，仍是同一个受控页面的截图镜像，
+  // 多开只会两路轮询抢同一张图，所以保持复用；桌面壳（SPB_NATIVE）下每个
+  // 浏览器标签都是独立的子 WebView2 + 独立 CDP page target，可以开任意多个。
+  if (kind === 'browser' && !SPB_NATIVE) {
     const ex = SP.tabs.find(x => x.kind === 'browser');
     if (ex) {
       if (opts && opts.url) {
@@ -19180,7 +19302,9 @@ function spOpen(kind, opts) {
       return ex;
     }
   }
-  const tab = { id: 't' + (++SP.seq), kind: kind, title: t(SP_KIND[kind].t), st: opts || {} };
+  const st = Object.assign({}, opts || {});
+  if (kind === 'browser' && SPB_NATIVE) st.wv = spbNextLabel();
+  const tab = { id: 't' + (++SP.seq), kind: kind, title: t(SP_KIND[kind].t), st };
   SP.tabs.push(tab);
   SP.active = tab.id;
   spRender();
@@ -19232,12 +19356,14 @@ function spClose(id) {
     tab.st.streaming = false;
     tab.st.cur = null;
   }
+  if (tab.kind === 'browser') spbReleaseTab(tab);
   SP.tabs.splice(i, 1);
   if (SP.active === id) {
     SP.active = SP.tabs.length ? SP.tabs[SP.tabs.length - 1].id : null;
   }
   if (!SP.tabs.length) spHide();
   else spRender();
+  spbSyncHarnessActive();
 }
 
 /** 切到某个标签。 */
@@ -19268,13 +19394,15 @@ function spRender() {
     // 这个对话还没开过任何侧栏标签：给一句空态，而不是一块看不出状态的空白。
     body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_conv')) + '</div>';
     spSave();
+    spbSyncHarnessActive();
     spbApplyRect();
     return;
   }
   const R = spRenderers[cur.kind];
-  if (!R) { body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_fs')) + '</div>'; spSave(); spbApplyRect(); return; }
+  if (!R) { body.innerHTML = '<div class="spempty">' + esc(t('sp_empty_fs')) + '</div>'; spSave(); spbSyncHarnessActive(); spbApplyRect(); return; }
   R(body, cur);
   spSave();
+  if (SPB_NATIVE) spbSyncHarnessActive();
   // 切标签/重渲染后立刻把新矩形推给原生（收起时 spbApplyRect 自己会置为隐藏）。
   spbApplyRect();
   requestAnimationFrame(spbApplyRect);
@@ -19310,7 +19438,7 @@ function spRenderLauncher(host) {
       const k = b.dataset.spo;
       // 从启动器打开面板：把启动器标签换成该面板（而不是堆一个新标签）。
       const tab = SP.tabs.find(x => x.id === SP.active);
-      if (k === 'browser') {
+      if (k === 'browser' && !SPB_NATIVE) {
         const ex = SP.tabs.find(x => x.kind === 'browser' && x.id !== (tab && tab.id));
         if (ex) {
           if (tab && tab.kind === 'launcher') spClose(tab.id);
@@ -19324,6 +19452,8 @@ function spRenderLauncher(host) {
       if (tab && tab.kind === 'launcher') {
         tab.kind = k;
         tab.title = t(SP_KIND[k].t);
+        tab.st = tab.st || {};
+        if (k === 'browser' && SPB_NATIVE) tab.st.wv = spbNextLabel();
         spRender();
         if (k === 'sidechat') spSideChatInit(tab);
       } else {
@@ -19884,6 +20014,9 @@ function spbPaintMeta(tab, m) {
 
   spbTitle(tab, m);
   spbHint(tab, null);
+  // 空白标签被 agent 导航或站点自己跳转后，st.url 从空变成有值：
+  // 立刻把原生子 webview 从离屏摆回 #spb-host 矩形。
+  if (SPB_NATIVE) spbApplyRect();
 }
 
 /** 设置缩放（适应宽度 / 固定百分比）；截图沿用原始像素尺寸。 */
@@ -19988,6 +20121,16 @@ async function spBrowserMeta(tab) {
     st.metaT = setTimeout(() => spBrowserMeta(tab), 12000);
     return;
   }
+  if (SPB_NATIVE) {
+    const label = await spbEnsureNative(tab);
+    if (!label) {
+      st.metaErr = (st.metaErr || 0) + 1;
+      st.metaT = setTimeout(() => spBrowserMeta(tab), 1200);
+      return;
+    }
+    await spbSetHarnessTab(label);
+    if (gen !== st.metaGen || SP.active !== tab.id) return;
+  }
   try { m = await api('/browser/meta', { timeout: 9000 }); }
   catch (e) { spbHint(tab, e.message, true); }
   if (gen !== st.metaGen || SP.active !== tab.id) return;
@@ -20004,13 +20147,17 @@ async function spBrowserShot(tab) {
   if (SPB_NATIVE) {
     clearTimeout(st.shotT);
     if (!document.hidden && !document.body.classList.contains('sp0') && st.url) {
-      api('/browser/state', { timeout: 8000 }).then(res => {
-        if (res && res.screenshot) {
-          st.shotB64 = res.screenshot;
-          st.shotMime = res.screenshotMime || 'image/jpeg';
-          st.shotAt = Date.now();
-        }
-      }).catch(() => {});
+      const label = await spbEnsureNative(tab);
+      if (label) await spbSetHarnessTab(label);
+      if (SP.active === tab.id) {
+        api('/browser/state', { timeout: 8000 }).then(res => {
+          if (res && res.screenshot) {
+            st.shotB64 = res.screenshot;
+            st.shotMime = res.screenshotMime || 'image/jpeg';
+            st.shotAt = Date.now();
+          }
+        }).catch(() => {});
+      }
     }
     st.shotT = setTimeout(() => spBrowserShot(tab), document.hidden ? 12000 : 6000);
     spbApplyRect();
@@ -20050,6 +20197,11 @@ async function spBrowserShot(tab) {
 /** 统一发 POST，然后让两路轮询尽快回神。 */
 async function spbAct(tab, path, body) {
   try {
+    if (SPB_NATIVE) {
+      const label = await spbEnsureNative(tab);
+      if (!label) throw new Error('browser webview not ready');
+      await spbSetHarnessTab(label);
+    }
     await api(path, { method: 'POST', body: body || {} });
     spbKick(tab, 250, 600);
     return true;
@@ -20061,6 +20213,7 @@ async function spbAct(tab, path, body) {
 
 function spRenderBrowser(host, tab) {
   const st = tab.st || (tab.st = {});
+  if (SPB_NATIVE) spbTabWv(tab);
   if (!st.zoom) {
     let z = null;
     try { z = localStorage.getItem('parable.spb.zoom'); } catch (e) {}
@@ -20081,6 +20234,7 @@ function spRenderBrowser(host, tab) {
       '<button class="spnav" id="spb-back" title="' + esc(t('spb_back')) + '">' + ic('back') + '</button>' +
       '<button class="spnav" id="spb-fwd" title="' + esc(t('spb_fwd')) + '">' + ic('fwd') + '</button>' +
       '<button class="spnav" id="spb-rl" title="' + esc(t('spb_rl')) + '">' + ic('refresh') + '</button>' +
+      (SPB_NATIVE ? '<button class="spnav" id="spb-new" title="' + esc(t('spb_newtab')) + '">+</button>' : '') +
       '<div class="spbaddr">' +
         '<span class="spbsec" id="spb-sec">' + ic('globe') + '</span>' +
         '<input id="spb-url" placeholder="' + esc(t('spb_ph')) + '" spellcheck="false" autocomplete="off">' +
@@ -20142,6 +20296,9 @@ function spRenderBrowser(host, tab) {
     // 有网址就收起空态（原生页就在上面），没网址时它才是唯一可见内容。
     const emp = spbEl('#spb-empty');
     if (emp) emp.hidden = !!st.url;
+    // 每个浏览器标签一打开就把自己的子 WebView2 建好（离屏等待），这样即使
+    // 还是空白页，agent 浏览器工具也能立刻找到这个标签对应的 CDP target。
+    spbEnsureNative(tab);
     requestAnimationFrame(spbApplyRect);
   }
   url.value = st.url || '';
@@ -20162,6 +20319,13 @@ function spRenderBrowser(host, tab) {
 
   spbEl('#spb-back').onclick = () => spbAct(tab, '/browser/back');
   spbEl('#spb-fwd').onclick = () => spbAct(tab, '/browser/forward');
+  const newBtn = spbEl('#spb-new');
+  if (newBtn) newBtn.onclick = () => {
+    // 多子 WebView：工具栏「+」直接开一个全新的浏览器标签页（独立子 webview）。
+    const nt = spOpen('browser');
+    setTimeout(() => { const i = spbEl('#spb-url'); if (i) i.focus(); }, 60);
+    return nt;
+  };
   spbEl('#spb-rl').onclick = () => {
     if (st.url && !st.ready) spbAct(tab, '/browser/stop');
     else spbAct(tab, '/browser/reload');
@@ -20378,8 +20542,6 @@ function spRenderBrowser(host, tab) {
     spbKick(tab, 300, 900);
   }
 }
-
-/** 页面文本（用户展开时才拉，避免每 2.6s 传一整页正文）。 */
 async function spbLoadText(tab) {
   const txt = spbEl('#spb-text');
   const pre = txt && txt.querySelector('pre');
@@ -20387,9 +20549,13 @@ async function spbLoadText(tab) {
   tab.st.textBusy = true;
   pre.textContent = t('spb_text_load');
   try {
+    if (SPB_NATIVE) {
+      const label = await spbEnsureNative(tab);
+      if (label) await spbSetHarnessTab(label);
+    }
     const res = await api('/browser/text', { timeout: 12000 });
     pre.textContent = res.text || '—';
-    tab.st.textLoaded = true;
+    if (SP.active === tab.id) tab.st.textLoaded = true;
   } catch (e) {
     pre.textContent = e.message;
   }

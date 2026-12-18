@@ -513,6 +513,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/git/status", get(git_status))
         .route("/git/diff", get(git_diff))
         .route("/browser/state", get(browser_state))
+        .route("/browser/active", post(browser_active))
         .route("/browser/meta", get(browser_meta))
         .route("/browser/text", get(browser_text))
         .route("/browser/navigate", post(browser_navigate))
