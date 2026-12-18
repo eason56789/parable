@@ -16,3 +16,8 @@ commands.allow = ["browser_rect", "browser_load", "browser_ensure"]
 identifier = "allow-close-choice"
 description = "关闭主窗口时由页面选择后台运行（隐藏到托盘）或直接关闭（退出进程）"
 commands.allow = ["app_hide", "app_quit"]
+
+[[permission]]
+identifier = "allow-touch-drag"
+description = "触屏设备拖动无边框窗口（Windows 10 2004 等旧版 WebView2 原生拖动不可用）"
+commands.allow = ["touch_drag_begin", "touch_drag_move"]

@@ -104,8 +104,17 @@ pub struct PendingInput {
     pub attachments: Vec<crate::agent::Attachment>,
     #[serde(default)]
     pub opts: crate::agent::TurnOptions,
+    /// 引导没赶上步骤边界而回退为队列时的原因码（ZCode 风格：
+    /// guide.noToolBoundary / guide.turnInterrupted / guide.turnFailed /
+    /// guide.noActiveTurn / guide.attachments）。空串表示不是回退项。
+    #[serde(default)]
+    pub fallback_reason: String,
     #[serde(default)]
     pub created_at: u64,
+}
+
+fn default_queue_auto_drain() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -118,6 +127,10 @@ pub struct Session {
     /// active turn. Old session files simply load with an empty list.
     #[serde(default)]
     pub pending: Vec<PendingInput>,
+    /// 队列是否在当前轮结束后自动发送下一条（ZCode queueAutoDrain）。
+    /// 用户取消/出错且还有待发送消息时会被暂停，由用户点「恢复」继续。
+    #[serde(default = "default_queue_auto_drain")]
+    pub queue_auto_drain: bool,
     #[serde(default)]
     pub usage: UsageTotals,
     /// Persistent goal for this session (`/goal`). Lives and dies with the
@@ -336,6 +349,7 @@ impl SessionStore {
             meta,
             messages: Vec::new(),
             pending: Vec::new(),
+            queue_auto_drain: true,
             usage: UsageTotals::default(),
             goal: None,
             team: None,
@@ -684,10 +698,8 @@ impl SessionStore {
         Some(updated)
     }
 
-    /// Turn any steering that was never injected into next-turn queue work.
-    /// This is the fallback ZCode calls when a text-only turn ends before the
-    /// next step boundary: the guidance must not be dropped.
-    pub async fn promote_steer_to_queue(&self, id: &str) -> Vec<PendingInput> {
+    /// 把引导项回退成普通队列项，并记下原因码。
+    pub async fn promote_steer_to_queue(&self, id: &str, reason: &str) -> Vec<PendingInput> {
         if !self.cache.lock().await.contains_key(id) && self.load(id).await.is_none() {
             return Vec::new();
         }
@@ -699,6 +711,9 @@ impl SessionStore {
         for p in &mut s.pending {
             if p.kind == "steer" {
                 p.kind = "queue".into();
+                if p.fallback_reason.is_empty() && !reason.is_empty() {
+                    p.fallback_reason = reason.to_string();
+                }
                 changed.push(p.clone());
             }
         }
@@ -712,6 +727,101 @@ impl SessionStore {
             tracing::error!("session {id}: persist steer fallback failed: {e}");
         }
         changed
+    }
+
+    /// 读取队列自动推进开关。未知会话默认 true（与 ZCode 默认一致）。
+    pub async fn queue_auto_drain(&self, id: &str) -> bool {
+        self.load(id)
+            .await
+            .map(|s| s.queue_auto_drain)
+            .unwrap_or(true)
+    }
+
+    pub async fn set_queue_auto_drain(&self, id: &str, on: bool) -> bool {
+        if !self.cache.lock().await.contains_key(id) && self.load(id).await.is_none() {
+            return false;
+        }
+        let mut cache = self.cache.lock().await;
+        let Some(s) = cache.get_mut(id) else { return false };
+        if s.queue_auto_drain == on {
+            return true;
+        }
+        s.queue_auto_drain = on;
+        s.meta.updated_at = crate::event::now_ms();
+        let snapshot = s.clone();
+        if let Err(e) = self.persist(&snapshot).await {
+            tracing::error!("session {id}: persist queue_auto_drain failed: {e}");
+        }
+        true
+    }
+
+    /// 按 id 原子取出一条待发送项（用于「立即发送」）。
+    pub async fn take_pending_by_id(&self, id: &str, pending_id: &str) -> Option<PendingInput> {
+        if !self.cache.lock().await.contains_key(id) && self.load(id).await.is_none() {
+            return None;
+        }
+        let mut cache = self.cache.lock().await;
+        let s = cache.get_mut(id)?;
+        let pos = s.pending.iter().position(|p| p.id == pending_id)?;
+        let item = s.pending.remove(pos);
+        s.meta.updated_at = crate::event::now_ms();
+        let snapshot = s.clone();
+        if let Err(e) = self.persist(&snapshot).await {
+            tracing::error!("session {id}: persist pending take-by-id failed: {e}");
+        }
+        Some(item)
+    }
+
+    /// 把一条待发送消息移动到同类型另一条之前（before=None 表示移到该类型末尾）。
+    /// 与 ZCode reorderQueueItem 一致：只调整顺序，不改变 kind/内容。
+    pub async fn reorder_pending(
+        &self,
+        id: &str,
+        pending_id: &str,
+        before_id: Option<&str>,
+    ) -> bool {
+        if !self.cache.lock().await.contains_key(id) && self.load(id).await.is_none() {
+            return false;
+        }
+        let mut cache = self.cache.lock().await;
+        let Some(s) = cache.get_mut(id) else { return false };
+        let Some(pos) = s.pending.iter().position(|p| p.id == pending_id) else {
+            return false;
+        };
+        let kind = s.pending[pos].kind.clone();
+        // 只能与同 kind 的项换序；引导项和队列项各自保持相对顺序。
+        if let Some(bid) = before_id {
+            let Some(bt) = s.pending.iter().position(|p| p.id == bid) else {
+                return false;
+            };
+            if s.pending[bt].kind != kind || bt == pos {
+                return false;
+            }
+        }
+        let item = s.pending.remove(pos);
+        match before_id {
+            Some(bid) => {
+                let Some(bt) = s.pending.iter().position(|p| p.id == bid) else {
+                    s.pending.push(item);
+                    return false;
+                };
+                s.pending.insert(bt, item);
+            }
+            None => {
+                // 插到同 kind 最后一项之后（如果它是唯一一条就保持原位）。
+                let last = s.pending.iter().rposition(|p| p.kind == kind);
+                match last {
+                    Some(i) => s.pending.insert(i + 1, item),
+                    None => s.pending.push(item),
+                }
+            }
+        }
+        s.meta.updated_at = crate::event::now_ms();
+        let snapshot = s.clone();
+        if let Err(e) = self.persist(&snapshot).await {
+            tracing::error!("session {id}: persist pending reorder failed: {e}");
+        }
+        true
     }
 
     /// 整份写入一个会话（导入路径用）。
@@ -1643,6 +1753,7 @@ mod tests {
             meta: SessionSummary { id: "s_import1".into(), title: "old chat".into(), ..Default::default() },
             messages: vec![msg("hello"), msg("world")],
             pending: Vec::new(),
+            queue_auto_drain: true,
             usage: UsageTotals::default(),
             goal: None,
             team: None,
@@ -1660,6 +1771,7 @@ mod tests {
             meta: SessionSummary::default(),
             messages: Vec::new(),
             pending: Vec::new(),
+            queue_auto_drain: true,
             usage: UsageTotals::default(),
             goal: None,
             team: None,
@@ -1770,6 +1882,7 @@ mod tests {
             meta: SessionSummary { id: "../evil".into(), ..Default::default() },
             messages: Vec::new(),
             pending: Vec::new(),
+            queue_auto_drain: true,
             usage: UsageTotals::default(),
             goal: None,
             team: None,
@@ -1967,6 +2080,7 @@ mod tests {
             },
             messages: Vec::new(),
             pending: Vec::new(),
+            queue_auto_drain: true,
             usage: UsageTotals::default(),
             goal: None,
             team: Some(team),
@@ -1997,6 +2111,7 @@ mod tests {
             text: text.into(),
             attachments: Vec::new(),
             opts: crate::agent::TurnOptions::default(),
+            fallback_reason: String::new(),
             created_at: 1,
         };
         store.add_pending(&s.meta.id, item("p1", "queue", "first")).await.unwrap();
@@ -2008,8 +2123,9 @@ mod tests {
         assert_eq!(taken[0].id, "p1");
         assert_eq!(store.pending(&s.meta.id).await.len(), 2);
         assert!(store.update_pending_text(&s.meta.id, "p2", "edited").await.is_some());
-        let promoted = store.promote_steer_to_queue(&s.meta.id).await;
+        let promoted = store.promote_steer_to_queue(&s.meta.id, "guide.noToolBoundary").await;
         assert_eq!(promoted[0].id, "p3");
+        assert_eq!(promoted[0].fallback_reason, "guide.noToolBoundary");
         assert_eq!(store.pending(&s.meta.id).await[1].kind, "queue");
         assert!(store.remove_pending(&s.meta.id, "p2").await.is_some());
         let _ = std::fs::remove_dir_all(&root);
@@ -2097,6 +2213,7 @@ mod tests {
                     user_text("next"),
                 ],
                 pending: Vec::new(),
+            queue_auto_drain: true,
                 usage: UsageTotals::default(),
                 goal: None,
                 team: None,

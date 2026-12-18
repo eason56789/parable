@@ -390,9 +390,21 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/sessions/{id}/messages", get(session_messages).delete(truncate_messages))
         .route("/sessions/{id}/pending", get(list_pending))
         .route(
+            "/sessions/{id}/pending/auto-drain",
+            post(set_pending_auto_drain),
+        )
+        .route(
+            "/sessions/{id}/pending/clear",
+            post(clear_pending_queue),
+        )
+        .route(
             "/sessions/{id}/pending/{pid}",
             patch(edit_pending).delete(delete_pending),
         )
+        .route("/sessions/{id}/pending/{pid}/reorder", post(reorder_pending))
+        .route("/sessions/{id}/pending/{pid}/send", post(send_pending_now))
+        .route("/sessions/{id}/pending/{pid}/lock", post(lock_pending_edit))
+        .route("/sessions/{id}/pending/{pid}/unlock", post(unlock_pending_edit))
         .route("/sessions/{id}/compact", post(compact_session))
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))

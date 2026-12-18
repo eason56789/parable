@@ -156,6 +156,7 @@ pub(crate) async fn enqueue_busy(
             "queued": true,
             "pendingId": item.id,
             "mode": item.kind,
+            "fallbackReason": item.fallback_reason,
         }))
         .into_response(),
         Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e.to_string()}))).into_response(),
@@ -172,7 +173,90 @@ pub(crate) async fn list_pending(
     State(state): State<SharedState>,
     Path(id): Path<String>,
 ) -> Response {
-    Json(json!({"pending": state.agent.pending_inputs(&id).await})).into_response()
+    let pending = state.agent.pending_inputs(&id).await;
+    let auto_drain = state.agent.pending_auto_drain(&id).await;
+    Json(json!({"pending": pending, "autoDrain": auto_drain})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PendingReorderReq {
+    #[serde(default, rename = "beforeId", alias = "before_id")]
+    before_id: Option<String>,
+}
+
+pub(crate) async fn clear_pending_queue(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Response {
+    let cleared = state.agent.clear_pending_queue(&id).await;
+    Json(json!({"ok": true, "cleared": cleared})).into_response()
+}
+
+pub(crate) async fn reorder_pending(
+    State(state): State<SharedState>,
+    Path((id, pending_id)): Path<(String, String)>,
+    Json(req): Json<PendingReorderReq>,
+) -> Response {
+    let before = req.before_id.as_deref();
+    if state
+        .agent
+        .reorder_pending_input(&id, &pending_id, before)
+        .await
+    {
+        Json(json!({"ok": true})).into_response()
+    } else {
+        bad_request("cannot reorder that pending message")
+    }
+}
+
+pub(crate) async fn send_pending_now(
+    State(state): State<SharedState>,
+    Path((id, pending_id)): Path<(String, String)>,
+) -> Response {
+    match state.agent.send_pending_now(&id, &pending_id).await {
+        Ok(status) => Json(json!({"ok": true, "status": status})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PendingAutoDrainReq {
+    #[serde(default, rename = "autoDrain", alias = "auto_drain")]
+    auto_drain: Option<bool>,
+    #[serde(default)]
+    on: Option<bool>,
+}
+
+pub(crate) async fn set_pending_auto_drain(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Json(req): Json<PendingAutoDrainReq>,
+) -> Response {
+    let on = req.auto_drain.or(req.on).unwrap_or(true);
+    if state.agent.set_queue_auto_drain(&id, on).await {
+        Json(json!({"ok": true, "autoDrain": on})).into_response()
+    } else {
+        not_found("session")
+    }
+}
+
+pub(crate) async fn lock_pending_edit(
+    State(state): State<SharedState>,
+    Path((id, pending_id)): Path<(String, String)>,
+) -> Response {
+    if state.agent.lock_pending_edit(&id, &pending_id).await {
+        Json(json!({"ok": true})).into_response()
+    } else {
+        not_found("pending message")
+    }
+}
+
+pub(crate) async fn unlock_pending_edit(
+    State(state): State<SharedState>,
+    Path((id, _pending_id)): Path<(String, String)>,
+) -> Response {
+    state.agent.unlock_pending_edit(&id).await;
+    Json(json!({"ok": true})).into_response()
 }
 
 pub(crate) async fn edit_pending(

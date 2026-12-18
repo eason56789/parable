@@ -244,6 +244,10 @@ pub struct AgentRuntime {
     /// 后台终端注册表：`bash(background:true)` 交给它跑，UI 的「后台终端」
     /// 分区与模型看到的是同一批 job。未挂载时后台执行退化为普通前台调用。
     pub terms: Option<crate::term::TerminalRegistry>,
+    /// 「立即发送」抢占当前轮时保留队列自动推进（ZCode preserveQueueAutoDrainOnCancel）。
+    preempting: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// 正在编辑的待发送项（session_id -> pending_id）。编辑期间不自动取队首发送。
+    pending_edit_locks: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl AgentRuntime {
@@ -446,6 +450,8 @@ impl AgentRuntime {
             )),
             mcp: Arc::new(crate::mcp::McpManager::new()),
             terms: None,
+            preempting: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            pending_edit_locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -506,9 +512,18 @@ impl AgentRuntime {
         self.store.pending(session_id).await
     }
 
+    pub async fn pending_auto_drain(&self, session_id: &str) -> bool {
+        self.store.queue_auto_drain(session_id).await
+    }
+
     pub async fn remove_pending_input(&self, session_id: &str, pending_id: &str) -> Option<PendingInput> {
         let removed = self.store.remove_pending(session_id, pending_id).await;
         if removed.is_some() {
+            let mut locks = self.pending_edit_locks.lock().await;
+            if locks.get(session_id).map(|s| s.as_str()) == Some(pending_id) {
+                locks.remove(session_id);
+            }
+            drop(locks);
             self.publish_pending(session_id).await;
         }
         removed
@@ -527,6 +542,153 @@ impl AgentRuntime {
         updated
     }
 
+    pub async fn reorder_pending_input(
+        &self,
+        session_id: &str,
+        pending_id: &str,
+        before_id: Option<&str>,
+    ) -> bool {
+        let ok = self.store.reorder_pending(session_id, pending_id, before_id).await;
+        if ok {
+            self.publish_pending(session_id).await;
+        }
+        ok
+    }
+
+    /// 编辑中的队首不参与自动发送（ZCode 的 queueHeadEditLocked 语义）。
+    pub async fn lock_pending_edit(&self, session_id: &str, pending_id: &str) -> bool {
+        if !self.store.pending(session_id).await.iter().any(|p| p.id == pending_id) {
+            return false;
+        }
+        self.pending_edit_locks
+            .lock()
+            .await
+            .insert(session_id.to_string(), pending_id.to_string());
+        true
+    }
+
+    pub async fn unlock_pending_edit(&self, session_id: &str) {
+        let removed = self.pending_edit_locks.lock().await.remove(session_id);
+        if removed.is_some() && self.pending_auto_drain(session_id).await {
+            self.drain_queue(session_id).await;
+        }
+    }
+
+    /// 暂停/恢复自动发送队列（ZCode setQueueAutoDrain）。恢复时如果会话空闲，
+    /// 立刻把队首作为下一轮发送。
+    pub async fn set_queue_auto_drain(&self, session_id: &str, on: bool) -> bool {
+        let ok = self.store.set_queue_auto_drain(session_id, on).await;
+        if ok {
+            self.publish_pending(session_id).await;
+            if on {
+                self.drain_queue(session_id).await;
+            }
+        }
+        ok
+    }
+
+    /// 清空排队中的普通队列项（「清空队列并发送」用）；引导项不动。
+    pub async fn clear_pending_queue(&self, session_id: &str) -> usize {
+        let items = self.store.take_pending(session_id, "queue", usize::MAX).await;
+        if items.is_empty() {
+            return 0;
+        }
+        self.pending_edit_locks.lock().await.remove(session_id);
+        self.publish_pending(session_id).await;
+        items.len()
+    }
+
+    /// 立即发送一条排队消息（ZCode sendQueuedNow）：
+    /// - 当前轮还在跑：中断它（保留 autoDrain，不把队列标成暂停），等它收尾
+    ///   后把这一条作为新一轮启动；
+    /// - 会话空闲（队列被暂停或正在等待）：直接启动这一条。
+    pub async fn send_pending_now(
+        &self,
+        session_id: &str,
+        pending_id: &str,
+    ) -> Result<String, HarnessError> {
+        let item = self
+            .store
+            .take_pending_by_id(session_id, pending_id)
+            .await
+            .ok_or_else(|| HarnessError::NotFound(format!("pending {pending_id}")))?;
+        self.pending_edit_locks.lock().await.remove(session_id);
+        self.publish_pending(session_id).await;
+        let pid = pending_id.to_string();
+        if self.is_running(session_id).await {
+            self.preempting.lock().await.insert(session_id.to_string());
+            self.interrupt(session_id).await;
+            let me = self.clone();
+            let sid = session_id.to_string();
+            let item2 = item.clone();
+            tokio::spawn(async move {
+                // 等旧轮真正收尾：不仅 running 槽位要清空，旧轮 wrapper 也必须
+                // 已经读取并清掉 preempting 标记（否则会被误判成普通取消而暂停队列）。
+                let mut stopped = false;
+                for _ in 0..2000 {
+                    let still_running = me.is_running(&sid).await;
+                    let still_marked = me.preempting.lock().await.contains(&sid);
+                    if !still_running && !still_marked {
+                        stopped = true;
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                if !stopped {
+                    me.preempting.lock().await.remove(&sid);
+                    let _ = me.store.add_pending_front(&sid, item2).await;
+                    me.publish_pending(&sid).await;
+                    me.hub.publish(
+                        &sid,
+                        "queue.error",
+                        json!({"pendingId": pid, "message": "turn did not stop in time"}),
+                    );
+                    return;
+                }
+                match me
+                    .start_turn(&sid, &item2.text, item2.attachments.clone(), item2.opts.clone())
+                    .await
+                {
+                    Ok(turn_id) => {
+                        me.hub.publish(
+                            &sid,
+                            "queue.started",
+                            json!({"pendingId": pid, "turnId": turn_id, "preempted": true}),
+                        );
+                    }
+                    Err(e) => {
+                        let _ = me.store.add_pending_front(&sid, item2).await;
+                        me.publish_pending(&sid).await;
+                        me.hub.publish(
+                            &sid,
+                            "queue.error",
+                            json!({"pendingId": pid, "message": e.to_string()}),
+                        );
+                    }
+                }
+            });
+            return Ok("promoting".into());
+        }
+        match self
+            .start_turn(session_id, &item.text, item.attachments.clone(), item.opts.clone())
+            .await
+        {
+            Ok(turn_id) => {
+                self.hub.publish(
+                    session_id,
+                    "queue.started",
+                    json!({"pendingId": pending_id, "turnId": turn_id}),
+                );
+                Ok("started".into())
+            }
+            Err(e) => {
+                let _ = self.store.add_pending_front(session_id, item).await;
+                self.publish_pending(session_id).await;
+                Err(e)
+            }
+        }
+    }
+
     /// Add a busy-time input. `steer` is only eligible while a turn is actually
     /// running and has no attachments; everything else becomes next-turn queue
     /// work, exactly like ZCode's prompt-admission fallback.
@@ -539,10 +701,16 @@ impl AgentRuntime {
         requested: &str,
     ) -> Result<PendingInput, HarnessError> {
         let running = self.is_running(session_id).await;
-        let kind = if requested == "steer" && running && attachments.is_empty() {
-            "steer"
+        let (kind, fallback_reason) = if requested == "steer" {
+            if running && attachments.is_empty() {
+                ("steer", "")
+            } else if !running {
+                ("queue", "guide.noActiveTurn")
+            } else {
+                ("queue", "guide.attachments")
+            }
         } else {
-            "queue"
+            ("queue", "")
         };
         let item = PendingInput {
             id: format!("p_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]),
@@ -550,6 +718,7 @@ impl AgentRuntime {
             text: text.to_string(),
             attachments,
             opts,
+            fallback_reason: fallback_reason.to_string(),
             created_at: crate::event::now_ms(),
         };
         self.store.add_pending(session_id, item.clone()).await?;
@@ -564,9 +733,13 @@ impl AgentRuntime {
         // Steering that can no longer be injected becomes queue work.
         let mut actual = item;
         if actual.kind == "steer" && !self.is_running(session_id).await {
-            let promoted = self.store.promote_steer_to_queue(session_id).await;
+            let promoted = self
+                .store
+                .promote_steer_to_queue(session_id, "guide.noActiveTurn")
+                .await;
             if !promoted.is_empty() {
                 actual.kind = "queue".into();
+                actual.fallback_reason = "guide.noActiveTurn".into();
                 self.publish_pending(session_id).await;
             }
         }
@@ -578,14 +751,25 @@ impl AgentRuntime {
 
     async fn publish_pending(&self, session_id: &str) {
         let pending = self.store.pending(session_id).await;
-        self.hub
-            .publish(session_id, "pending.changed", json!({"pending": pending}));
+        let auto_drain = self.store.queue_auto_drain(session_id).await;
+        let running = self.is_running(session_id).await;
+        self.hub.publish(
+            session_id,
+            "pending.changed",
+            json!({"pending": pending, "autoDrain": auto_drain, "running": running}),
+        );
     }
 
     /// Start the oldest queued prompt after a normal turn end. A goal that is
     /// still active owns the next turn, so queue work waits behind it.
     pub async fn drain_queue(&self, session_id: &str) {
         if self.is_running(session_id).await || self.store.is_archived(session_id).await {
+            return;
+        }
+        if !self.store.queue_auto_drain(session_id).await {
+            return;
+        }
+        if self.pending_edit_locks.lock().await.contains_key(session_id) {
             return;
         }
         if self
@@ -621,7 +805,9 @@ impl AgentRuntime {
             }
             Err(e) => {
                 // Put it back at the head: a failure must not eat user input.
+                // ZCode 自动推进失败会暂停队列，避免每条消息都撞同一个错误。
                 let _ = self.store.add_pending_front(session_id, item).await;
+                let _ = self.store.set_queue_auto_drain(session_id, false).await;
                 self.publish_pending(session_id).await;
                 self.hub.publish(
                     session_id,
@@ -780,15 +966,15 @@ impl AgentRuntime {
 
     /// Steering that never reached another model step (text-only turn end,
     /// cancellation, or a failed stream) falls back to next-turn queue.
-    async fn fallback_steering(&self, session_id: &str, turn_id: &str) {
-        let promoted = self.store.promote_steer_to_queue(session_id).await;
+    async fn fallback_steering(&self, session_id: &str, turn_id: &str, reason: &str) {
+        let promoted = self.store.promote_steer_to_queue(session_id, reason).await;
         if promoted.is_empty() {
             return;
         }
         self.hub.publish(
             session_id,
             "steer.fallback",
-            json!({"turnId": turn_id, "items": promoted}),
+            json!({"turnId": turn_id, "items": promoted, "reason": reason}),
         );
         self.publish_pending(session_id).await;
     }
@@ -990,7 +1176,17 @@ impl AgentRuntime {
                 }
             }
             me.running.lock().await.remove(&sid);
+            let preempted = me.preempting.lock().await.remove(&sid);
             let drain_ok = !cancelled && !panicked && res.is_ok();
+            // ZCode：取消或出错时如果还有待发送项，暂停队列自动推进，
+            // 避免用户刚按下停止就立刻又起一轮。send-now 抢占除外。
+            if !drain_ok && !preempted {
+                let pending = me.store.pending(&sid).await;
+                if !pending.is_empty() && me.store.queue_auto_drain(&sid).await {
+                    let _ = me.store.set_queue_auto_drain(&sid, false).await;
+                    me.publish_pending(&sid).await;
+                }
+            }
             // /goal auto-continuation: 正常结束与出错路径都进入判定
             //（cancelled 在 goal_after_turn 内部单独处理为 paused）。run_turn
             // 一旦失败也进入，goal 状态机才不会被一次模型故障卡死。
@@ -2698,8 +2894,18 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         }; // 'turn
 
         // Steering that never reached another model step belongs to the next
-        // turn, not the void. This is ZCode's best-effort guide fallback.
-        self.fallback_steering(session_id, turn_id).await;
+        // turn, not the void. This is ZCode's best-effort guide fallback;
+        // keep the reason code so the UI can explain why it moved to queue.
+        let interrupted = cancel.is_cancelled()
+            || matches!(&result, Ok(s) if s == "cancelled");
+        let fallback_reason = if interrupted {
+            "guide.turnInterrupted"
+        } else if result.is_err() {
+            "guide.turnFailed"
+        } else {
+            "guide.noToolBoundary"
+        };
+        self.fallback_steering(session_id, turn_id, fallback_reason).await;
 
         // 统一收尾：所有出口（正常/取消/出错）都走这里记账并发布 turn.end。
         // 先归还防休眠锁（看门狗线程随之退出）。
@@ -2756,7 +2962,15 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         }
                         _ => None,
                     });
-                outcomes.push((id.to_string(), out.for_model, out.ok, display, img));
+                // DSH spill-policy：超大纯文本结果写到会话级私有文件，模型只拿首尾预览，
+                // 完整结果可用 read_file / grep 取回。read_file 自身与图片结果原样放行。
+                let for_model = if name == "read_file" || matches!(out.display, DisplayKind::Image { .. }) {
+                    out.for_model
+                } else {
+                    crate::spill::maybe_spill(session_id, name, id, &out.for_model)
+                        .unwrap_or(out.for_model)
+                };
+                outcomes.push((id.to_string(), for_model, out.ok, display, img));
             }
             Err(e) => {
                 self.emit_tool_error(session_id, turn_id, id, name, &e).await;

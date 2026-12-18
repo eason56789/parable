@@ -266,7 +266,7 @@ fn main() {
                                             if ev.kind == "tool.call" {
                                                 let tool = ev.payload.get("tool")
                                                     .and_then(|v| v.as_str()).unwrap_or("");
-                                                if tool.starts_with("browser_") || tool.starts_with("desktop_") || tool.starts_with("computer_") {
+                                                if tool.starts_with("browser_") || tool.starts_with("desktop_") {
                                                     let h = ov_handle.clone();
                                                     tauri::async_runtime::spawn_blocking(move || {
                                                         let _ = ensure_browser_blocking(&h);
@@ -401,6 +401,8 @@ fn main() {
             browser_rect,
             browser_load,
             browser_ensure,
+        touch_drag_begin,
+        touch_drag_move,
             app_hide,
             app_quit
         ])
@@ -857,7 +859,6 @@ mod glass {
     extern "system" {
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
-        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
         fn GetSystemMetrics(index: i32) -> i32;
         fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
         fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
@@ -1404,6 +1405,116 @@ fn browser_rect(
     Ok(())
 }
 
+/// 触屏拖动窗口（Windows 10 2004 等旧版 WebView2 的 `start_dragging` 依赖
+/// 鼠标按键状态，触摸指针无法驱动原生标题栏拖动循环）。这里由页面把手指
+/// 的屏幕坐标传进来，壳层直接 SetWindowPos 移动窗口，不依赖原生拖动。
+#[cfg(windows)]
+mod touch_drag {
+    use std::sync::{Mutex, OnceLock};
+
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+    }
+
+    struct State {
+        hwnd: isize,
+        wx: i32,
+        wy: i32,
+        sx: f64,
+        sy: f64,
+    }
+
+    static STATE: OnceLock<Mutex<Option<State>>> = OnceLock::new();
+    fn slot() -> &'static Mutex<Option<State>> {
+        STATE.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn begin(hwnd: isize, sx: f64, sy: f64) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        unsafe {
+            // 最大化时先还原，用户从标题栏一拉就回到普通窗口，符合系统行为。
+            if IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, 9); // SW_RESTORE
+            }
+            let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut r) == 0 {
+                return false;
+            }
+            let mut g = slot().lock().unwrap_or_else(|p| p.into_inner());
+            *g = Some(State { hwnd, wx: r.left, wy: r.top, sx, sy });
+            true
+        }
+    }
+
+    pub fn mv(hwnd: isize, sx: f64, sy: f64, scale: f64) -> bool {
+        let scale = if scale.is_finite() && scale > 0.1 { scale } else { 1.0 };
+        let mut g = slot().lock().unwrap_or_else(|p| p.into_inner());
+        let Some(st) = g.as_mut() else { return false };
+        if st.hwnd != hwnd {
+            return false;
+        }
+        let dx = ((sx - st.sx) * scale).round() as i32;
+        let dy = ((sy - st.sy) * scale).round() as i32;
+        unsafe {
+            // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            SetWindowPos(hwnd, 0, st.wx + dx, st.wy + dy, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+        true
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn touch_drag_begin(app: tauri::AppHandle, sx: f64, sy: f64) -> bool {
+    use tauri::Manager;
+    let Some(win) = app.get_window("main") else { return false };
+    let Ok(h) = win.hwnd() else { return false };
+    touch_drag::begin(h.0 as isize, sx, sy)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn touch_drag_begin(_app: tauri::AppHandle, _sx: f64, _sy: f64) -> bool {
+    false
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn touch_drag_move(app: tauri::AppHandle, sx: f64, sy: f64, scale: f64) -> bool {
+    use tauri::Manager;
+    let Some(win) = app.get_window("main") else { return false };
+    let Ok(h) = win.hwnd() else { return false };
+    touch_drag::mv(h.0 as isize, sx, sy, scale)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn touch_drag_move(_app: tauri::AppHandle, _sx: f64, _sy: f64, _scale: f64) -> bool {
+    false
+}
+
 /// 关闭窗口时用户选「后台运行」：只隐藏主窗口，进程、托盘、任务与手机连接
 /// 全部继续运行（由页面关闭弹窗 invoke）。
 #[tauri::command]
@@ -1467,7 +1578,10 @@ fn ensure_browser_blocking(handle: &tauri::AppHandle) -> Result<(), String> {
         );
         match res {
             Ok(wv) => {
-                let _ = wv.hide();
+                // 不要 hide：被隐藏的 WebView2 会暂停合成/渲染，agent 通过 CDP
+                // 调用 Page.captureScreenshot 时经常卡到 45s 超时。停在屏幕外
+                // (-4000,-4000) 并保持可见，既有内容可截，又不打扰用户。
+                let _ = wv.show();
                 tracing::info!("child webview 'browser' created lazily (cdp {bw_port})");
                 let _ = tx.send(Ok(()));
             }

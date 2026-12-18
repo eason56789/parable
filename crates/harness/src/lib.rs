@@ -26,6 +26,7 @@ pub mod schedule;
 pub mod server;
 pub mod session;
 pub mod skills;
+pub mod spill;
 pub mod subagent;
 pub mod team;
 pub mod term;

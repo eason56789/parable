@@ -98,10 +98,11 @@ body.has-bg .sbtn:hover{background:color-mix(in srgb,var(--hov) 60%,transparent)
    输入框里的文字仍然压在「模糊底 + 半透明面」上，对比度不掉。 */
 body.has-bg #comp::before{background:linear-gradient(transparent,color-mix(in srgb,var(--bg) var(--bg-a),transparent) 26px)}
 body.has-bg .box{background:color-mix(in srgb,var(--input) var(--bg-a),transparent)}
-/* 顶部渐隐蒙版（#main::after，52px，从实色 var(--bg) 起头 + 8px 模糊）是
-   纯视觉修饰：有底图时它就是压在画面顶端的一条黑带。直接整层去掉，
-   画面完全干净（滚动内容的可读性由文字本身保证）。 */
-body.has-bg #main::after{content:none;display:none}
+/* 顶部羽化蒙版：有底图/毛玻璃时不能再用整块实色（那是压在最上面的黑带），
+   改成低不透明度的主题雾 + 背景模糊，并用纵向渐隐 mask 羽化掉下半段。 */
+body.has-bg #main::after{
+  background:linear-gradient(to bottom,color-mix(in srgb,var(--bg) 46%,transparent) 0%,color-mix(in srgb,var(--bg) 18%,transparent) 58%,transparent 100%);
+  -webkit-backdrop-filter:blur(10px) saturate(1.04);backdrop-filter:blur(10px) saturate(1.04)}
 /* 弹窗类保持实色：短文本压在照片上也要可读（与整页半透明不冲突）。 */
 body.has-bg .cfmb,body.has-bg #aum .aumb,body.has-bg #injm .aumb{background:color-mix(in srgb,var(--bg) 94%,transparent);
   -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
@@ -115,6 +116,9 @@ body.has-bg .cfmb,body.has-bg #aum .aumb,body.has-bg #injm .aumb{background:colo
 .bgacts .btn[disabled]{opacity:.45;pointer-events:none}
 .bghint{margin-top:8px;color:var(--fg2);font:11.5px/1.6 var(--sans)}
 #tb{height:46px;flex:none;display:flex;align-items:center;gap:4px;padding:0 14px;position:relative;user-select:none}
+/* 触屏拖动：阻止浏览器把手指在标题栏上的滑动当成滚动/缩放手势，
+   否则 pointermove 会被 pointercancel 打断，旧版 WebView2 上完全拖不动。 */
+#tb,[data-tauri-drag-region]{touch-action:none;-webkit-user-select:none;user-select:none}
 /* 无边框窗口：#tb 兼作拖拽区（drag region）+ 自绘窗口控制键。
    按钮贴右缘（无 padding 遮挡），宽 46px、通高，对齐系统按键的落点。
    字形不手画：直接用 Windows 自带的图标字体（Segoe Fluent Icons / Segoe MDL2
@@ -212,11 +216,13 @@ body.chat #mh{opacity:1}
 #chat{position:absolute;inset:0;overflow-y:auto;scrollbar-gutter:stable both-edges;padding:56px 20px calc(var(--ch,150px) + 8px);opacity:0;pointer-events:none;transition:opacity calc(.6s * var(--animd))}
 body.chat #chat{opacity:1;pointer-events:auto}
 /* 顶部渐隐蒙版：滚到标题下方的内容渐渐模糊、变暗融入背景，不再硬切 */
-#main::after{content:'';position:absolute;top:0;left:0;right:0;height:52px;z-index:1;pointer-events:none;
-  background:linear-gradient(to bottom,var(--bg) 0%,color-mix(in srgb,var(--bg) 62%,transparent) 62%,transparent 100%);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
-  -webkit-mask-image:linear-gradient(to bottom,#000 18%,transparent 100%);
-  mask-image:linear-gradient(to bottom,#000 18%,transparent 100%)}
+#main::after{content:'';position:absolute;top:0;left:0;right:0;height:54px;z-index:1;pointer-events:none;
+  opacity:0;transition:opacity calc(.45s * var(--animd));
+  background:linear-gradient(to bottom,color-mix(in srgb,var(--bg) 84%,transparent) 0%,color-mix(in srgb,var(--bg) 56%,transparent) 58%,transparent 100%);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 38%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 38%,transparent 100%)}
+body.chat #main::after{opacity:1}
 .col{max-width:var(--w);margin:0 auto}
 .msg{animation:rise calc(.7s * var(--animd)) cubic-bezier(.16,.84,.3,1) both}
 @keyframes rise{from{opacity:0;transform:translateY(14px);filter:blur(var(--blur))}}
@@ -451,6 +457,11 @@ body.chat #chat{opacity:1;pointer-events:auto}
 #qdock .qhd{display:flex;align-items:center;gap:7px;padding:6px 10px;border-bottom:.5px solid var(--line);color:var(--fg2);font:11.5px var(--sans);user-select:none}
 #qdock .qdot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
 #qdock .qmode{margin-left:auto;padding:1px 6px;border:.5px solid var(--line);border-radius:5px;font:10.5px var(--sans);color:var(--fg2)}
+#qdock .qmode.paused{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,var(--line))}
+#qresume{margin-left:6px;padding:2px 8px;border:.5px solid var(--line);border-radius:6px;background:none;color:var(--accent);font:10.5px var(--sans);cursor:pointer}
+#qresume:hover{background:var(--hov)}
+#qresume[hidden]{display:none}
+#qdock.paused .qdot{background:var(--warn);opacity:.7}
 #qlist{max-height:168px;overflow-y:auto;padding:4px}
 .qrow{display:flex;align-items:center;gap:7px;padding:6px 7px;border-radius:8px;transition:background-color calc(.2s * var(--animd))}
 .qrow:hover{background:var(--hov)}
@@ -459,9 +470,12 @@ body.chat #chat{opacity:1;pointer-events:auto}
 .qbody{flex:1;min-width:0}
 .qtext{color:var(--fg);font:12.5px var(--sans);line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .qhint{color:var(--fg2);font:10.5px var(--sans);margin-top:1px}
-.qact{flex:none;width:24px;height:24px;border:0;background:none;border-radius:6px;color:var(--fg2);display:grid;place-items:center;cursor:pointer}
+.qact{flex:none;width:24px;height:24px;border:0;background:none;border-radius:6px;color:var(--fg2);display:grid;place-items:center;cursor:pointer;font:12px var(--sans)}
 .qact:hover{background:var(--hov);color:var(--fg)}
 .qact svg{width:14px;height:14px}
+.qact.qsend{width:auto;padding:0 7px;color:var(--accent);border:.5px solid color-mix(in srgb,var(--accent) 30%,var(--line))}
+.qact.qsend:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.qact.qmove{font-size:11px;line-height:1}
 .qeditwrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .qeditwrap textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:36px;max-height:120px;border:.5px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);font:12.5px var(--sans);padding:6px 8px;outline:0}
 .qeditwrap textarea:focus{border-color:var(--accent)}
@@ -1305,6 +1319,16 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
   opacity:0;pointer-events:none;
   transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
 #cfm.open,#pib.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+/* 队列暂停时发送新消息的三选一确认（ZCode heldQueueInputRequiresChoice）。 */
+#qcm{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;
+  background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);
+  opacity:0;pointer-events:none;
+  transition:opacity calc(.28s * var(--animd)) ease,background-color calc(.28s * var(--animd)) ease,backdrop-filter calc(.28s * var(--animd)) ease}
+#qcm.open{opacity:1;pointer-events:auto;background:rgba(0,0,0,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#qcm.open .cfmb{opacity:1;transform:none}
+#qcm .cfmb{width:min(440px,92vw)}
+#qcm .cfma{flex-wrap:wrap}
+#qcm .qcmd{font:13px/1.55 var(--sans);color:var(--fg2);margin-top:8px}
 .cfmb{width:min(400px,92vw);background:var(--bg);border:.5px solid var(--line);border-radius:14px;
   padding:22px 24px 18px;box-shadow:0 24px 64px rgba(0,0,0,.34);
   opacity:0;transform:translateY(10px) scale(.97);
@@ -2748,6 +2772,10 @@ body.glass.setopen #win{visibility:hidden}
 /* 插件 / 自动化 / 团队是自绘整页（#pg 铺满 --bg）：同样透出来；
    它盖住的聊天区藏起来，否则会透出两层内容。 */
 body.glass #pg{background:color-mix(in srgb,var(--bg) var(--bg-a),transparent)}
+/* 插件/自动化/团队页装在 #main 里：毛玻璃下 #main 自己那层 --bg-a 会叠在
+   #pg 下面，两层半透明相乘后接近完全不透明。页面打开时撤掉 #main 底色，
+   只保留 #pg 这一层，桌面就能透上来（与设置页的手感一致）。 */
+body.glass.page-open #main{background:transparent!important}
 body.glass.page-open #mh,body.glass.page-open #chat,
 body.glass.page-open #comp,body.glass.page-open #jump{visibility:hidden}
 /* 毛玻璃背板必须是「这一帧的窗口位置」，任何过渡都等于给它加延迟：
@@ -2970,7 +2998,7 @@ body.kbopen{height:var(--vvh,100%)}
         <div class="gr"><h1 id="gt"></h1></div>
         <div id="goalbar"></div>
         <div id="qdock" hidden>
-          <div class="qhd"><span class="qdot"></span><span id="qtitle"></span><span id="qmode" class="qmode"></span></div>
+          <div class="qhd"><span class="qdot"></span><span id="qtitle"></span><span id="qmode" class="qmode"></span><button id="qresume" hidden></button></div>
           <div id="qlist"></div>
         </div>
         <div class="box">
@@ -3098,6 +3126,16 @@ body.kbopen{height:var(--vvh,100%)}
 <div id="cfm"><div class="cfmb">
   <div class="cfmt"></div>
   <div class="cfma"><button class="btn ghost" data-cf="0"></button><button class="btn danger" data-cf="1"></button></div>
+</div></div>
+<!-- 队列暂停且仍有待发送消息时，发送新消息前询问：清空队列 / 保留队列。 -->
+<div id="qcm"><div class="cfmb">
+  <div class="cfmt" id="qcm-t"></div>
+  <div class="qcmd" id="qcm-d"></div>
+  <div class="cfma">
+    <button class="btn ghost" data-qc="cancel"></button>
+    <button class="btn ghost" data-qc="keep"></button>
+    <button class="btn danger" data-qc="clear"></button>
+  </div>
 </div></div>
 <!-- 关闭窗口确认：后台运行（隐藏到托盘）/ 直接关闭（退出进程），可勾选记住。 -->
 <div id="closem" role="dialog" aria-modal="true" aria-labelledby="clsm-t"><div class="cfmb clsmb">
@@ -8952,15 +8990,30 @@ let expectBubble = false;
 
 /* ---------------------------------------------------------------- pending queue / steering */
 let PENDING = [];
+let QAUTO = true;          // 队列是否自动推进（ZCode queueAutoDrain）
+let QEDIT = null;          // 正在编辑的待发送项 id（编辑期间不重绘列表）
+let QHELD = false;         // 队列暂停三选一弹窗正在等待用户选择
 
 function qLoad() {
-  if (!conv || !conv.id) { PENDING = []; qRender(); return; }
+  if (!conv || !conv.id) { PENDING = []; QAUTO = true; QEDIT = null; qRender(); return; }
   const sid = conv.id;
   api('/sessions/' + sid + '/pending').then(r => {
     if (!conv || conv.id !== sid) return;
     PENDING = r.pending || [];
+    QAUTO = r.autoDrain !== false;
+    if (QEDIT && !PENDING.some(p => p.id === QEDIT)) QEDIT = null;
     qRender();
   }).catch(() => {});
+}
+
+function qFallbackHint(p, z) {
+  const reason = p.fallback_reason || '';
+  if (!reason) return '';
+  if (reason === 'guide.attachments') return z ? '带附件，自动改为排队' : 'Queued (attachments)';
+  if (reason === 'guide.turnInterrupted') return z ? '本轮已中断，引导已转入队列' : 'Turn interrupted; moved to queue';
+  if (reason === 'guide.turnFailed') return z ? '本轮出错，引导已转入队列' : 'Turn failed; moved to queue';
+  if (reason === 'guide.turnEnded') return z ? '本轮已结束，引导已转入队列' : 'Turn ended; moved to queue';
+  return z ? '引导未赶上步骤，已转入队列' : 'Guidance fell back to queue';
 }
 
 function qRender() {
@@ -8968,31 +9021,62 @@ function qRender() {
   if (!dock || !list) return;
   if (!conv || !conv.id || !PENDING.length) {
     dock.hidden = true;
+    dock.classList.remove('paused');
     list.innerHTML = '';
     return;
   }
   dock.hidden = false;
+  dock.classList.toggle('paused', !QAUTO);
   const z = S.lang === 'zh';
   const queued = PENDING.filter(p => p.kind !== 'steer').length;
   const steered = PENDING.filter(p => p.kind === 'steer').length;
   $('#qtitle').textContent = (z ? '待发送 · ' : 'Pending · ') + PENDING.length;
-  $('#qmode').textContent = queued && steered ? (z ? '排队 + 引导' : 'Queue + steer')
+  const mode = $('#qmode');
+  const resume = $('#qresume');
+  mode.classList.toggle('paused', !QAUTO);
+  mode.textContent = !QAUTO ? (z ? '队列已暂停' : 'Queue paused')
+    : queued && steered ? (z ? '排队 + 引导' : 'Queue + steer')
     : steered ? (z ? '引导' : 'Steer') : (z ? '排队' : 'Queue');
+  if (resume) {
+    resume.hidden = QAUTO;
+    resume.textContent = z ? '恢复自动发送' : 'Resume queue';
+  }
+  // 正在编辑某一行：不要用 innerHTML 把用户的输入冲掉。
+  if (QEDIT) {
+    const erow = [...list.querySelectorAll('.qrow')].find(el => el.dataset.pid === QEDIT);
+    if (erow && erow.querySelector('textarea')) return;
+    QEDIT = null;
+  }
   list.innerHTML = PENDING.map(p => {
     const kind = p.kind === 'steer' ? 'steer' : 'queue';
     const tag = kind === 'steer' ? (z ? '引导' : 'Steer') : (z ? '排队' : 'Queue');
-    const hint = kind === 'steer' ? (z ? '等当前步骤结束，下一步注入' : 'injected at the next step')
-      : (z ? '下一轮自动发送' : 'sent after this turn');
+    const fallback = qFallbackHint(p, z);
+    let hint;
+    if (kind === 'steer') hint = z ? '等当前步骤结束，下一步注入' : 'Injected at the next step';
+    else if (fallback) hint = fallback;
+    else if (!QAUTO) hint = z ? '队列已暂停，恢复后发送' : 'Queue paused';
+    else hint = z ? '当前轮结束后自动发送' : 'Sent after this turn';
     const body = (p.text || '').trim() || ((p.attachments || []).length
       ? ((z ? '附件 · ' : 'Attachments · ') + p.attachments.length) : '');
+    const same = PENDING.filter(x => (x.kind === 'steer' ? 'steer' : 'queue') === kind);
+    const si = same.findIndex(x => x.id === p.id);
+    let acts = '';
+    if (si > 0) acts += '<button class="qact qmove" data-qup title="' + (z ? '上移' : 'Move up') + '">&#8593;</button>';
+    if (si >= 0 && si < same.length - 1) acts += '<button class="qact qmove" data-qdown title="' + (z ? '下移' : 'Move down') + '">&#8595;</button>';
+    if (kind === 'queue') acts += '<button class="qact qsend" data-qsend title="' + (z ? '立即发送（会中断当前轮）' : 'Send now (interrupts current turn)') + '">' + (z ? '立即' : 'Now') + '</button>';
+    acts += '<button class="qact" data-qedit title="' + (z ? '编辑' : 'Edit') + '">' + ic('edit') + '</button>' +
+      '<button class="qact" data-qdel title="' + (z ? '删除' : 'Delete') + '">' + ic('x') + '</button>';
     return '<div class="qrow" data-pid="' + esc(p.id) + '">' +
       '<span class="qtag ' + kind + '">' + tag + '</span>' +
       '<div class="qbody"><div class="qtext">' + esc(body) + '</div>' +
-      '<div class="qhint">' + esc(hint) + '</div></div>' +
-      '<button class="qact" data-qedit title="' + (z ? '编辑' : 'Edit') + '">' + ic('edit') + '</button>' +
-      '<button class="qact" data-qdel title="' + (z ? '删除' : 'Delete') + '">' + ic('x') + '</button>' +
+      '<div class="qhint">' + esc(hint) + '</div></div>' + acts +
       '</div>';
   }).join('');
+}
+
+function qUnlock() {
+  if (!conv || !conv.id) return;
+  try { api('/sessions/' + conv.id + '/pending/-/unlock', { method: 'POST', body: {} }).catch(() => {}); } catch (e) {}
 }
 
 function qEditRow(pid) {
@@ -9000,7 +9084,10 @@ function qEditRow(pid) {
   // 用 dataset 精确比较，别把 id 拼进 CSS 选择器：id 里带引号/反斜杠会让
   // querySelector 直接抛 SyntaxError，整行编辑按钮就失灵。
   const row = [...document.querySelectorAll('.qrow')].find(el => el.dataset.pid === pid);
-  if (!p || !row) return;
+  if (!p || !row || !conv || !conv.id) return;
+  QEDIT = pid;
+  // 编辑锁：编辑期间后端不自动把队首取走发送（ZCode queueHeadEditLocked）。
+  try { api('/sessions/' + conv.id + '/pending/' + encodeURIComponent(pid) + '/lock', { method: 'POST', body: {} }).catch(() => {}); } catch (e) {}
   const z = S.lang === 'zh';
   const kind = p.kind === 'steer' ? 'steer' : 'queue';
   row.innerHTML = '<span class="qtag ' + kind + '">' +
@@ -9014,19 +9101,53 @@ function qEditRow(pid) {
   ta.setSelectionRange(ta.value.length, ta.value.length);
   ta.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); row.querySelector('[data-qsave]').click(); }
-    if (ev.key === 'Escape') { ev.preventDefault(); qRender(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); QEDIT = null; qUnlock(); qRender(); }
   });
 }
 
 function qBind() {
   const list = $('#qlist');
   if (!list) return;
+  const resumeBtn = $('#qresume');
+  if (resumeBtn) resumeBtn.addEventListener('click', () => {
+    if (!conv || !conv.id) return;
+    api('/sessions/' + conv.id + '/pending/auto-drain', { method: 'POST', body: { autoDrain: true } })
+      .then(() => qLoad()).catch(e => toast(e.message));
+  });
   list.addEventListener('click', ev => {
     const row = ev.target.closest('.qrow');
     if (!row || !conv || !conv.id) return;
     const pid = row.dataset.pid;
+    const z = S.lang === 'zh';
+    if (ev.target.closest('[data-qup]') || ev.target.closest('[data-qdown]')) {
+      const p = PENDING.find(x => x.id === pid);
+      if (!p) return;
+      const kind = p.kind === 'steer' ? 'steer' : 'queue';
+      const same = PENDING.filter(x => (x.kind === 'steer' ? 'steer' : 'queue') === kind);
+      const i = same.findIndex(x => x.id === pid);
+      const up = !!ev.target.closest('[data-qup]');
+      const beforeId = up
+        ? (i > 0 ? same[i - 1].id : null)
+        : (i >= 0 && i + 2 < same.length ? same[i + 2].id : null);
+      if (up && i <= 0) return;
+      if (!up && i >= same.length - 1) return;
+      api('/sessions/' + conv.id + '/pending/' + encodeURIComponent(pid) + '/reorder', {
+        method: 'POST', body: { beforeId }
+      }).then(() => qLoad()).catch(e => toast(e.message));
+      return;
+    }
+    if (ev.target.closest('[data-qsend]')) {
+      api('/sessions/' + conv.id + '/pending/' + encodeURIComponent(pid) + '/send', { method: 'POST', body: {} })
+        .then(r => {
+          toast(r && r.status === 'promoting'
+            ? (z ? '正在中断当前轮并立即发送…' : 'Interrupting current turn to send now…')
+            : (z ? '已立即发送' : 'Sent now'));
+          qLoad();
+        }).catch(e => toast(e.message));
+      return;
+    }
     if (ev.target.closest('[data-qedit]')) { qEditRow(pid); return; }
-    if (ev.target.closest('[data-qcancel]')) { qRender(); return; }
+    if (ev.target.closest('[data-qcancel]')) { QEDIT = null; qUnlock(); qRender(); return; }
     if (ev.target.closest('[data-qsave]')) {
       const val = (row.querySelector('textarea')?.value || '').trim();
       if (!val) return;
@@ -9034,6 +9155,8 @@ function qBind() {
         method: 'PATCH', body: { text: val }
       }).then(r => {
         if (r && r.pending) PENDING = PENDING.map(p => p.id === pid ? r.pending : p);
+        QEDIT = null;
+        qUnlock();
         qRender();
       }).catch(e => toast(e.message));
       return;
@@ -9076,13 +9199,70 @@ async function sendPending(q, atts, mode) {
     if (ta.value.trim() === q) { ta.value = ''; fit(); }
     sync();
     const actual = res && res.mode === 'steer' ? 'steer' : 'queue';
+    const fb = res && res.fallbackReason ? qFallbackHint({ fallback_reason: res.fallbackReason }, z) : '';
     toast(actual === 'steer'
       ? (z ? '已作为引导，等当前步骤结束后注入' : 'Queued as guidance for the next step')
-      : (z ? '已加入队列，下一轮自动发送' : 'Added to the next-turn queue'));
+      : (fb || (z ? '已加入队列，当前轮结束后自动发送' : 'Added to the queue for the next turn')));
     qLoad();
   } catch (e) {
     toast(e.message);
   }
+}
+
+/** 队列被暂停（autoDrain=false）且还有排队消息时，发送新消息前的三选一。
+    对齐 ZCode heldQueueInputRequiresChoice：清空队列并发送 / 保留队列并发送 / 取消。 */
+function qHeldChoice(count) {
+  const z = S.lang === 'zh';
+  const wrap = $('#qcm');
+  const box = wrap && wrap.querySelector('.cfmb');
+  if (!wrap || !box) return Promise.resolve('keep');
+  const tEl = $('#qcm-t'), dEl = $('#qcm-d');
+  const btns = [...box.querySelectorAll('[data-qc]')];
+  const cancelBtn = box.querySelector('[data-qc="cancel"]');
+  const keepBtn = box.querySelector('[data-qc="keep"]');
+  const clearBtn = box.querySelector('[data-qc="clear"]');
+  tEl.textContent = z ? '队列中还有 ' + count + ' 条待发送消息' : count + ' queued message' + (count === 1 ? '' : 's') + ' waiting';
+  dEl.textContent = z
+    ? '队列当前已暂停。直接发送这条消息前，要清空队列还是保留队列？'
+    : 'Queue is paused. Send this message now and clear the queue, or keep the queue as it is?';
+  cancelBtn.textContent = z ? '取消' : 'Cancel';
+  keepBtn.textContent = z ? '保留队列并发送' : 'Keep queue & send';
+  clearBtn.textContent = z ? '清空队列并发送' : 'Clear queue & send';
+  return new Promise(resolve => {
+    let done = false;
+    const prevFocus = document.activeElement;
+    const finish = v => {
+      if (done) return;
+      done = true;
+      wrap.classList.remove('open');
+      document.body.classList.remove('modal-open');
+      document.removeEventListener('keydown', onKey, true);
+      btns.forEach(b => { b.onclick = null; });
+      wrap.onclick = null;
+      if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) {} }
+      resolve(v);
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+      else if (e.key === 'Enter') {
+        const cur = document.activeElement;
+        if (btns.includes(cur)) { e.preventDefault(); e.stopPropagation(); finish(cur.dataset.qc); }
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        const n = e.shiftKey ? (i <= 0 ? btns.length - 1 : i - 1) : (i < 0 || i >= btns.length - 1 ? 0 : i + 1);
+        btns[n].focus();
+      }
+    };
+    cancelBtn.onclick = () => finish(null);
+    keepBtn.onclick = () => finish('keep');
+    clearBtn.onclick = () => finish('clear');
+    wrap.onclick = e => { if (e.target === wrap) finish(null); };
+    document.addEventListener('keydown', onKey, true);
+    document.body.classList.add('modal-open');
+    wrap.classList.add('open');
+    setTimeout(() => { try { keepBtn.focus(); } catch (e) {} }, 60);
+  });
 }
 
 qBind();
@@ -9766,6 +9946,8 @@ function dispatch(ev) {
     case 'pending.changed':
       if (conv && conv.id === ev.sessionId) {
         PENDING = ev.pending || [];
+        if (typeof ev.autoDrain === 'boolean') QAUTO = ev.autoDrain;
+        if (QEDIT && !PENDING.some(p => p.id === QEDIT)) QEDIT = null;
         qRender();
       }
       break;
@@ -9793,7 +9975,13 @@ function dispatch(ev) {
     case 'steer.fallback':
       qLoad();
       if (ev.items && ev.items.length) {
-        toast(S.lang === 'zh' ? '当前轮已结束，引导已转入下一轮队列' : 'Turn ended; guidance moved to the next-turn queue');
+        const z = S.lang === 'zh';
+        const why = ev.reason === 'guide.turnInterrupted'
+          ? (z ? '本轮已中断，引导已转入队列' : 'Turn interrupted; guidance moved to the queue')
+          : ev.reason === 'guide.turnFailed'
+            ? (z ? '本轮出错，引导已转入队列' : 'Turn failed; guidance moved to the queue')
+            : (z ? '当前轮已结束，引导已转入队列' : 'Turn ended; guidance moved to the queue');
+        toast(why);
       }
       break;
 
@@ -10469,8 +10657,8 @@ function freezeStream() {
   st.dirty = false;
 }
 
-function send(force) {
-  const q = ta.value.trim();
+async function send(force) {
+  let q = ta.value.trim();
   // run() 正在提交「编辑消息」的截断请求：此时 busy 还是 false，若放行会
   // 先清空输入框再被 runStarting 挡下，用户刚打的字就凭空消失了。
   if (runStarting) {
@@ -10519,6 +10707,31 @@ function send(force) {
     else if (k === 'status') runStatus();
     else runGoal((cmd[2] || '').trim());
     return;
+  }
+  // ZCode heldQueueInputRequiresChoice：队列已暂停且还有排队项时，
+  // 新一轮发送前先问「清空队列并发送」还是「保留队列并发送」。
+  if (conv && conv.id && !QAUTO && PENDING.some(p => p.kind !== 'steer')) {
+    if (QHELD) return;
+    const heldSid = conv.id;
+    const heldCount = PENDING.filter(p => p.kind !== 'steer').length;
+    QHELD = true;
+    const choice = await qHeldChoice(heldCount);
+    QHELD = false;
+    if (!conv || conv.id !== heldSid) return;
+    if (!choice) return;
+    if (choice === 'clear') {
+      try {
+        await api('/sessions/' + heldSid + '/pending/clear', { method: 'POST', body: {} });
+      } catch (e) { toast(e.message); return; }
+      if (!conv || conv.id !== heldSid) return;
+      PENDING = PENDING.filter(p => p.kind === 'steer');
+      QEDIT = null;
+      qRender();
+    }
+    // 用户可能在弹窗期间改了输入框：保留最新内容，不清掉刚打的字。
+    const curQ = ta.value.trim();
+    if (!curQ && !ATTS.length) return;
+    q = curQ;
   }
   ta.value = '';
   fit();
@@ -18661,10 +18874,33 @@ function spbApplyRect() {
   const b = document.body;
   const menu = document.getElementById('spb-menu');
   const hint = document.getElementById('spb-hint');
-  const blocked = b.classList.contains('sp0') || b.classList.contains('setopen') ||
+  const r = host.getBoundingClientRect();
+  // 原生子 webview 是独立 HWND，永远画在 HTML 之上。任何与浏览器视口
+  // 相交的弹层/菜单（设置、确认框、命令面板、快捷键、接管弹窗、模型编辑、
+  // 下拉菜单、全屏编辑层……）出现时都必须先把它挪到屏幕外让位。
+  // 只按几何相交判断：主区域左侧的下拉菜单不会误伤右侧浏览器。
+  let covered = false;
+  if (document.body.classList.contains('modal-open')) {
+    covered = true;
+  } else {
+    const overlays = document.querySelectorAll(
+      '#modal.open,#cfm.open,#pib.open,#qcm.open,#aum.open,#injm.open,#tkm.open,' +
+      '#cmdk.open,#kbd.open,#medit.open,.mdl.open,.pop.open'
+    );
+    for (const el of overlays) {
+      const rects = el.getClientRects();
+      if (!rects.length) continue;
+      const rr = rects[0];
+      if (rr.width < 1 || rr.height < 1) continue;
+      if (rr.right > r.left && rr.left < r.right && rr.bottom > r.top && rr.top < r.bottom) {
+        covered = true;
+        break;
+      }
+    }
+  }
+  const blocked = covered || b.classList.contains('sp0') || b.classList.contains('setopen') ||
     b.classList.contains('page-open') || document.visibilityState === 'hidden' ||
     (menu && !menu.hidden) || (hint && !hint.hidden);
-  const r = host.getBoundingClientRect();
   const st = tab.st || {};
   const emp = document.getElementById('spb-empty');
   if (emp) emp.hidden = !!st.url;
@@ -18724,6 +18960,25 @@ if (SPB_NATIVE) {
   document.addEventListener('visibilitychange', spbApplyRect);
   try {
     new ResizeObserver(spbApplyRect).observe(document.getElementById('spbody') || document.body);
+  } catch (e) {}
+  // 弹层/菜单开合即时让位（不等 1 秒保险轮询）。只监听 class/hidden 等
+  // 属性变化与 body 直接子节点，不监听流式正文的文本节点变化。
+  let spbObsT = 0;
+  const spbKick = () => {
+    if (spbObsT) return;
+    spbObsT = requestAnimationFrame(() => {
+      spbObsT = 0;
+      const cur = SP.tabs.find(x => x.id === SP.active);
+      if (cur && cur.kind === 'browser') spbApplyRect();
+    });
+  };
+  try {
+    new MutationObserver(spbKick).observe(document.body, {
+      attributes: true, attributeFilter: ['class'], childList: true,
+    });
+    new MutationObserver(spbKick).observe(document.body, {
+      attributes: true, attributeFilter: ['class', 'hidden', 'style'], subtree: true,
+    });
   } catch (e) {}
   setInterval(() => {
     if (document.hidden || document.body.classList.contains('sp0')) return;
@@ -23228,6 +23483,7 @@ if (window.__PARABLE_DESKTOP) {
   const DRAG_SEL = '[data-tauri-drag-region]';
   const NO_DRAG = 'button,a,input,textarea,select,[role="button"],[contenteditable="true"]';
   let touchDrag = null;
+  let touchRaf = 0;
 
   const inDragRegion = el => {
     const region = el && el.closest && el.closest(DRAG_SEL);
@@ -23237,33 +23493,95 @@ if (window.__PARABLE_DESKTOP) {
     return region;
   };
 
+  const dragInvoke = (name, args) => {
+    try {
+      if (!window.__TAURI_INTERNALS__ || !window.__TAURI_INTERNALS__.invoke) return null;
+      return window.__TAURI_INTERNALS__.invoke(name, args);
+    } catch (e) { return null; }
+  };
+
+  // 用 SetWindowPos 手动移动：旧版 WebView2 + Win10 2004 触屏上
+  // plugin:window|start_dragging 的 WM_NCLBUTTONDOWN 循环不会跟着手指走。
+  const touchDragPump = () => {
+    touchRaf = 0;
+    const d = touchDrag;
+    if (!d || !d.started) return;
+    const p = dragInvoke('touch_drag_move', { sx: d.curX, sy: d.curY, scale: d.scale });
+    if (p && p.then) p.catch(() => {});
+    if (touchDrag) touchRaf = requestAnimationFrame(touchDragPump);
+  };
+
+  const startTouchDrag = (id, sx, sy) => {
+    touchDrag = { id, x: sx, y: sy, curX: sx, curY: sy, moved: false, started: false, scale: window.devicePixelRatio || 1 };
+  };
+
+  const moveTouchDrag = (nx, ny) => {
+    if (!touchDrag) return;
+    touchDrag.curX = nx; touchDrag.curY = ny;
+    const dx = nx - touchDrag.x, dy = ny - touchDrag.y;
+    if (!touchDrag.moved && Math.hypot(dx, dy) < 5) return;
+    if (!touchDrag.started) {
+      touchDrag.moved = true;
+      touchDrag.started = true;
+      const p = dragInvoke('touch_drag_begin', { sx: touchDrag.x, sy: touchDrag.y });
+      if (p && p.then) p.catch(() => {});
+    }
+    if (!touchRaf) touchRaf = requestAnimationFrame(touchDragPump);
+  };
+
   document.addEventListener('pointerdown', e => {
     // 鼠标交给原生 drag-region；只接管触摸与触控笔
     if (e.pointerType === 'mouse') return;
     if (!e.isPrimary) return;
     const region = inDragRegion(e.target);
     if (!region) return;
-    touchDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-  }, { passive: true });
+    try { e.preventDefault(); } catch (err) {}
+    try { e.target.setPointerCapture && e.target.setPointerCapture(e.pointerId); } catch (err) {}
+    startTouchDrag(e.pointerId, e.screenX, e.screenY);
+  }, { passive: false });
 
   document.addEventListener('pointermove', e => {
     if (!touchDrag || e.pointerId !== touchDrag.id) return;
-    if (touchDrag.moved) return;
-    const dx = e.clientX - touchDrag.x;
-    const dy = e.clientY - touchDrag.y;
-    if (Math.hypot(dx, dy) < 6) return;
-    touchDrag.moved = true;
-    // 由系统接管拖拽。调用后本次指针序列的后续事件不再需要。
-    try { window.__TAURI_INTERNALS__.invoke('plugin:window|start_dragging'); } catch (err) {}
-    touchDrag = null;
+    moveTouchDrag(e.screenX, e.screenY);
   }, { passive: true });
 
   const endTouchDrag = e => {
     if (!touchDrag || (e && e.pointerId !== touchDrag.id)) return;
     touchDrag = null;
+    if (touchRaf) { cancelAnimationFrame(touchRaf); touchRaf = 0; }
   };
   document.addEventListener('pointerup', endTouchDrag, { passive: true });
   document.addEventListener('pointercancel', endTouchDrag, { passive: true });
+
+  // 极老 WebView2 没有 PointerEvent 时退回 touch 事件。
+  if (!window.PointerEvent) {
+    const findTouch = e => {
+      if (!touchDrag) return null;
+      for (const t of e.changedTouches || []) if (t.identifier === touchDrag.id) return t;
+      return null;
+    };
+    const onTouchEnd = e => {
+      const t = findTouch(e);
+      if (!t) return;
+      touchDrag = null;
+      if (touchRaf) { cancelAnimationFrame(touchRaf); touchRaf = 0; }
+    };
+    document.addEventListener('touchstart', e => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      if (!inDragRegion(e.target)) return;
+      e.preventDefault();
+      startTouchDrag(t.identifier, t.screenX, t.screenY);
+    }, { passive: false });
+    document.addEventListener('touchmove', e => {
+      const t = findTouch(e);
+      if (!t || !touchDrag) return;
+      e.preventDefault();
+      moveTouchDrag(t.screenX, t.screenY);
+    }, { passive: false });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  }
 }
 // 启动时静默检查更新（6 小时一次，只有前台标签页才发请求）。
 bootUpdateCheck();
