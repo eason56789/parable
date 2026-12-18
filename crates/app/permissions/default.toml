@@ -21,3 +21,8 @@ commands.allow = ["app_hide", "app_quit"]
 identifier = "allow-touch-drag"
 description = "触屏设备拖动无边框窗口（Windows 10 2004 等旧版 WebView2 原生拖动不可用）"
 commands.allow = ["touch_drag_begin", "touch_drag_move"]
+
+[[permission]]
+identifier = "allow-memory-trim"
+description = "页面长时间无操作时裁剪进程树 working set，降低挂机内存占用"
+commands.allow = ["app_idle_trim"]

@@ -10326,6 +10326,10 @@ function dispatch(ev) {
       // 清掉本轮渲染状态：不清理的话下一轮 turn（定时投递、重试）会把回答
       // 续写进上一轮的气泡里，两段回答挤在一个消息中，存储却各归各。
       resetTurn();
+      // 流式阶段产生的临时字符串/节点不会立刻被 V8 回收（实测 renderer
+      // 会多挂约 80MB）；Chromium 暴露了 window.gc（--expose-gc）时，等
+      // 本轮收尾渲染稳定后主动回收一次；非桌面环境没有 gc 就跳过。
+      setTimeout(() => { try { if (typeof window.gc === 'function') window.gc(); } catch (e) {} armIdleTrim(); }, 400);
       // 回填每条消息对应的存储下标（编辑 / 删除 / 重新生成都按它定位）。
       restamp();
       // agent 可能在本轮用 plugin_create 新增了斜杠命令；turn 结束后重拉一次，
@@ -24099,6 +24103,24 @@ if (window.__PARABLE_DESKTOP) {
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
   }
 }
+// 挂机内存：30s 无交互且当前不在生成中 → 让原生把进程树 working set 换出
+// （任务管理器内存可降到 ~22-50MB）；下一次点击/输入自动按需换入，会话与
+// 后台任务都不受影响。仅桌面壳有 app_idle_trim，浏览器环境安全跳过。
+let idleTrimTimer = 0;
+function armIdleTrim() {
+  clearTimeout(idleTrimTimer);
+  idleTrimTimer = setTimeout(() => {
+    if (busy || document.hidden) return;
+    try {
+      const tk = window.__TAURI_INTERNALS__;
+      if (tk && tk.invoke) tk.invoke('app_idle_trim').catch(() => {});
+    } catch (e) {}
+  }, 30000);
+}
+['pointerdown', 'keydown', 'wheel', 'touchstart', 'input'].forEach(ev =>
+  document.addEventListener(ev, armIdleTrim, { capture: true, passive: true }));
+armIdleTrim();
+
 // 启动时静默检查更新（6 小时一次，只有前台标签页才发请求）。
 bootUpdateCheck();
 

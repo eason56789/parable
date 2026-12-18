@@ -35,8 +35,26 @@ static OVERLAY_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// 用户是否真的要求退出（托盘菜单「退出 Parable」）。
 /// 为 false 时主窗收到 CloseRequested 只隐藏到托盘，不结束进程。
 static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 主窗是否处于后台态（隐藏到托盘或最小化）。后台态延迟一段时间后把整个
+/// 进程树的 working set 清空：私有工作集可从 ~150MB 降到 ~20-50MB，任务管理器
+/// 显示的内存随之下降；再次显示/操作时按需换回物理页。
+static WINDOW_BACKGROUNDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// 主窗当前是否有前台焦点：切到别的窗口（例如任务管理器 / 浏览器）后
+/// 也会触发一次 working set 裁剪，切回来时按需换入。
+static WINDOW_FOCUSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+static TRIM_SCHEDULED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // 内存：Tokio 默认按 CPU 核数起 worker 线程（16 核机器上会多出十几个
+    // 线程及其栈/分配器缓存），桌面壳的并发几乎全是 I/O，2 个 worker 足够；
+    // 保留外部显式覆盖能力，便于排查。
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        std::env::set_var("TOKIO_WORKER_THREADS", "2");
+    }
+
     // 单实例：第二次启动只负责把已运行的实例叫到前台（哪怕它缩在托盘里），
     // 自己立刻退出——否则固定端口 7789 冲突会让「再点一次图标」毫无反应。
     if single_instance::notify_existing() {
@@ -77,12 +95,12 @@ fn main() {
             let _ = Config::ensure_home();
             // V8 老生代上限：additional_browser_args 的 --js-flags 只作用于
             // 浏览器级进程，渲染进程要靠这个 WebView2 环境变量（必须在任何
-            // WebView2 创建之前设置）。界面堆常态 20MB 左右，给 160MB 足够，
+            // WebView2 创建之前设置）。界面堆常态 20MB 左右，给 48MB 足够，
             // 超了就 GC 而不是一路吃到 4GB 上限。
             #[cfg(windows)]
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--js-flags=--max-old-space-size=160",
+                "--js-flags=\"--max-old-space-size=48 --expose-gc\"",
             );
             let mut cfg = Config::load();
             if cfg.workspace.is_empty() {
@@ -140,6 +158,11 @@ fn main() {
                         // 内存：主界面窗口带一组 WebView2 省内存参数。
                         // - renderer-process-limit=1：界面只有一个渲染进程，
                         //   不再为每个导航目标开新渲染器（实测可省几十 MB）
+                        // - in-process-gpu + NetworkServiceInProcess2：GPU 与
+                        //   网络服务并入 browser 进程，少 2 个进程，硬件加速和
+                        //   原生 Acrylic 毛玻璃都保留（实测空闲 CPU 反而更低）
+                        // - enable-low-end-device-mode：降低图片/合成缓存与后台
+                        //   任务常驻内存
                         // - disable-features：
                         //     CalculateNativeWinOcclusion  遮挡计算在无边框窗口
                         //                                  上反复重排
@@ -148,13 +171,30 @@ fn main() {
                         //     MediaRouter / OptimizationHints
                         //                                  用不到的后台服务
                         //     HardwareMediaKeyHandling     不额外挂媒体键监听
-                        // - js-flags=--max-old-space-size=192：给 V8 明确的
-                        //   老生代上限，更早 GC 而不是一路涨到 4GB
+                        //     msWebOOUI / msPdfOOUI / msSmartScreenProtection
+                        //                                  WebView2 官方启动/内存
+                        //                                  优化建议，关掉用不到的
+                        //                                  Edge UI 与 SmartScreen
+                        // - disable-background-networking / component-update /
+                        //   sync / extensions / default-apps：桌面壳不是浏览器，
+                        //   不跑这些后台常驻服务
+                        // - js-flags=--max-old-space-size=48 --expose-gc：给 V8
+                        //   明确的老生代上限，更早 GC 而不是一路涨到 4GB；
+                        //   暴露 window.gc 供页面在流式结束后主动回收一次性
+                        //   临时对象（实测可立即释放 80MB 左右 renderer 内存）
                         // - disable-gpu-shader-disk-cache：省掉着色器磁盘索引的
                         //   常驻映射（界面只有简单 2D 合成，用不上）
                         let mut ui_args = "--renderer-process-limit=1 \
-                            --disable-features=CalculateNativeWinOcclusion,BackForwardCache,MediaRouter,OptimizationHints,HardwareMediaKeyHandling \
-                            --js-flags=--max-old-space-size=192 \
+                            --in-process-gpu \
+                            --enable-features=NetworkServiceInProcess2 \
+                            --enable-low-end-device-mode \
+                            --disable-features=CalculateNativeWinOcclusion,BackForwardCache,MediaRouter,OptimizationHints,HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+                            --disable-background-networking \
+                            --disable-component-update \
+                            --disable-sync \
+                            --disable-extensions \
+                            --disable-default-apps \
+                            --js-flags=\"--max-old-space-size=48 --expose-gc\" \
                             --disable-gpu-shader-disk-cache \
                             --disable-background-timer-throttling=false"
                             .to_string();
@@ -365,12 +405,22 @@ fn main() {
                     GLASS_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     if let Some(n) = GLASS_NOTIFY.get() { n.notify_waiters(); }
                     if matches!(event, tauri::WindowEvent::Resized(_)) {
+                        let min = window.is_minimized().unwrap_or(false);
+                        WINDOW_BACKGROUNDED.store(min, std::sync::atomic::Ordering::SeqCst);
+                        if min {
+                            working_set::schedule_trim();
+                        }
                         if let Some(wv) = window.app_handle().get_webview("main") {
-                            let min = window.is_minimized().unwrap_or(false);
                             let _ = wv.eval(&format!(
                                 "window.__parableSetHidden&&window.__parableSetHidden({})", min
                             ));
                         }
+                    }
+                }
+                tauri::WindowEvent::Focused(focused) => {
+                    WINDOW_FOCUSED.store(*focused, std::sync::atomic::Ordering::SeqCst);
+                    if !*focused {
+                        working_set::schedule_trim();
                     }
                 }
                 _ => {}
@@ -390,6 +440,8 @@ fn main() {
                         // 极端兜底：拿不到主 webview 时退回旧行为（隐藏到托盘），
                         // 否则 prevent_close 后没有任何动作会让窗口关不掉。
                         let _ = window.hide();
+                        WINDOW_BACKGROUNDED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        working_set::schedule_trim();
                     }
                 }
             }
@@ -406,7 +458,8 @@ fn main() {
         touch_drag_begin,
         touch_drag_move,
             app_hide,
-            app_quit
+            app_quit,
+            app_idle_trim
         ])
         .build(tauri::generate_context!())
         .expect("failed to build tauri application");
@@ -494,6 +547,8 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// 用 get_window 而不是 get_webview_window：主窗里还挂了 "browser" 子 webview，
 /// 后者要求窗口内所有 webview 都同标签才认，会返回 None。
 fn show_main_window(app: &tauri::AppHandle) {
+    WINDOW_BACKGROUNDED.store(false, std::sync::atomic::Ordering::SeqCst);
+    WINDOW_FOCUSED.store(true, std::sync::atomic::Ordering::SeqCst);
     let Some(win) = app.get_window("main") else {
         return;
     };
@@ -502,6 +557,129 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = win.set_focus();
     if let Some(wv) = app.get_webview("main") {
         let _ = wv.eval("window.__parableSetHidden&&window.__parableSetHidden(false)");
+    }
+}
+
+/// 空闲 / 后台态下的 working set 裁剪。
+///
+/// Windows 的「私有工作集」只统计当前驻留在物理内存里的私有页；进程树
+/// 空闲后大量页面仍留在 RAM 里只是最近用过。把整棵进程树（主进程 + WebView2
+/// 的 browser / renderer / storage / crashpad）用
+/// `SetProcessWorkingSetSize(-1, -1)` 换出后，任务管理器口径的内存会从
+/// ~150MB 降到 ~20-50MB；页面没有被释放，重新交互时按需 page-in，DOM、
+/// 会话和后台回合都继续保留。触发时机：隐藏到托盘、最小化、失焦 1.5s
+/// 后，或前台挂机 30s 无交互（页面通过 app_idle_trim 主动通知）。
+mod working_set {
+    use super::{TRIM_SCHEDULED, WINDOW_BACKGROUNDED, WINDOW_FOCUSED};
+    use std::sync::atomic::Ordering;
+
+    pub fn schedule_trim() {
+        if TRIM_SCHEDULED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(|| {
+            // 等窗口隐藏/最小化/失焦动画落定，并给后台流式输出一点稳定时间。
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if WINDOW_BACKGROUNDED.load(Ordering::SeqCst) || !WINDOW_FOCUSED.load(Ordering::SeqCst) {
+                imp::trim_process_tree();
+            }
+            TRIM_SCHEDULED.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// 页面长时间无操作（前台挂机）时按需调用：直接后台线程裁剪，不阻塞 UI 线程。
+    pub fn trim_now() {
+        std::thread::spawn(|| imp::trim_process_tree());
+    }
+
+    #[cfg(windows)]
+    mod imp {
+        type Handle = isize;
+        const INVALID_HANDLE_VALUE: Handle = -1;
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+        const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+        const PROCESS_SET_QUOTA: u32 = 0x0100;
+
+        #[repr(C)]
+        struct ProcessEntry32W {
+            dw_size: u32,
+            cnt_usage: u32,
+            th32_process_id: u32,
+            th32_default_heap_id: usize,
+            th32_module_id: u32,
+            cnt_threads: u32,
+            th32_parent_process_id: u32,
+            pc_pri_class_base: i32,
+            dw_flags: u32,
+            sz_exe_file: [u16; 260],
+        }
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+            fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
+            fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+            fn SetProcessWorkingSetSize(
+                process: Handle,
+                min_working_set_size: usize,
+                max_working_set_size: usize,
+            ) -> i32;
+            fn CloseHandle(handle: Handle) -> i32;
+        }
+
+        pub fn trim_process_tree() {
+            let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+            if snapshot == 0 || snapshot == INVALID_HANDLE_VALUE {
+                return;
+            }
+            let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
+            entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            let mut procs: Vec<(u32, u32)> = Vec::new();
+            unsafe {
+                if Process32FirstW(snapshot, &mut entry) != 0 {
+                    loop {
+                        procs.push((entry.th32_process_id, entry.th32_parent_process_id));
+                        if Process32NextW(snapshot, &mut entry) == 0 {
+                            break;
+                        }
+                    }
+                }
+                CloseHandle(snapshot);
+            }
+
+            let mut tree = vec![std::process::id()];
+            let mut i = 0;
+            while i < tree.len() {
+                let parent = tree[i];
+                for &(pid, ppid) in &procs {
+                    if ppid == parent && !tree.contains(&pid) {
+                        tree.push(pid);
+                    }
+                }
+                i += 1;
+            }
+
+            for pid in tree {
+                if pid == 0 {
+                    continue;
+                }
+                unsafe {
+                    // 系统进程/受保护进程会 OpenProcess 失败，跳过即可。
+                    let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, 0, pid);
+                    if h != 0 {
+                        // (usize::MAX, usize::MAX) == (-1, -1)：尽量换出 working set。
+                        SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                        CloseHandle(h);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    mod imp {
+        pub fn trim_process_tree() {}
     }
 }
 
@@ -1652,12 +1830,14 @@ fn touch_drag_move(_app: tauri::AppHandle, _sx: f64, _sy: f64, _scale: f64) -> b
 #[tauri::command]
 fn app_hide(app: tauri::AppHandle) {
     use tauri::Manager;
+    WINDOW_BACKGROUNDED.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(wv) = app.get_webview("main") {
         let _ = wv.eval("window.__parableSetHidden&&window.__parableSetHidden(true)");
     }
     if let Some(win) = app.get_window("main") {
         let _ = win.hide();
     }
+    working_set::schedule_trim();
 }
 
 /// 关闭窗口时用户选「直接关闭」（或设置里记住直接关闭）：放行退出，
@@ -1666,6 +1846,13 @@ fn app_hide(app: tauri::AppHandle) {
 fn app_quit(app: tauri::AppHandle) {
     QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     app.exit(0);
+}
+
+/// 页面长时间无操作时调用：把整个进程树的 working set 换出，
+/// 任务管理器显示的私有工作集随之下降；下一次交互自动按需换入。
+#[tauri::command]
+fn app_idle_trim() {
+    working_set::trim_now();
 }
 
 /// 惰性创建指定标签的侧栏子 webview（同步版本，只能在非主线程调用；
