@@ -224,7 +224,7 @@ body.chat #chat{opacity:1;pointer-events:auto}
   mask-image:linear-gradient(to bottom,#000 0%,#000 38%,transparent 100%)}
 body.chat #main::after{opacity:1}
 .col{max-width:var(--w);margin:0 auto}
-.msg{animation:rise calc(.7s * var(--animd)) cubic-bezier(.16,.84,.3,1) both}
+.msg{animation:rise calc(.7s * var(--animd)) cubic-bezier(.16,.84,.3,1) backwards}
 @keyframes rise{from{opacity:0;transform:translateY(14px);filter:blur(var(--blur))}}
 .u{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin:20px 0 8px}
 .ub{background:var(--bubble);border-radius:14px;padding:10px 16px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.55;transition:background-color calc(.6s * var(--animd))}
@@ -541,7 +541,14 @@ body.chat #main::after{opacity:1}
 /* 每条助手消息下方的金额按钮与悬浮用量面板（按钮上方弹出） */
 .costwrap{position:relative;display:inline-flex;align-items:center}
 .costpop{position:absolute;left:0;top:0;width:336px;max-width:min(336px,calc(100vw - 32px));
-  padding:16px;border-radius:16px;background:var(--bg);border:.5px solid var(--line);box-shadow:var(--shadow-pop);
+  padding:16px;border-radius:16px;
+  /* 毛玻璃：半透明主题底 + 背景模糊，叠一层斜向高光和细描边 */
+  background:linear-gradient(145deg,rgba(255,255,255,.085),rgba(255,255,255,0) 40%),
+    color-mix(in srgb,var(--bg) 68%,transparent);
+  -webkit-backdrop-filter:blur(24px) saturate(1.45);
+  backdrop-filter:blur(24px) saturate(1.45);
+  border:.5px solid color-mix(in srgb,var(--fg) 14%,transparent);
+  box-shadow:var(--shadow-pop),inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 .5px rgba(255,255,255,.05);
   color:var(--fg);font:12.5px/1.5 var(--sans);text-align:left;white-space:normal;z-index:calc(var(--z-pop) + 1);
   opacity:0;visibility:hidden;transform:translateY(6px);pointer-events:none;cursor:default;
   transition:opacity calc(.16s * var(--animd)),transform calc(.16s * var(--animd)),visibility calc(.16s * var(--animd))}
@@ -555,10 +562,10 @@ body.chat #main::after{opacity:1}
 .cp-amt.cp-amt-sm{font-size:15px;line-height:1.5;font-weight:600;color:var(--fg)}
 .cp-sub{margin-top:7px;font-size:11.5px;color:var(--fg2);overflow-wrap:anywhere}
 .cp-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
-.cp-metric{padding:7px 9px;border-radius:9px;background:var(--hov);min-width:0}
+.cp-metric{padding:7px 9px;border-radius:9px;background:color-mix(in srgb,var(--fg) 7%,transparent);border:.5px solid color-mix(in srgb,var(--fg) 8%,transparent);min-width:0}
 .cp-metric span{display:block;font-size:10.5px;color:var(--fg2)}
 .cp-metric b{display:block;margin-top:2px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cp-card{margin-top:12px;padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--fg) 4%,var(--bg));border:.5px solid var(--line)}
+.cp-card{margin-top:12px;padding:0 12px;border-radius:12px;background:color-mix(in srgb,var(--fg) 4%,transparent);border:.5px solid color-mix(in srgb,var(--fg) 10%,transparent)}
 .cp-grp{display:grid;grid-template-columns:76px 1fr;gap:8px;padding:11px 0;border-top:.5px solid var(--line)}
 .cp-grp:first-child{border-top:0}
 .cp-label{font-weight:600;color:var(--fg);font-size:12.5px;line-height:1.4}
@@ -7411,8 +7418,7 @@ function attachTurnStats(a, stats) {
 }
 /** 浮层按按钮位置注入相对坐标（.costwrap 为定位容器）：优先放按钮上方；
  *  上方被滚动容器或视口裁掉时翻到下方，并夹在聊天区左右边界内。
- *  不能改成 fixed——.msg 的入场动画 fill-mode: both 会留下 transform/filter，
- *  成为 fixed 的包含块，坐标会错位。 */
+ *  保持 absolute 以贴合 .costwrap 定位并随消息滚动，不依赖 fixed。 */
 function positionCostPop(wrap) {
   const pop = wrap && wrap.querySelector('.costpop');
   const btn = wrap && wrap.querySelector('.costbtn');
