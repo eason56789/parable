@@ -3321,8 +3321,19 @@ const IC = {
 };
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
-/** 版本号：与 Cargo.toml / tauri.conf.json 同步（发布时三处一起改）。 */
-const APP_VER = '0.4.5';
+/** 当前运行的版本号：由后端 /api/status 动态提供，随安装包自动更新。 */
+let APP_VER = '';
+async function loadAppVer() {
+  if (APP_VER) return APP_VER;
+  try {
+    const r = await api('/status');
+    if (r && r.version) APP_VER = String(r.version);
+  } catch (e) {}
+  if (!APP_VER && window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+    try { APP_VER = String(await window.__TAURI_INTERNALS__.invoke('plugin:app|version')); } catch (e) {}
+  }
+  return APP_VER;
+}
 /** GitHub 仓库（检查更新读 releases/latest）。 */
 const GH_REPO = 'eason56789/parable';
 
@@ -3339,6 +3350,8 @@ async function checkUpdate(manual, into) {
     if (manual) toast(m.replace(/<[^>]+>/g, ''));
   };
   try {
+    const cur = (await loadAppVer()) || APP_VER;
+    if (!cur) throw new Error('no version');
     const r = await fetch('https://api.github.com/repos/' + GH_REPO + '/releases/latest', {
       headers: { accept: 'application/vnd.github+json' },
       cache: 'no-store',
@@ -3347,13 +3360,13 @@ async function checkUpdate(manual, into) {
     const j = await r.json();
     const tag = String(j.tag_name || '').replace(/^v/, '');
     if (!tag) throw new Error('no tag');
-    if (cmpVer(tag, APP_VER) > 0) {
+    if (cmpVer(tag, cur) > 0) {
       show(t('upd_new')
         .replace('{v}', esc(tag))
-        .replace('{cur}', esc(APP_VER)) +
+        .replace('{cur}', esc(cur)) +
         ' <a href="' + esc(j.html_url) + '" target="_blank" rel="noopener">' + t('upd_get') + '</a>');
     } else {
-      show(t('upd_latest').replace('{v}', esc(APP_VER)));
+      show(t('upd_latest').replace('{v}', esc(cur)));
     }
     // 'cd-upd' 死键已移除：写入后无任何读取方，只有 'cd-upd-at'（节流时钟）在用。
     try { localStorage.setItem('cd-upd-at', String(Date.now())); } catch (e) {}
@@ -15711,7 +15724,7 @@ function panel() {
         ct.className = '';
         ct.innerHTML =
           '<div class="abt">' +
-            '<div class="abt-row"><b>Parable</b><span class="abt-ver">v' + esc(APP_VER) + '</span></div>' +
+            '<div class="abt-row"><b>Parable</b><span class="abt-ver">v' + esc(APP_VER || '…') + '</span></div>' +
             '<p class="abt-desc">' + esc(t('ab_tagline')) + '</p>' +
             '<div class="abt-btns">' +
               // data-sys：项目主页链接永远走系统浏览器（去这些站点「办事」
@@ -15727,6 +15740,10 @@ function panel() {
             '<div class="abt-upd" id="abt-upd" hidden></div>' +
           '</div>';
         ct.querySelector('[data-chkupd]').onclick = () => checkUpdate(true);
+        loadAppVer().then(v => {
+          const el = ct.querySelector('.abt-ver');
+          if (el && v) el.textContent = 'v' + v;
+        });
       } else if (c.t === 'server') {
         // 本地服务：在默认浏览器里打开发布页，以及停止/重启服务本身。
         // 桌面壳与 CLI 都监听 127.0.0.1，所以「用浏览器打开」永远是同一个
@@ -18594,6 +18611,10 @@ async function restorePending() {
 async function loadServerStatus() {
   try {
     const r = await api('/status');
+    if (r.version) {
+      APP_VER = String(r.version);
+      document.querySelectorAll('.abt-ver').forEach(el => { el.textContent = 'v' + APP_VER; });
+    }
     // 同步工作区（DESKTOP UI 门禁 / 选择器），与 r2StatusRoot 走同一权威来源。
     WS.workspace = r.workspace || '';
     WS.ready = true;

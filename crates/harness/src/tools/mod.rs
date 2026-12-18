@@ -150,6 +150,18 @@ pub trait TurnStarter: Send + Sync {
         // 默认兜底：退化为无 opts 的路径（读全局配置）。
         self.start_child(session_id, prompt, &opts.model_sel).await
     }
+
+    /// 在既有会话上启动一轮（DSH send_message 唤醒空闲的 lead 用）。
+    /// 同样走 trait 对象擦除 future 类型，避免与 run_turn 形成 opaque cycle。
+    async fn start_session(
+        &self,
+        _session_id: &str,
+        _prompt: &str,
+        _attachments: Vec<crate::agent::Attachment>,
+        _opts: crate::agent::TurnOptions,
+    ) -> Result<String, HarnessError> {
+        Err(HarnessError::Other("start_session not supported".into()))
+    }
 }
 
 pub struct ToolCtx {
@@ -653,6 +665,7 @@ fn read_image(path: &Path, mime: &str) -> Result<ToolOutcome, HarnessError> {
 const GATED_INFO_TOOLS: &[&str] = &[
     "background_list",
     "agent_list",
+    "list_agents",
     "schedule_list",
     "schedule_view",
     "team_task_list",
@@ -1090,6 +1103,34 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 name: "agent_interrupt".into(),
                 description: "Stop a running child agent by id.".into(),
                 input_schema: obj(json!({"id": str_prop("Child agent id from agent_list")}), &["id"]),
+            },
+            // ---- DSH-style collaboration controls: messaging, discovery, inbox wait, ancestor interrupt ----
+            ToolSpec {
+                name: "list_agents".into(),
+                description: "List every agent in your collaboration tree (root `lead` plus all descendants) with full names, running/inactive status, descriptions, and subagent capacity.".into(),
+                input_schema: obj(json!({}), &[]),
+            },
+            ToolSpec {
+                name: "send_message".into(),
+                description: "Message another agent in your collaboration tree. `agent` accepts a name from list_agents (`lead`, a teammate full name like reviewer/checker, an id, or a session id). A running target receives the message at its next step; an inactive target resumes a turn. Returns the accepted messageId without waiting for a reply.".into(),
+                input_schema: obj(json!({
+                    "agent": str_prop("Target agent name from list_agents (root is `lead`), full path, id, or session id"),
+                    "message": str_prop("Message text to deliver"),
+                }), &["agent", "message"]),
+            },
+            ToolSpec {
+                name: "wait_agent".into(),
+                description: "Wait for your own next inbox input (an agent message, a child completion notification, or a user steer). Returns {\"timedOut\": false} immediately when inbox input is already pending or arrives before timeout; {\"timedOut\": true} on timeout. It does not consume input and does not start agents; task board changes do not wake it.".into(),
+                input_schema: obj(json!({
+                    "timeout_ms": int_prop("Timeout in milliseconds (default 30000, range 10000..3600000)"),
+                }), &[]),
+            },
+            ToolSpec {
+                name: "interrupt_agent".into(),
+                description: "Stop the current turn of a descendant agent addressed by name/path from list_agents. Only an ancestor (including the lead) may interrupt a descendant; already inactive targets are a successful no-op.".into(),
+                input_schema: obj(json!({
+                    "agent": str_prop("Descendant agent name, full path, id, or session id from list_agents"),
+                }), &["agent"]),
             },
             // ---- agent teams (reference: DeepSeek Harness `tool-agent-team`) ----
             ToolSpec {
@@ -1611,7 +1652,8 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "schedule_create" | "schedule_list" | "schedule_view" | "schedule_edit" => {
                 self.schedule_tool(name, args, ctx).await
             }
-            "spawn_agent" | "agent_list" | "agent_wait" | "agent_interrupt" => {
+            "spawn_agent" | "agent_list" | "agent_wait" | "agent_interrupt"
+            | "list_agents" | "send_message" | "wait_agent" | "interrupt_agent" => {
                 self.agent_tool(name, args, ctx).await
             }
             "team_task_create" | "team_task_list" | "team_task_get" | "team_task_update" => {
@@ -2726,32 +2768,124 @@ you cannot switch models yourself.",
                 ))
             }
 
-            "agent_list" => {
+            "agent_list" | "list_agents" => {
                 // 只列自己这棵树里的成员——进程级的全局目录会把别的会话的
                 // 子代理也倒给模型，既噪音又是信息泄漏。
                 let root = self.team_root(&sub, &ctx.session_id).await;
+                let (running, limit) = sub.capacity();
+                let root_active = if ctx.runtime.is_some() {
+                    sub.is_session_running(&root).await
+                } else {
+                    false
+                };
+                let mut body = format!("Subagent capacity: running={running}, limit={limit}\n");
+                body.push_str(&format!(
+                    "lead [{}] — root agent\n",
+                    if root_active { "running" } else { "inactive" }
+                ));
                 let kids = sub.tree(&root).await;
-                let mut body = format!("{} child agent(s) in this team:\n", kids.len());
                 for k in &kids {
+                    let active = if ctx.runtime.is_some() {
+                        sub.is_session_running(&k.session_id).await
+                    } else {
+                        matches!(k.status, crate::subagent::ChildStatus::Running)
+                    };
+                    let full = sub.full_name_of(k).await;
                     body.push_str(&format!(
-                        "  [{}] {} ({}) — depth {} {:?}{}\n",
-                        k.id,
-                        k.name,
-                        k.label,
-                        k.depth,
-                        k.status,
-                        k.result
-                            .as_ref()
-                            .map(|r| format!(" — {}", truncate(r, 80)))
-                            .unwrap_or_default()
+                        "{} [{}] — {}\n",
+                        full,
+                        if active { "running" } else { "inactive" },
+                        k.label
                     ));
                 }
                 if kids.is_empty() {
-                    body = "No child agents yet.".into();
+                    body.push_str("No child agents yet.\n");
                 }
                 Ok(ToolOutcome {
                     ok: true,
-                    title: format!("Listed {} child agent(s)", kids.len()),
+                    title: format!("Listed {} agent(s)", kids.len() + 1),
+                    display: DisplayKind::Plain(body.clone()),
+                    for_model: body,
+                })
+            }
+
+            "send_message" => {
+                let root = self.team_root(&sub, &ctx.session_id).await;
+                let agent = a["agent"].as_str().unwrap_or("").trim();
+                let message = a["message"].as_str().unwrap_or("");
+                if agent.is_empty() {
+                    return Err(HarnessError::Tool("`agent` must not be empty".into()));
+                }
+                if message.trim().is_empty() {
+                    return Err(HarnessError::Tool("`message` must not be empty".into()));
+                }
+                let (to, mid, mode) = sub
+                    .message_agent(&root, &ctx.session_id, agent, message)
+                    .await
+                    .map_err(|e| HarnessError::Tool(e.to_string()))?;
+                let body = format!(
+                    "message delivered to agent {to} (messageId: {mid}, mode: {mode})"
+                );
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("Messaged {to}"),
+                    display: DisplayKind::Plain(format!("→ {to}: {}", truncate(message, 120))),
+                    for_model: body,
+                })
+            }
+
+            "wait_agent" => {
+                let ms = match a.get("timeout_ms") {
+                    Some(v) if !v.is_null() => v.as_u64().ok_or_else(|| {
+                        HarnessError::Tool("`timeout_ms` must be an integer".into())
+                    })?,
+                    _ => 30_000,
+                };
+                if !(10_000..=3_600_000).contains(&ms) {
+                    return Err(HarnessError::Tool(
+                        "`timeout_ms` must be between 10000 and 3600000".into(),
+                    ));
+                }
+                let timed_out = sub.wait_inbox(&ctx.session_id, ms).await;
+                let body = json!({"timedOut": timed_out}).to_string();
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: if timed_out { "Inbox wait timed out" } else { "Inbox input received" }.into(),
+                    display: DisplayKind::Plain(
+                        if timed_out { "等待收件箱超时" } else { "收件箱有新输入" }.into(),
+                    ),
+                    for_model: body,
+                })
+            }
+
+            "interrupt_agent" => {
+                let target = a["agent"]
+                    .as_str()
+                    .or_else(|| a["id"].as_str())
+                    .unwrap_or("")
+                    .trim();
+                if target.is_empty() {
+                    return Err(HarnessError::Tool("`agent` must not be empty".into()));
+                }
+                let root = self.team_root(&sub, &ctx.session_id).await;
+                let child = sub.resolve_child(&root, target).await.ok_or_else(|| {
+                    HarnessError::Tool(format!(
+                        "no agent `{target}` in this team; use list_agents to see the members"
+                    ))
+                })?;
+                if child.session_id == ctx.session_id {
+                    return Err(HarnessError::Tool("an agent cannot interrupt itself".into()));
+                }
+                if !sub.is_ancestor_session(&ctx.session_id, &child).await {
+                    return Err(HarnessError::Tool(
+                        "only an ancestor can interrupt a descendant agent".into(),
+                    ));
+                }
+                let _ = sub.interrupt(&root, &child.id).await;
+                let body = format!("interrupt requested for agent {target}");
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("Interrupted {target}"),
                     display: DisplayKind::Plain(body.clone()),
                     for_model: body,
                 })
@@ -2809,7 +2943,7 @@ you cannot switch models yourself.",
             }
 
             "agent_interrupt" => {
-                let id = a["id"].as_str().unwrap_or("");
+                let id = a["id"].as_str().or_else(|| a["agent"].as_str()).unwrap_or("");
                 let root = self.team_root(&sub, &ctx.session_id).await;
                 let ok = sub.interrupt(&root, id).await;
                 Ok(ToolOutcome::text(

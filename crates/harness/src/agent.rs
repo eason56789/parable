@@ -367,6 +367,16 @@ impl crate::tools::TurnStarter for AgentRuntime {
     ) -> Result<String, HarnessError> {
         self.start_turn(session_id, prompt, Vec::new(), opts).await
     }
+
+    async fn start_session(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        attachments: Vec<Attachment>,
+        opts: TurnOptions,
+    ) -> Result<String, HarnessError> {
+        self.start_turn(session_id, prompt, attachments, opts).await
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -645,8 +655,9 @@ impl AgentRuntime {
                     );
                     return;
                 }
-                match me
-                    .start_turn(&sid, &item2.text, item2.attachments.clone(), item2.opts.clone())
+                let starter: &dyn crate::tools::TurnStarter = &me;
+                match starter
+                    .start_session(&sid, &item2.text, item2.attachments.clone(), item2.opts.clone())
                     .await
                 {
                     Ok(turn_id) => {
@@ -669,8 +680,9 @@ impl AgentRuntime {
             });
             return Ok("promoting".into());
         }
-        match self
-            .start_turn(session_id, &item.text, item.attachments.clone(), item.opts.clone())
+        let starter: &dyn crate::tools::TurnStarter = self;
+        match starter
+            .start_session(session_id, &item.text, item.attachments.clone(), item.opts.clone())
             .await
         {
             Ok(turn_id) => {
@@ -787,8 +799,9 @@ impl AgentRuntime {
         };
         self.publish_pending(session_id).await;
         let pending_id = item.id.clone();
-        match self
-            .start_turn(
+        let starter: &dyn crate::tools::TurnStarter = self;
+        match starter
+            .start_session(
                 session_id,
                 &item.text,
                 item.attachments.clone(),
@@ -2962,15 +2975,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         }
                         _ => None,
                     });
-                // DSH spill-policy：超大纯文本结果写到会话级私有文件，模型只拿首尾预览，
-                // 完整结果可用 read_file / grep 取回。read_file 自身与图片结果原样放行。
-                let for_model = if name == "read_file" || matches!(out.display, DisplayKind::Image { .. }) {
-                    out.for_model
-                } else {
-                    crate::spill::maybe_spill(session_id, name, id, &out.for_model)
-                        .unwrap_or(out.for_model)
-                };
-                outcomes.push((id.to_string(), for_model, out.ok, display, img));
+                outcomes.push((id.to_string(), out.for_model, out.ok, display, img));
             }
             Err(e) => {
                 self.emit_tool_error(session_id, turn_id, id, name, &e).await;
@@ -3637,9 +3642,13 @@ work, then complete it. A task is ready to claim only when every task it depends
 completed. You may only change a task you own; the team lead may also reassign tasks. \
 Every change needs the task's current revision as a precondition.\n\
 \n\
-Use the names returned by `agent_list` as the owner when assigning a task. \
+Use the names returned by `list_agents` (or `agent_list`) as the owner when assigning a task. \
 `spawn_agent` starts a teammate and returns immediately — call `agent_wait` to collect its \
-result. The team lead must wait for the teammates it depends on before giving the final \
+result. Use `send_message({ agent, message })` to contact another member (`lead`, a teammate \
+name/path, or a session id): a running target receives it at its next step, an inactive target \
+resumes; sending does not end your turn. Use `wait_agent` to wait for your own next inbox input \
+— task board changes do not wake it. `interrupt_agent` can stop a descendant's current turn. \
+The team lead must wait for the teammates it depends on before giving the final \
 answer; do not answer from a guess about what a teammate would have found.\n",
     );
     if task_count > 0 {
@@ -4066,7 +4075,7 @@ The `desktop_*` tools (Windows only) drive the real desktop outside the browser 
 Do not use `browser_*` for this: it drives a separate bundled browser, not the user's apps. Also do not fall back to shell commands to enumerate programs when `desktop_app` can answer — the user can see every window that flashes on their screen.
 
 # Delegation
-For independent research or long-running parallel work, delegate to a child agent with `spawn_agent` — it runs with its own context and protects yours; collect results with `agent_wait` before answering, and don't duplicate work a subagent is already doing.
+For independent research or long-running parallel work, delegate to a child agent with `spawn_agent` — it runs with its own context and protects yours; collect results with `agent_wait` before answering, and don't duplicate work a subagent is already doing. Teammates form one collaboration tree: use `list_agents` to see `lead` and all descendants, `send_message` to coordinate with a peer (it wakes or steers them), `wait_agent` to wait for your own inbox, and `interrupt_agent` to stop a descendant when needed.
 
 # Context management
 When the conversation grows long, some or all of the current context is summarized; the summary, along with any remaining unsummarized context, is provided in the next context window so work can continue — you don't need to wrap up early or hand off mid-task.

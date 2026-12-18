@@ -339,6 +339,27 @@ pub struct SubagentService {
     /// 于是轮询永远看到子会话的第一份（空）快照——子代理明明答了，父代理
     /// 却读到"没有输出"。
     store: Option<crate::session::SharedStore>,
+    /// Per-session inbox tick: bumped whenever an agent message, completion
+    /// notification or direct conversation message lands in that session.
+    /// `wait_agent` subscribes here to wait for its next inbox input without
+    /// polling or consuming any pending input.
+    inboxes: Arc<RwLock<HashMap<String, Arc<watch::Sender<u64>>>>>,
+}
+
+/// Bump the inbox generation for a session so every `wait_agent` waiter on
+/// that session wakes up. Creating the watch lazily keeps this O(1) per call.
+async fn bump_inbox(
+    inboxes: &Arc<RwLock<HashMap<String, Arc<watch::Sender<u64>>>>>,
+    session_id: &str,
+) {
+    let tx = {
+        let mut map = inboxes.write().await;
+        map.entry(session_id.to_string())
+            .or_insert_with(|| Arc::new(watch::channel(0u64).0))
+            .clone()
+    };
+    let next = tx.borrow().wrapping_add(1);
+    let _ = tx.send(next);
 }
 
 impl SubagentService {
@@ -353,6 +374,7 @@ impl SubagentService {
             runtime: Arc::new(RwLock::new(None)),
             outcomes: Arc::new(RwLock::new(HashMap::new())),
             store: None,
+            inboxes: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -547,6 +569,28 @@ impl SubagentService {
                 if !req.tools.is_empty() {
                     o.tool_filter = req.tools.clone();
                 }
+                // DSH 身份与通信上下文：子代理知道自己的完整名字、委派者和
+                // 根 agent `lead`，才能用 list_agents / send_message 互相协作。
+                let parent_name = match self.catalog.find_by_session(parent_session).await {
+                    Some(p) => self.full_name_of(&p).await,
+                    None => "lead".to_string(),
+                };
+                let full_name = if parent_name == "lead" {
+                    name.clone()
+                } else {
+                    format!("{parent_name}/{name}")
+                };
+                o.system_extra.push_str(&format!(
+                    "\n\n# Subagent identity\n\
+You are a subagent delegated by agent \"{parent_name}\".\n\
+Your name is \"{full_name}\".\n\
+The root agent of your collaboration tree is \"lead\".\n\
+\n\
+To message other agents, use send_message({{ agent: \"<agent-name>\", message: \"...\" }}).\n\
+Use list_agents({{}}) to find your collaborator agents, their full names, and whether they are running.\n\
+Use wait_agent to wait for your next inbox input; task changes do not wake it.\n\
+When you finish, your final answer is delivered to your parent automatically. Message another agent as soon as a finding changes what it should do next; sending a message does not end your turn.\n"
+                ));
                 Some(o)
             }
             None => None,
@@ -610,6 +654,7 @@ impl SubagentService {
         let outcomes = self.outcomes.clone();
         let gens = self.gens.clone();
         let permits = self.permits.clone();
+        let inboxes = self.inboxes.clone();
 
         // panic 清理分支在 catch_unwind 返回后仍需这些句柄/标量，先在外层留副本。
         let cid_c = cid.clone();
@@ -831,6 +876,7 @@ impl SubagentService {
                         "result": payload["result"], "error": err,
                     }),
                 );
+                bump_inbox(&inboxes, &parent_sid).await;
                 // 通知父代理：父会话空闲时立刻开一轮（空 prompt = 重跑当前
                 // 历史，结果已在其中），父代理模型就能对子代理的成果做出
                 // 反应 —— 否则结果只在历史里躺着，永远没人处理。父 turn
@@ -841,7 +887,10 @@ impl SubagentService {
                             .current_turn_options(&parent_sid)
                             .await
                             .unwrap_or_else(crate::agent::TurnOptions::default);
-                        let _ = rt.start_turn(&parent_sid, "", Vec::new(), opts).await;
+                        // 经 trait 对象启动，避免 start_turn opaque future 经
+                        // 工具执行路径递归回 watcher 的 Send 检查（E0391）。
+                        let starter: Arc<dyn crate::tools::TurnStarter> = rt.clone();
+                        let _ = starter.start_session(&parent_sid, "", Vec::new(), opts).await;
                     }
                 }
             }
@@ -940,12 +989,218 @@ impl SubagentService {
         if !was_running {
             self.revive(&child).await;
         }
+        self.notify_inbox(&sid).await;
         self.hub.publish(
             &child.parent_session,
             "subagent.say",
             json!({"agentId": child.id, "name": child.name, "label": child.label, "text": text}),
         );
         Ok((child.id, sid, item.kind))
+    }
+
+    /// 唤醒某个会话的收件箱等待（`wait_agent`）。消息、完成通知与父级
+    /// 投递结果都会触发这次自增；等待本身不消费任何 pending 输入。
+    pub async fn notify_inbox(&self, session_id: &str) {
+        bump_inbox(&self.inboxes, session_id).await;
+    }
+
+    /// 等待当前调用者的下一步收件箱输入（ZCode/DSH `wait_agent` 语义）：
+    /// 已有 steer 待处理时立即返回；否则等到通知或超时。返回 `true` 表示超时。
+    pub async fn wait_inbox(&self, session_id: &str, timeout_ms: u64) -> bool {
+        let tx = {
+            let mut map = self.inboxes.write().await;
+            map.entry(session_id.to_string())
+                .or_insert_with(|| Arc::new(watch::channel(0u64).0))
+                .clone()
+        };
+        let mut rx = tx.subscribe();
+        // 已有待处理的 steer 输入（如刚收到 send_message）立即返回；
+        // queue 属于下一轮用户消息，不算 inbox input，不结束等待。
+        if let Some(rt) = self.runtime.read().await.as_ref() {
+            if rt.pending_inputs(session_id).await.iter().any(|p| p.kind == "steer") {
+                return false;
+            }
+        }
+        let start = *rx.borrow();
+        let wait = async {
+            loop {
+                if rx.changed().await.is_err() {
+                    break;
+                }
+                if *rx.borrow() != start {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), wait)
+            .await
+            .is_err()
+    }
+
+    /// 并发容量快照 `(running, limit)`，供 `list_agents` 展示与配额观测。
+    pub fn capacity(&self) -> (usize, usize) {
+        let running = MAX_CONCURRENT.saturating_sub(self.semaphore.available_permits());
+        (running, MAX_CONCURRENT)
+    }
+
+    /// 某会话当前是否有轮次在跑（用于 list_agents 的在线活动状态）。
+    pub async fn is_session_running(&self, session_id: &str) -> bool {
+        if let Some(rt) = self.runtime.read().await.as_ref() {
+            rt.is_running(session_id).await
+        } else {
+            false
+        }
+    }
+
+    /// 成员相对根的完整路径名（如 `reviewer/checker`），与 DSH list_agents 对齐。
+    pub async fn full_name_of(&self, child: &Child) -> String {
+        let mut parts = vec![child.name.clone()];
+        let mut cur_parent = child.parent_session.clone();
+        for _ in 0..=MAX_DEPTH + 2 {
+            match self.catalog.find_by_session(&cur_parent).await {
+                Some(parent) => {
+                    parts.push(parent.name.clone());
+                    cur_parent = parent.parent_session.clone();
+                }
+                None => break,
+            }
+        }
+        parts.reverse();
+        parts.join("/")
+    }
+
+    /// 仅允许祖先中断后代（DSH `interrupt_agent` 权限模型）。
+    pub async fn is_ancestor_session(&self, ancestor: &str, child: &Child) -> bool {
+        let mut cur = child.parent_session.clone();
+        for _ in 0..=MAX_DEPTH + 2 {
+            if cur == ancestor {
+                return true;
+            }
+            match self.catalog.find_by_session(&cur).await {
+                Some(parent) => cur = parent.parent_session.clone(),
+                None => break,
+            }
+        }
+        false
+    }
+
+    /// 向同一棵智能体树中的另一个成员发送消息（DSH `send_message`）：
+    /// - 目标按名称 / 完整路径 / id / session id 解析；`lead` 指根会话；
+    /// - 工作中的目标收到 steer（下一步生效）；空闲或已收尾的目标被恢复并
+    ///   启动新轮次，只恢复目标本身，不唤醒其他成员；
+    /// - 消息带真实发送方归属 `Agent <name> sent a message:`，拒绝自身与
+    ///   跨树目标；返回 `(目标显示名, messageId, 投递方式)`。
+    pub async fn message_agent(
+        &self,
+        root_session: &str,
+        sender_session: &str,
+        target: &str,
+        text: &str,
+    ) -> Result<(String, String, String), HarnessError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(HarnessError::Other("message must not be empty".into()));
+        }
+        let target = target.trim();
+        if target.is_empty() {
+            return Err(HarnessError::Other("agent must not be empty".into()));
+        }
+        // 调用方必须是本树的根或在线可续聊后代。
+        let sender_child = if sender_session == root_session {
+            None
+        } else {
+            let c = self.catalog.find_by_session(sender_session).await.ok_or_else(|| {
+                HarnessError::Other("sender is not a member of this agent tree".into())
+            })?;
+            if c.root_session != root_session {
+                return Err(HarnessError::Other("sender is not a member of this agent tree".into()));
+            }
+            Some(c)
+        };
+        let sender_name = match sender_child.as_ref() {
+            Some(c) => self.full_name_of(c).await,
+            None => "lead".to_string(),
+        };
+        let rt = self
+            .runtime
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| HarnessError::Other("agent runtime not ready".into()))?;
+        let prefixed = format!("Agent {sender_name} sent a message:\n{text}");
+        let message_id = format!("msg_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+
+        // 目标是根（lead）：空闲则直接启动根轮，运行中则 steer。
+        if target == "lead" || target == root_session {
+            if sender_session == root_session {
+                return Err(HarnessError::Other("an agent cannot message itself".into()));
+            }
+            let opts = rt
+                .current_turn_options(sender_session)
+                .await
+                .unwrap_or_default();
+            let mode = if rt.is_running(root_session).await {
+                rt.enqueue_input(root_session, &prefixed, Vec::new(), opts, "steer")
+                    .await?
+                    .kind
+            } else {
+                let starter: Arc<dyn crate::tools::TurnStarter> = rt.clone();
+                starter.start_session(root_session, &prefixed, Vec::new(), opts).await?;
+                "started".to_string()
+            };
+            self.notify_inbox(root_session).await;
+            self.hub.publish(
+                root_session,
+                "agent.message",
+                json!({
+                    "messageId": message_id, "from": sender_session, "fromName": sender_name,
+                    "to": "lead", "text": text, "mode": mode,
+                }),
+            );
+            return Ok(("lead".to_string(), message_id, mode));
+        }
+
+        let Some(child) = self.resolve_child(root_session, target).await else {
+            return Err(HarnessError::Other(format!(
+                "no agent `{target}` in this team; use list_agents to see the members"
+            )));
+        };
+        if child.session_id == sender_session {
+            return Err(HarnessError::Other("an agent cannot message itself".into()));
+        }
+        let was_running =
+            matches!(child.status, ChildStatus::Running) && rt.is_running(&child.session_id).await;
+        let opts = rt
+            .current_turn_options(sender_session)
+            .await
+            .unwrap_or_default();
+        let mode = if was_running {
+            rt.enqueue_input(&child.session_id, &prefixed, Vec::new(), opts, "steer")
+                .await?
+                .kind
+        } else {
+            // 不活跃目标：直接恢复并启动新轮，消息本身即本轮输入
+            // （不落入队列、不受队列 auto-drain 开关影响）。
+            let starter: Arc<dyn crate::tools::TurnStarter> = rt.clone();
+            starter
+                .start_session(&child.session_id, &prefixed, Vec::new(), opts)
+                .await?;
+            self.revive(&child).await;
+            "started".to_string()
+        };
+        self.notify_inbox(&child.session_id).await;
+        let child_name = self.full_name_of(&child).await;
+        let payload = json!({
+            "messageId": message_id, "from": sender_session, "fromName": sender_name,
+            "to": child_name, "toId": child.id, "text": text, "mode": mode,
+        });
+        self.hub.publish(root_session, "agent.message", payload.clone());
+        self.hub.publish(
+            &child.parent_session,
+            "subagent.say",
+            json!({"agentId": child.id, "name": child_name, "label": child.label, "text": text}),
+        );
+        Ok((child_name, message_id, mode))
     }
 
     /// 按 id 或子会话 id 解析子代理（不限定子树）。仅供服务端在缺少调用方
@@ -1091,7 +1346,16 @@ impl SubagentService {
         if let Some(c) = tree.iter().find(|c| c.name == r) {
             return Some(c.clone());
         }
-        tree.iter().find(|c| c.session_id == r).cloned()
+        if let Some(c) = tree.iter().find(|c| c.session_id == r) {
+            return Some(c.clone());
+        }
+        // DSH 完整路径名（如 reviewer/checker）也能寻址。
+        for c in tree.iter() {
+            if self.full_name_of(c).await == r {
+                return Some(c.clone());
+            }
+        }
+        None
     }
 
     /// 中断 `root_session` 子树内的子代理（SB-06）：先按子树解析，跨树引用
