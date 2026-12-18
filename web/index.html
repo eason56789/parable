@@ -10139,10 +10139,12 @@ function fmtMs(ms) {
 }
 
 function applyStatus(ev) {
-  const turns = ev.turns || 0, steps = ev.steps || 0, tps = ev.tps || 0;
-  $('#sb-stats-tx').textContent = turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tps + ' tok/s';
+  const turns = ev.turns || 0, steps = ev.steps || 0;
+  const tpsNum = (ev.tps == null || ev.tps === '') ? NaN : Number(ev.tps);
+  const tpsTx = Number.isFinite(tpsNum) && tpsNum > 0 ? tpsNum.toFixed(1) + ' tok/s' : '—';
+  $('#sb-stats-tx').textContent = turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tpsTx;
   $('#p-stats-top').textContent = turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps');
-  $('#p-tps').textContent = tps + ' tok/s';
+  $('#p-tps').textContent = tpsTx;
   // 真实计时字段（SSE status / turn.end 的 camelCase 字段）
   $('#p-model-ms').textContent = fmtMs(ev.modelMs || 0);
   $('#p-tool-ms').textContent = fmtMs(ev.toolMs || 0);
@@ -17747,13 +17749,16 @@ $('#sp').addEventListener('click', async e => {
     return;
   }
 
-  // 按 API 格式打开对应的控制台获取 Key
+  // 按 API 格式打开对应的控制台获取 Key；DeepSeek 走自家控制台
   const gk = e.target.closest('[data-mpgetkey]');
   if (gk) {
     e.preventDefault();
     const p = mpCur();
     const apiFmt = (p && p.api) || 'anthropic';
-    const url = apiFmt === 'anthropic'
+    const isDeepSeek = p && ((p.id || '') === 'deepseek' || /(^|\.)deepseek\.com$/i.test((() => { try { return new URL(p.base_url || '').hostname; } catch (err) { return ''; } })()));
+    const url = isDeepSeek
+      ? 'https://platform.deepseek.com/api_keys'
+      : apiFmt === 'anthropic'
       ? 'https://console.anthropic.com/settings/keys'
       : apiFmt === 'opencode-free'
       ? 'https://opencode.ai/docs'
@@ -21532,8 +21537,10 @@ function spSideStats(tab) {
   if (!host || !tab || !tab.st) return;
   const s = tab.st.status || {};
   const set = (id, v) => { const e = host.querySelector('#' + id); if (e) e.textContent = v; };
-  const turns = s.turns || 0, steps = s.steps || 0, tps = s.tps || 0;
-  set('spc-stats-tx', turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tps + ' tok/s');
+  const turns = s.turns || 0, steps = s.steps || 0;
+  const tpsNum = (s.tps == null || s.tps === '') ? NaN : Number(s.tps);
+  const tpsTx = Number.isFinite(tpsNum) && tpsNum > 0 ? tpsNum.toFixed(1) + ' tok/s' : '—';
+  set('spc-stats-tx', turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tpsTx);
   const tk = s.tokens || {};
   set('spc-token-tx', kfmt(tk.total || 0) + ' tok · ' + t('cache_hit') + ' ' + (tk.cacheHit || 0) + '%');
   const cx = s.context || {};
@@ -23095,22 +23102,24 @@ async function r2SyncStatusBar(sid) {
   const tn = d.turn || {}, tp = d.tps || {}, tk = d.tokens || {}, ca = d.cache || {}, cx = d.context || {};
   const set = (id, v) => { const el = $('#' + id); if (el) el.textContent = v; };
   const rounds = tn.rounds || 0, steps = tn.steps || 0;
-  const tpsTx = tp.value != null ? Number(tp.value).toFixed(1) : '0';
-  set('sb-stats-tx', rounds + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tpsTx + ' tok/s');
+  const tpsTx = tp.value != null ? Number(tp.value).toFixed(1) + ' tok/s' : '—';
+  set('sb-stats-tx', rounds + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tpsTx);
   set('p-stats-top', rounds + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps'));
-  set('p-tps', tpsTx + ' tok/s');
-  // 计时字段与上下文细分：与 applyStatus 对齐（历史会话后端按设计回 0，
-  // 显示 0 秒而不是上一个会话的残留值——这正是切换后「模型信息失效」的来源）。
+  set('p-tps', tpsTx);
+  // 计时字段/上下文细分与 applyStatus 对齐；后端会回填落盘值（旧会话无记录
+  // 时才是 0，不再把上一个会话的数字残留在弹层里）。
   set('p-model-ms', fmtMs(tn.modelMs || 0));
   set('p-tool-ms', fmtMs(tn.toolMs || 0));
   set('p-ttft', fmtMs(tn.ttftMs || 0));
   const total = tk.total || 0;
-  const hit = ca.supported && ca.hitRate != null ? Math.round(ca.hitRate * 100) : 0;
-  set('sb-token-tx', kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + hit + '%');
+  const hit = ca.supported && ca.hitRate != null ? Math.round(ca.hitRate * 100) : '—';
+  set('sb-token-tx', kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + hit + (hit === '—' ? '' : '%'));
   set('p-token-top', total.toLocaleString() + ' tok');
-  set('p-cache-hit', hit + '%');
+  set('p-cache-hit', hit === '—' ? '—' : hit + '%');
   set('p-cache-read', (ca.read || 0).toLocaleString() + ' tok');
-  set('p-uncached', Math.max(0, (tk.prompt || 0) - (ca.read || 0)).toLocaleString() + ' tok');
+  // 后端 prompt 已是「未缓存输入」，不能再减一次 cache read（否则 98% 命中
+  // 会被显示成 2% 未缓存甚至负数）。
+  set('p-uncached', (tk.prompt || 0).toLocaleString() + ' tok');
   set('p-output', (tk.completion || 0).toLocaleString() + ' tok');
   const used = cx.used || 0, limit = cx.limit || 0;
   if (limit) {

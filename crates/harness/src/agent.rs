@@ -195,7 +195,7 @@ impl SessStats {
         if n == 0 || total == 0 {
             return (None, 0);
         }
-        let span = now_ms.saturating_sub(oldest.unwrap_or(now_ms)).max(1);
+        let span = now_ms.saturating_sub(oldest.unwrap_or(now_ms)).max(1000);
         let tps = total as f64 * 1000.0 / span as f64;
         (Some(tps), n)
     }
@@ -1055,9 +1055,9 @@ impl AgentRuntime {
     ///
     /// 统计原本只活在 `self.stats` 这张内存表里，重启即归零——用户看到的
     /// 就是「输出速度 0 tok/s、思考 1 秒、轮次 0」。会话文件里的 `usage`
-    /// 是每轮累加后落盘的，用它回填即可；tps / ttft / model_ms / tool_ms
-    /// 这些没有历史记录，保持 0（下一轮跑起来就会重新有值），但**不会**
-    /// 把已经统计好的轮次和 token 数抹掉。
+    /// 是每轮累加后落盘的，用它回填即可；tps / ttft / model_ms / tool_ms /
+    /// 上下文细分现在也会随 usage 落盘，重启后仍能回填（旧会话字段缺失时
+    /// 按 0 兼容，下一轮跑起来会重新有值）。
     pub async fn hydrate_stats(&self) {
         let mut rebuilt: std::collections::HashMap<String, SessStats> =
             std::collections::HashMap::new();
@@ -1080,11 +1080,13 @@ impl AgentRuntime {
                         ..Usage::default()
                     },
                     wall_ms: u.wall_ms,
-                    // 下一轮会重新观测；这里留 0 而不是编一个数。
-                    tps: 0.0,
-                    ttft_ms: 0,
-                    model_ms: 0,
-                    tool_ms: 0,
+                    ctx_system: u.ctx_system,
+                    ctx_tools: u.ctx_tools,
+                    ctx_messages: u.ctx_messages,
+                    tps: u.tps,
+                    ttft_ms: u.ttft_ms,
+                    model_ms: u.model_ms,
+                    tool_ms: u.tool_ms,
                     ..SessStats::default()
                 },
             );
@@ -2017,11 +2019,13 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         // 自动重连计数：连接失败与空响应共享，本轮内累计（前端显示 x/10）。
         let mut retry_count = 0u32;
         let mut turn_usage = Usage::default();
-        let mut out_tokens_this_turn = 0u64;
-        // 纯输出窗口：第一段正文与最后一段正文的时间点。TPS 的分母取两者
-        // 之差，而不是整轮 wall——否则一条带工具调用的回答会把工具耗时算成
-        // 生成耗时，速度看起来莫名其妙地高。按步累计（out_span_ms），
-        // out_first/out_last 在每步开始前由流循环重填。
+        // 本轮累计输出 token：每步优先用 provider 回报的 output_tokens，
+        // 缺失时退回流式估算。旧实现用 max 取各步最大值，多步 turn 会漏算。
+        let mut out_tokens_completed = 0u64;
+        // 纯输出窗口：首段输出（正文/思考/工具参数）到最后一段输出的时间点。
+        // TPS 的分母取两者之差，而不是整轮 wall——否则一条带工具调用的回答
+        // 会把工具耗时算成生成耗时，速度看起来莫名其妙地高。按步累计
+        // （out_span_ms），out_first/out_last 在每步开始前由流循环重填。
         let mut out_first_at: Option<std::time::Instant> = None;
         let mut out_last_at: Option<std::time::Instant> = None;
         let mut out_span_ms = 0u64;
@@ -2207,8 +2211,20 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 s.ctx_tools = ctx_tools as u64;
                 s.ctx_messages = ctx_msgs as u64;
             }
-            self.publish_status(session_id, &turn_usage, ctx_sys, ctx_tools, ctx_msgs, ctx_limit, out_first_at, out_last_at, out_tokens_this_turn, model_ms, tool_ms, ttft_ms)
-                .await;
+            self.publish_status(
+                session_id,
+                &turn_usage,
+                ctx_sys,
+                ctx_tools,
+                ctx_msgs,
+                ctx_limit,
+                out_tokens_completed,
+                out_span_ms,
+                model_ms,
+                tool_ms,
+                ttft_ms,
+            )
+            .await;
 
             let model_t0 = std::time::Instant::now();
 
@@ -2358,9 +2374,43 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             let mut stream_usage = Usage::default();
             let mut stream_err: Option<HarnessError> = None;
             let mut cancelled = false;
+            // 当前步骤的流式输出估算（provider 未回 usage 时的兜底，也供实时状态栏用）。
+            let mut step_est_tokens = 0u64;
             // stop_reason 不跨步残留：上一步的 "tool_use" 不能顶替本步
             // Done 未携带的真实原因（openai chat 协议某些中转会省略）。
             stop_reason = "end_turn".to_string();
+            // 流式阶段每 250ms 补发一次 status，让底部状态栏的输出速度/TTFT/
+            // 模型用时持续刷新，而不是等到下一步或整轮结束才跳一次。
+            let mut last_status_emit = std::time::Instant::now();
+            macro_rules! publish_live_status {
+                () => {
+                    if last_status_emit.elapsed() >= std::time::Duration::from_millis(250) {
+                        last_status_emit = std::time::Instant::now();
+                        let live_out = out_tokens_completed.saturating_add(step_est_tokens);
+                        let live_span = out_span_ms.saturating_add(
+                            out_first_at
+                                .map(|t| t.elapsed().as_millis() as u64)
+                                .unwrap_or(0),
+                        );
+                        let mut live_usage = turn_usage.clone();
+                        live_usage.output_tokens = live_out;
+                        self.publish_status(
+                            session_id,
+                            &live_usage,
+                            ctx_sys,
+                            ctx_tools,
+                            ctx_msgs,
+                            ctx_limit,
+                            live_out,
+                            live_span,
+                            model_ms.saturating_add(model_t0.elapsed().as_millis() as u64),
+                            tool_ms,
+                            ttft_ms,
+                        )
+                        .await;
+                    }
+                };
+            }
 
             loop {
                 tokio::select! {
@@ -2396,8 +2446,8 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                     if ttft_ms == 0 {
                                         ttft_ms = model_t0.elapsed().as_millis() as u64;
                                     }
-                                    // 纯输出时长：第一段正文与最后一段正文之间的
-                                    // 实际跨度。TPS 只用它做分母——工具执行、思考、
+                                    // 纯输出时长：首段输出（含思考）到末段输出的
+                                    // 实际跨度。TPS 只用它做分母——工具执行、
                                     // 等授权的时间都不该算进「输出速度」。
                                     let now = std::time::Instant::now();
                                     if out_first_at.is_none() {
@@ -2405,7 +2455,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                     }
                                     out_last_at = Some(now);
                                     let est = crate::token::estimate(&t) as u64;
-                                    out_tokens_this_turn += est;
+                                    step_est_tokens = step_est_tokens.saturating_add(est);
                                     // 10s 滑动窗口采样：/api/telemetry 据此算真实
                                     // 输出速率。采样走当前会话内存统计，不落盘。
                                     {
@@ -2420,26 +2470,43 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                     // 正文出现说明当前思考块已经结束：其后若再
                                     // 来 reasoning 增量，属于新的一个思考块。
                                     think_open = false;
+                                    publish_live_status!();
                                 }
                                 StreamChunk::Reasoning(r) => {
                                     if ttft_ms == 0 {
                                         ttft_ms = model_t0.elapsed().as_millis() as u64;
                                     }
+                                    let now = std::time::Instant::now();
+                                    if out_first_at.is_none() {
+                                        out_first_at = Some(now);
+                                    }
+                                    out_last_at = Some(now);
+                                    let est = crate::token::estimate(&r) as u64;
+                                    step_est_tokens = step_est_tokens.saturating_add(est);
+                                    {
+                                        let mut st = self.stats.lock().await;
+                                        st.entry(session_id.to_string())
+                                            .or_default()
+                                            .push_output_sample(crate::event::now_ms(), est);
+                                    }
                                     // 思考时长：块内第一段到结束，落库进
                                     // Thinking.ms，重放时界面才有真实的秒数
                                     //（旧实现重放一律显示「思考了 1 秒」）。
-                                    if !think_open {
-                                        think_blocks.push((String::new(), String::new(), None, None));
-                                        think_open = true;
+                                    {
+                                        if !think_open {
+                                            think_blocks.push((String::new(), String::new(), None, None));
+                                            think_open = true;
+                                        }
+                                        let blk = think_blocks.last_mut().expect("just pushed");
+                                        if blk.2.is_none() {
+                                            blk.2 = Some(std::time::Instant::now());
+                                        }
+                                        blk.3 = Some(std::time::Instant::now());
+                                        blk.0.push_str(&r);
                                     }
-                                    let blk = think_blocks.last_mut().expect("just pushed");
-                                    if blk.2.is_none() {
-                                        blk.2 = Some(std::time::Instant::now());
-                                    }
-                                    blk.3 = Some(std::time::Instant::now());
                                     self.hub.publish(session_id, "reasoning.delta",
                                         json!({"turnId": turn_id, "text": r}));
-                                    blk.0.push_str(&r);
+                                    publish_live_status!();
                                 }
                                 // 思考流结束：采集 provider 的签名，配对封存
                                 // 当前块；下一个 reasoning 增量开启新块。
@@ -2449,12 +2516,47 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                     }
                                     think_open = false;
                                 }
-                                // 工具参数的流式增量只服务于 UI 预览，参数以
-                                // Done 事件的完整 args 为准（pending_args 只写
-                                // 不读，已删除）。
-                                StreamChunk::ToolCallStart { .. }
-                                | StreamChunk::ToolCallArgsDelta { .. } => {}
+                                // 工具参数增量属于模型输出的一部分：计入输出窗口，
+                                // 避免带工具调用的 turn 把参数生成时间漏出分母。
+                                StreamChunk::ToolCallStart { .. } => {
+                                    if ttft_ms == 0 {
+                                        ttft_ms = model_t0.elapsed().as_millis() as u64;
+                                    }
+                                    let now = std::time::Instant::now();
+                                    if out_first_at.is_none() {
+                                        out_first_at = Some(now);
+                                    }
+                                    out_last_at = Some(now);
+                                    publish_live_status!();
+                                }
+                                StreamChunk::ToolCallArgsDelta { delta, .. } => {
+                                    if ttft_ms == 0 {
+                                        ttft_ms = model_t0.elapsed().as_millis() as u64;
+                                    }
+                                    let now = std::time::Instant::now();
+                                    if out_first_at.is_none() {
+                                        out_first_at = Some(now);
+                                    }
+                                    out_last_at = Some(now);
+                                    let est = crate::token::estimate(&delta) as u64;
+                                    if est > 0 {
+                                        step_est_tokens = step_est_tokens.saturating_add(est);
+                                        let mut st = self.stats.lock().await;
+                                        st.entry(session_id.to_string())
+                                            .or_default()
+                                            .push_output_sample(crate::event::now_ms(), est);
+                                    }
+                                    publish_live_status!();
+                                }
                                 StreamChunk::ToolCallDone { id, name, args } => {
+                                    if ttft_ms == 0 {
+                                        ttft_ms = model_t0.elapsed().as_millis() as u64;
+                                    }
+                                    let now = std::time::Instant::now();
+                                    if out_first_at.is_none() {
+                                        out_first_at = Some(now);
+                                    }
+                                    out_last_at = Some(now);
                                     // 参数收齐后再发事件：前端要用 args 生成
                                     // 「正在运行 · 中文说明」，提前发只能拿到空对象。
                                     self.hub.publish(session_id, "tool.call",
@@ -2482,7 +2584,14 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             }
 
             turn_usage.add(&stream_usage);
-            out_tokens_this_turn = out_tokens_this_turn.max(stream_usage.output_tokens);
+            // 每步输出 token 累加：provider 给了真实值用真实值，没给（或空流）时
+            // 退回本步的流式估算，避免多步 turn 取 max 漏算后面的步骤。
+            let step_out_tokens = if stream_usage.output_tokens > 0 {
+                stream_usage.output_tokens
+            } else {
+                step_est_tokens
+            };
+            out_tokens_completed = out_tokens_completed.saturating_add(step_out_tokens);
 
             // Fold the streamed buffers into the neutral message history.
             let mut parts: Vec<AsstPart> = Vec::new();
@@ -2781,6 +2890,22 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                             }
                         }
                     }
+                    // 工具批完成后立刻补发 status，让「工具调用用时」实时增长，
+                    // 而不是等到下一步模型开始才跳变。
+                    self.publish_status(
+                        session_id,
+                        &turn_usage,
+                        ctx_sys,
+                        ctx_tools,
+                        ctx_msgs,
+                        ctx_limit,
+                        out_tokens_completed,
+                        out_span_ms,
+                        model_ms,
+                        tool_ms,
+                        ttft_ms,
+                    )
+                    .await;
                     if cancel.is_cancelled() {
                         break 'tools;
                     }
@@ -2826,6 +2951,20 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         e0.2 += dt;
                     }
                     self.record_outcome(session_id, turn_id, &id, &name, r, &mut outcomes).await;
+                    self.publish_status(
+                        session_id,
+                        &turn_usage,
+                        ctx_sys,
+                        ctx_tools,
+                        ctx_msgs,
+                        ctx_limit,
+                        out_tokens_completed,
+                        out_span_ms,
+                        model_ms,
+                        tool_ms,
+                        ttft_ms,
+                    )
+                    .await;
                 }
             }
 
@@ -2938,7 +3077,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             steps as u64,
             &final_stop,
             ctx_limit,
-            out_tokens_this_turn,
+            out_tokens_completed,
             out_span_ms,
             model_ms,
             tool_ms,
@@ -3022,8 +3161,58 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .map(|s| s.ctx_system + s.ctx_tools + s.ctx_messages)
                 .unwrap_or(0)
         };
+        // 先更新内存统计，再把累计结果同步落盘：这样 /api/telemetry 在重启后
+        // 仍能读到 TPS / TTFT / 模型与工具用时 / 上下文细分，而不是 0。
+        let telemetry = {
+            let mut st = self.stats.lock().await;
+            let s = st.entry(session_id.to_string()).or_default();
+            s.turns += 1;
+            s.steps += steps;
+            s.tokens.add(turn_usage);
+            s.wall_ms += wall;
+            s.model_ms += model_ms;
+            s.tool_ms += tool_ms;
+            if s.ttft_ms == 0 {
+                s.ttft_ms = ttft_ms;
+            }
+            // TPS 分母优先用纯输出窗口（首段输出→末段输出）；窗口为 0 或
+            // 极短（单 chunk / 本地 mock）时退回本轮 wall，避免除以 1ms 得到
+            // 几千 tok/s。不再要求 >=500ms 才算，否则短回答永远显示 0。
+            let out_span = if out_span_ms >= 50 { out_span_ms } else { wall.max(1) };
+            if out_tokens > 0 {
+                let instant_tps = (out_tokens as f64 * 1000.0 / out_span as f64).min(2000.0);
+                s.tps = if s.tps == 0.0 {
+                    instant_tps
+                } else {
+                    // 新一轮速度偏离过大时（例如从 10 跳到 180）直接靠拢，避免
+                    // 老会话的 EMA 把当前速度长期拖在低位。
+                    if (instant_tps - s.tps).abs() > 60.0 {
+                        instant_tps
+                    } else {
+                        s.tps * 0.6 + instant_tps * 0.4
+                    }
+                };
+            }
+            crate::session::SessionTelemetry {
+                tps: s.tps,
+                ttft_ms: s.ttft_ms,
+                model_ms: s.model_ms,
+                tool_ms: s.tool_ms,
+                ctx_system: s.ctx_system,
+                ctx_tools: s.ctx_tools,
+                ctx_messages: s.ctx_messages,
+            }
+        };
         self.store
-            .add_usage(session_id, turn_usage, 1, steps, wall, ctx_used)
+            .add_usage(
+                session_id,
+                turn_usage,
+                1,
+                steps,
+                wall,
+                ctx_used,
+                &telemetry,
+            )
             .await;
         // 侧栏会话状态小球按最近一轮结局上色：失败红 / 完成蓝。
         {
@@ -3062,32 +3251,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             })
             .await;
         }
-        {
-            let mut st = self.stats.lock().await;
-            let s = st.entry(session_id.to_string()).or_default();
-            s.turns += 1;
-            s.steps += steps;
-            s.tokens.add(turn_usage);
-            s.wall_ms += wall;
-            s.model_ms += model_ms;
-            s.tool_ms += tool_ms;
-            if s.ttft_ms == 0 {
-                s.ttft_ms = ttft_ms;
-            }
-            // Only trust an instant throughput number when the turn lasted long
-            // enough to measure; sub-second mock/local runs would read absurdly high.
-            //
-            // 分母必须用「纯输出窗口」：从第一个 token 到最后一个 token。
-            // 旧实现用整轮 wall（含工具执行、模型思考、等待授权），同样字数下
-            // 一条带两次工具调用的回答会显示成几百 tok/s，没有参考价值。
-            // out_span_ms 为 0（没测到窗口）时退回 wall，至少不是 NaN。
-            let out_span = if out_span_ms > 0 { out_span_ms } else { wall.max(1) };
-            if out_tokens > 0 && out_span >= 500 {
-                let instant_tps = (out_tokens as f64 * 1000.0 / out_span as f64).min(2000.0);
-                s.tps = if s.tps == 0.0 { instant_tps } else { s.tps * 0.6 + instant_tps * 0.4 };
-            }
-        }
-                // Stop hook：通知型（v1 只记录，不阻止停止；阻断语义留给未来）
+        // Stop hook：通知型（v1 只记录，不阻止停止；阻断语义留给未来）
         {
             let cfg = self.config.read().await;
             let hooks = cfg.hooks.clone();
@@ -3173,35 +3337,28 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         ctx_tools: usize,
         ctx_msgs: usize,
         ctx_limit: u64,
-        out_first_at: Option<std::time::Instant>,
-        out_last_at: Option<std::time::Instant>,
         out_tokens: u64,
+        out_span_ms: u64,
         model_ms: u64,
         tool_ms: u64,
         ttft_ms: u64,
     ) {
         let st = self.stats.lock().await.get(session_id).cloned().unwrap_or_default();
-        // 实时 TPS 用「首 token → 现在」这一段的实测速度：这才是用户在
-        // 「输出速度」里想看的东西。还没开始输出（或刚出第一个 token 不足
-        // 200ms）时沿用上一轮的平滑值，避免数字乱跳。
-        let tps = match (out_first_at, out_last_at) {
-            (Some(first), _) if out_tokens > 0 => {
-                let el = first.elapsed().as_millis() as u64;
-                if el > 200 {
-                    out_tokens as f64 * 1000.0 / el as f64
-                } else {
-                    st.tps
-                }
-            }
-            _ => st.tps,
+        // 实时 TPS 用本轮「累计输出 token / 累计输出窗口」；窗口还没积累到
+        // 120ms（刚出第一个 chunk）时沿用上一次平滑值，避免数字瞬间飙高。
+        let live_tps = if out_tokens > 0 && out_span_ms >= 120 {
+            Some((out_tokens as f64 * 1000.0 / out_span_ms as f64).min(2000.0))
+        } else {
+            None
         };
+        let tps = live_tps.unwrap_or(st.tps);
         self.hub.publish(
             session_id,
             "status",
             json!({
                 "turns": st.turns,
                 "steps": st.steps,
-                "tps": tps.round(),
+                "tps": if tps > 0.0 { json!((tps * 10.0).round() / 10.0) } else { Value::Null },
                 // 本轮耗时口径（camelCase，前端直接读）：
                 "modelMs": model_ms,
                 "toolMs": tool_ms,
@@ -3232,7 +3389,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             json!({
                 "turns": st.turns,
                 "steps": st.steps,
-                "tps": st.tps.round(),
+                "tps": if st.tps > 0.0 { json!((st.tps * 10.0).round() / 10.0) } else { Value::Null },
                 "modelMs": st.model_ms,
                 "toolMs": st.tool_ms,
                 "ttftMs": st.ttft_ms,

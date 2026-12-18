@@ -201,6 +201,36 @@ pub struct UsageTotals {
     /// 请求的真实大小，供上下文环/百分比使用。旧会话没有此字段，按 0 兼容。
     #[serde(default)]
     pub ctx_used: u64,
+    /// 最近一次记录的上下文构成（重启后回填状态栏用）。
+    #[serde(default)]
+    pub ctx_system: u64,
+    #[serde(default)]
+    pub ctx_tools: u64,
+    #[serde(default)]
+    pub ctx_messages: u64,
+    /// 会话最近一次平滑输出速度（tok/s）。
+    #[serde(default)]
+    pub tps: f64,
+    /// 会话首次观测到的首 token 延迟（ms）。
+    #[serde(default)]
+    pub ttft_ms: u64,
+    /// 会话累计模型流耗时 / 工具执行耗时（ms）。
+    #[serde(default)]
+    pub model_ms: u64,
+    #[serde(default)]
+    pub tool_ms: u64,
+}
+
+/// 一轮收尾时同步写入会话文件的遥测字段（累计口径，与内存 SessStats 一致）。
+#[derive(Debug, Clone, Default)]
+pub struct SessionTelemetry {
+    pub tps: f64,
+    pub ttft_ms: u64,
+    pub model_ms: u64,
+    pub tool_ms: u64,
+    pub ctx_system: u64,
+    pub ctx_tools: u64,
+    pub ctx_messages: u64,
 }
 
 impl Default for SessionSummary {
@@ -901,7 +931,16 @@ impl SessionStore {
         Ok(())
     }
 
-    pub async fn add_usage(&self, id: &str, u: &crate::token::Usage, turns: u64, steps: u64, wall_ms: u64, ctx_used: u64) {
+    pub async fn add_usage(
+        &self,
+        id: &str,
+        u: &crate::token::Usage,
+        turns: u64,
+        steps: u64,
+        wall_ms: u64,
+        ctx_used: u64,
+        telemetry: &SessionTelemetry,
+    ) {
         // cache 未命中先回源磁盘（照 update_meta 的兜底模式）。
         if !self.cache.lock().await.contains_key(id) {
             self.load(id).await;
@@ -918,7 +957,17 @@ impl SessionStore {
             // 只覆盖不累加：它表示「最近一次请求」的窗口占用。
             if ctx_used > 0 {
                 s.usage.ctx_used = ctx_used;
+                s.usage.ctx_system = telemetry.ctx_system;
+                s.usage.ctx_tools = telemetry.ctx_tools;
+                s.usage.ctx_messages = telemetry.ctx_messages;
             }
+            // 计时/速度是会话累计量，用 max 兜底避免 hydrate 缺失时把历史抹成 0。
+            if telemetry.tps > 0.0 {
+                s.usage.tps = telemetry.tps;
+            }
+            s.usage.ttft_ms = s.usage.ttft_ms.max(telemetry.ttft_ms);
+            s.usage.model_ms = s.usage.model_ms.max(telemetry.model_ms);
+            s.usage.tool_ms = s.usage.tool_ms.max(telemetry.tool_ms);
             // 持锁落盘（返回 () 无法上抛，失败仍记日志；内存侧已累计，
             // 下一次成功写会把补上后的总量一并落盘）。
             let snapshot = s.clone();
@@ -1701,6 +1750,51 @@ mod tests {
                 "会话不得绕过 PARABLE_HOME 写进真实 home"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn add_usage_persists_session_telemetry() {
+        use crate::token::Usage;
+        let _home = TestHome::new("telemetry-persist");
+        let store = SessionStore::new();
+        let s = store.create(".", "telemetry").await;
+        let u = Usage {
+            input_tokens: 10,
+            output_tokens: 40,
+            cache_read_input_tokens: 990,
+            cache_creation_input_tokens: 0,
+        };
+        let tel = SessionTelemetry {
+            tps: 120.5,
+            ttft_ms: 800,
+            model_ms: 1200,
+            tool_ms: 300,
+            ctx_system: 100,
+            ctx_tools: 50,
+            ctx_messages: 200,
+        };
+        store.add_usage(&s.meta.id, &u, 1, 2, 1500, 350, &tel).await;
+        // 换一个 store 从磁盘重新读取，确认遥测字段真的落了盘。
+        let reloaded = SessionStore::new().load(&s.meta.id).await.expect("session on disk");
+        assert_eq!(reloaded.usage.input_tokens, 10);
+        assert_eq!(reloaded.usage.output_tokens, 40);
+        assert_eq!(reloaded.usage.cache_read, 990);
+        assert_eq!(reloaded.usage.tps, 120.5);
+        assert_eq!(reloaded.usage.ttft_ms, 800);
+        assert_eq!(reloaded.usage.model_ms, 1200);
+        assert_eq!(reloaded.usage.tool_ms, 300);
+        assert_eq!(reloaded.usage.ctx_system, 100);
+        assert_eq!(reloaded.usage.ctx_tools, 50);
+        assert_eq!(reloaded.usage.ctx_messages, 200);
+
+        // 旧会话文件没有新字段时仍能反序列化，默认 0。
+        let old: UsageTotals = serde_json::from_str(
+            r#"{"input_tokens":1,"output_tokens":2,"cache_read":0,"cache_write":0,"turns":1,"steps":1,"wall_ms":1}"#,
+        )
+        .unwrap();
+        assert_eq!(old.tps, 0.0);
+        assert_eq!(old.model_ms, 0);
+        assert_eq!(old.ctx_system, 0);
     }
 
     /// 回归断言：在隔离 home 下建会话，真实 `~/.parable/sessions` 的文件集合必须不变。

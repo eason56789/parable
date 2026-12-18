@@ -26,6 +26,8 @@ pub fn estimate(text: &str) -> usize {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Usage {
+    /// 未缓存的输入 token。所有 provider 在解析时都把「prompt/input 总量」
+    /// 减去「缓存命中/写入」再写到这里，因此下面几个字段可以直接相加。
     pub input_tokens: u64,
     pub output_tokens: u64,
     #[serde(default)]
@@ -55,10 +57,12 @@ impl Usage {
     }
 
     /// Fraction of input tokens that were served from cache, 0..1.
+    /// `input_tokens` 必须是不含缓存的输入（OpenAI 兼容协议已在解析层归一）。
     pub fn cache_hit_rate(&self) -> f64 {
-        let denom = self.input_tokens
-            + self.cache_read_input_tokens
-            + self.cache_creation_input_tokens;
+        let denom = self
+            .input_tokens
+            .saturating_add(self.cache_read_input_tokens)
+            .saturating_add(self.cache_creation_input_tokens);
         if denom == 0 {
             0.0
         } else {

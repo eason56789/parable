@@ -239,12 +239,28 @@ pub(crate) async fn telemetry(
         u.map(|x| x.wall_ms).unwrap_or(0)
     };
 
-    let (tps_value, samples) = live.tps_window(now);
+    let (window_tps, samples) = live.tps_window(now);
+    // 窗口里没有近期采样（回合结束超过 10s / 进程重启）时回退到落盘的
+    // 会话平滑 TPS；两者都没有才返回 null，前端显示 — 而不是伪造 0。
+    let persisted_tps = u.map(|x| x.tps).unwrap_or(0.0).max(live.tps);
+    let tps_value = match window_tps {
+        Some(v) if v.is_finite() && v > 0.0 => Some(v),
+        _ if persisted_tps.is_finite() && persisted_tps > 0.0 => Some(persisted_tps),
+        _ => None,
+    };
 
-    // cache：只有累计读到过读/写字段才算支持；hitRate = read/(prompt+read+write)。
+    // 计时字段：优先实时内存统计，重启后回退到随会话落盘的累计值。
+    let model_ms = live.model_ms.max(u.map(|x| x.model_ms).unwrap_or(0));
+    let tool_ms = live.tool_ms.max(u.map(|x| x.tool_ms).unwrap_or(0));
+    let ttft_ms = live.ttft_ms.max(u.map(|x| x.ttft_ms).unwrap_or(0));
+
+    // cache：只有累计读到过读/写字段才算支持；口径统一为
+    // input_tokens = 未缓存输入，因此 hitRate = read/(prompt+read+write)。
     let cache_supported = cache_read > 0 || cache_write > 0;
     let cache_hit_rate = if cache_supported {
-        let denom = prompt + cache_read + cache_write;
+        let denom = prompt
+            .saturating_add(cache_read)
+            .saturating_add(cache_write);
         if denom > 0 {
             Some(cache_read as f64 / denom as f64)
         } else {
@@ -253,6 +269,10 @@ pub(crate) async fn telemetry(
     } else {
         None
     };
+    let total_tokens = prompt
+        .saturating_add(completion)
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
 
     let (ctx_limit, model_json) = {
         let cfg = state.config.read().await;
@@ -281,6 +301,17 @@ pub(crate) async fn telemetry(
             .map(estimate_context_tokens)
             .unwrap_or(0)
     };
+    let (ctx_system, ctx_tools, ctx_messages) = if live_used > 0 {
+        (live.ctx_system, live.ctx_tools, live.ctx_messages)
+    } else if let Some(x) = u {
+        if x.ctx_system + x.ctx_tools + x.ctx_messages > 0 {
+            (x.ctx_system, x.ctx_tools, x.ctx_messages)
+        } else {
+            (0, 0, 0)
+        }
+    } else {
+        (0, 0, 0)
+    };
     let pct = if ctx_limit > 0 {
         used as f64 / ctx_limit as f64
     } else {
@@ -295,13 +326,15 @@ pub(crate) async fn telemetry(
             "startedAt": started_at,
             "elapsedMs": elapsed_ms,
             "running": running,
-            // 计时字段只在进程内有实时观测（运行中/本轮刚结束）时非零；
-            // 历史会话按设计为 0——前端据此显示 0 秒而不是上一个会话的残留。
-            "modelMs": live.model_ms,
-            "toolMs": live.tool_ms,
-            "ttftMs": live.ttft_ms,
+            // 计时/TPS/上下文细分会随会话 usage 落盘，进程重启或切回历史会话时
+    // 仍返回真实累计值（旧会话没有这些字段时才会是 0）。
+            "modelMs": model_ms,
+            "toolMs": tool_ms,
+            "ttftMs": ttft_ms,
         },
-        "tokens": {"prompt": prompt, "completion": completion, "total": prompt + completion},
+        // prompt = 未缓存输入（与 status 事件的 uncached 同口径），
+        // total 包含 cache read/write，和实时状态栏的 tokens.total 一致。
+        "tokens": {"prompt": prompt, "completion": completion, "total": total_tokens},
         "tps": {"value": tps_value, "windowSec": 10, "samples": samples},
         "cache": {
             "hitRate": cache_hit_rate,
@@ -309,10 +342,10 @@ pub(crate) async fn telemetry(
             "write": cache_write,
             "supported": cache_supported,
         },
-        // 上下文细分同样只有运行中的实时观测；历史会话全 0，前端条宽归零。
+        // 上下文细分：运行中用实时值，重启后回退到落盘值。
         "context": {
             "used": used, "limit": ctx_limit, "pct": pct,
-            "system": live.ctx_system, "tools": live.ctx_tools, "messages": live.ctx_messages,
+            "system": ctx_system, "tools": ctx_tools, "messages": ctx_messages,
         },
         "model": model_json,
     }))

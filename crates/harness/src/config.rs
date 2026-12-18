@@ -765,8 +765,8 @@ pub fn default_providers() -> Vec<ProviderConfig> {
         color: "#4d6bfe".into(),
         icon: "S".into(),
         enabled: true,
-        base_url: "https://api.deepseek.com/anthropic".into(),
-        api: "anthropic".into(),
+        base_url: "https://api.deepseek.com".into(),
+        api: "openai".into(),
         key: String::new(),
         models: vec![
             ModelConfig {
@@ -921,6 +921,26 @@ impl Config {
         }
         if fixed > 0 {
             tracing::info!("config: normalized {fixed} model(s) with context=0 to 128000");
+        }
+        // DeepSeek 默认模板改用 OpenAI Chat Completions：旧版本默认把内置
+        // DeepSeek 指到 /anthropic 且 api=anthropic。只迁移仍然保持旧默认
+        // 地址与协议的条目，用户自定义过的 base_url/api 一律不动。
+        let mut migrated_deepseek = 0usize;
+        for p in &mut self.providers {
+            let old_default = p.id == "deepseek"
+                && p.api.trim().eq_ignore_ascii_case("anthropic")
+                && p.base_url
+                    .trim()
+                    .trim_end_matches('/')
+                    .eq_ignore_ascii_case("https://api.deepseek.com/anthropic");
+            if old_default {
+                p.base_url = "https://api.deepseek.com".to_string();
+                p.api = "openai".to_string();
+                migrated_deepseek += 1;
+            }
+        }
+        if migrated_deepseek > 0 {
+            tracing::info!("config: migrated built-in DeepSeek provider to OpenAI Chat Completions");
         }
         // 跨 provider 备用链：去重保序，最多 5 条；非法空串剔除。
         let mut seen = std::collections::HashSet::new();
@@ -1346,6 +1366,42 @@ mod tests {
         assert_eq!(p.api, "opencode-free");
         assert!(p.key.is_empty());
         assert_eq!(m.id, "deepseek-v4.1-flash-free");
+    }
+
+    #[test]
+    fn deepseek_default_provider_uses_openai_chat_completions() {
+        let cfg = Config::default();
+        let p = cfg
+            .providers
+            .iter()
+            .find(|p| p.id == "deepseek")
+            .expect("built-in deepseek provider");
+        assert_eq!(p.api, "openai");
+        assert_eq!(p.base_url, "https://api.deepseek.com");
+    }
+
+    #[test]
+    fn normalize_migrates_legacy_deepseek_anthropic_default() {
+        let mut cfg = Config::default();
+        let p = cfg.providers.iter_mut().find(|p| p.id == "deepseek").unwrap();
+        p.base_url = "https://api.deepseek.com/anthropic".into();
+        p.api = "anthropic".into();
+        cfg.normalize();
+        let p = cfg.providers.iter().find(|p| p.id == "deepseek").unwrap();
+        assert_eq!(p.api, "openai");
+        assert_eq!(p.base_url, "https://api.deepseek.com");
+    }
+
+    #[test]
+    fn normalize_keeps_custom_deepseek_provider_settings() {
+        let mut cfg = Config::default();
+        let p = cfg.providers.iter_mut().find(|p| p.id == "deepseek").unwrap();
+        p.base_url = "https://my-proxy.example.com/anthropic".into();
+        p.api = "anthropic".into();
+        cfg.normalize();
+        let p = cfg.providers.iter().find(|p| p.id == "deepseek").unwrap();
+        assert_eq!(p.api, "anthropic");
+        assert_eq!(p.base_url, "https://my-proxy.example.com/anthropic");
     }
 
     #[test]

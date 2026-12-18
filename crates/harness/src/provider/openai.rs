@@ -352,6 +352,66 @@ fn flush_calls(
     out
 }
 
+/// 把 OpenAI 兼容协议的 usage 归一成 Parable 的统一口径：
+/// `input_tokens` 只算未缓存输入，缓存命中的 prompt token 单独记在
+/// `cache_read_input_tokens`，避免 `prompt_tokens`（本身已包含 cached）
+/// 与 cached 被重复计入分母而把 98% 的命中率算成 49%。
+fn normalize_compat_usage(total_input: u64, output: u64, cached: u64) -> Usage {
+    let cache_read = cached.min(total_input);
+    Usage {
+        input_tokens: total_input.saturating_sub(cache_read),
+        output_tokens: output,
+        cache_read_input_tokens: cache_read,
+        cache_creation_input_tokens: 0,
+    }
+}
+
+/// 解析 OpenAI Chat Completions / Responses 的 usage 对象。
+/// 兼容：
+/// - OpenAI `prompt_tokens` / `completion_tokens` + `prompt_tokens_details.cached_tokens`
+/// - Responses `input_tokens` / `output_tokens` + `input_tokens_details.cached_tokens`
+/// - DeepSeek `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`
+/// 空的 / null usage 返回 None，不能用 0 覆盖前面已经收到的真实 usage。
+fn parse_compat_usage(u: &Value) -> Option<Usage> {
+    if !u.is_object() {
+        return None;
+    }
+    let details_cached = u
+        .pointer("/prompt_tokens_details/cached_tokens")
+        .and_then(Value::as_u64);
+    let responses_cached = u
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64);
+    let ds_hit = u.get("prompt_cache_hit_tokens").and_then(Value::as_u64);
+    let ds_miss = u.get("prompt_cache_miss_tokens").and_then(Value::as_u64);
+    let cached = [details_cached, responses_cached, ds_hit]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(0);
+    let total_input = u
+        .get("prompt_tokens")
+        .and_then(Value::as_u64)
+        .or_else(|| u.get("input_tokens").and_then(Value::as_u64))
+        .or_else(|| match (ds_hit, ds_miss) {
+            (Some(h), Some(m)) => Some(h.saturating_add(m)),
+            (Some(h), None) => Some(h),
+            _ => None,
+        });
+    let output = u
+        .get("completion_tokens")
+        .and_then(Value::as_u64)
+        .or_else(|| u.get("output_tokens").and_then(Value::as_u64));
+    if total_input.is_none() && output.is_none() {
+        return None;
+    }
+    Some(normalize_compat_usage(
+        total_input.unwrap_or(0),
+        output.unwrap_or(0),
+        cached,
+    ))
+}
+
 /// chat-completions 的 SSE 解析。错误流统一为 `HarnessError`，好让
 /// OpenCode 免费通道（wreq 传输）与 reqwest 传输共用同一套解析。
 pub(crate) fn stream_chat_completions<S>(
@@ -395,11 +455,10 @@ where
                         return;
                     }
                     let v: Value = match serde_json::from_str(&data) { Ok(v) => v, Err(_) => continue };
-                    if let Some(u) = v.get("usage") {
-                        usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
-                        usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
-                        usage.cache_read_input_tokens =
-                            u.pointer("/prompt_tokens_details/cached_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+                    if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+                        if let Some(parsed) = parse_compat_usage(u) {
+                            usage = parsed;
+                        }
                     }
                     if !warned_multi_choice {
                         if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
@@ -615,9 +674,10 @@ where
                             }
                         }
                         "response.completed" => {
-                            if let Some(u) = v.pointer("/response/usage") {
-                                usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0);
-                                usage.output_tokens = u["output_tokens"].as_u64().unwrap_or(0);
+                            if let Some(u) = v.pointer("/response/usage").filter(|u| u.is_object()) {
+                                if let Some(parsed) = parse_compat_usage(u) {
+                                    usage = parsed;
+                                }
                             }
                             if !text_seen {
                                 for t in done_texts.drain(..) {
@@ -881,5 +941,99 @@ mod tests {
         let body = build_responses_body(&mk("gpt-4o", Some(4096), Some(0.7)));
         assert_eq!(body["max_output_tokens"], json!(4096));
         assert_eq!(body["temperature"], json!(0.7_f32));
+    }
+
+    #[test]
+    fn openai_chat_usage_subtracts_cached_tokens_from_prompt() {
+        // OpenAI: prompt_tokens 已包含 cached_tokens，不能再把两者相加当分母。
+        let u = json!({
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 980}
+        });
+        let parsed = parse_compat_usage(&u).expect("usage must parse");
+        assert_eq!(parsed.input_tokens, 20);
+        assert_eq!(parsed.cache_read_input_tokens, 980);
+        assert_eq!(parsed.output_tokens, 50);
+        assert_eq!(parsed.total(), 1050);
+        assert!((parsed.cache_hit_rate() - 0.98).abs() < 1e-9);
+    }
+
+    #[test]
+    fn deepseek_top_level_cache_fields_are_used() {
+        let u = json!({
+            "prompt_tokens": 1000,
+            "completion_tokens": 40,
+            "prompt_cache_hit_tokens": 990,
+            "prompt_cache_miss_tokens": 10
+        });
+        let parsed = parse_compat_usage(&u).expect("usage must parse");
+        assert_eq!(parsed.input_tokens, 10);
+        assert_eq!(parsed.cache_read_input_tokens, 990);
+        assert_eq!(parsed.output_tokens, 40);
+        assert_eq!(parsed.total(), 1040);
+        assert!((parsed.cache_hit_rate() - 0.99).abs() < 1e-9);
+    }
+
+    #[test]
+    fn responses_usage_normalizes_cached_input_tokens() {
+        let u = json!({
+            "input_tokens": 2000,
+            "output_tokens": 80,
+            "input_tokens_details": {"cached_tokens": 1900}
+        });
+        let parsed = parse_compat_usage(&u).expect("usage must parse");
+        assert_eq!(parsed.input_tokens, 100);
+        assert_eq!(parsed.cache_read_input_tokens, 1900);
+        assert_eq!(parsed.output_tokens, 80);
+        assert_eq!(parsed.total(), 2080);
+        assert!((parsed.cache_hit_rate() - 0.95).abs() < 1e-9);
+    }
+
+    #[test]
+    fn null_or_empty_usage_is_ignored() {
+        assert!(parse_compat_usage(&json!(null)).is_none());
+        assert!(parse_compat_usage(&json!({})).is_none());
+    }
+
+    #[test]
+    fn deepseek_default_base_resolves_to_chat_completions() {
+        let cfg: ProviderConfig = serde_json::from_value(json!({
+            "id": "deepseek", "name": "DeepSeek", "api": "openai",
+            "base_url": "https://api.deepseek.com",
+            "models": [{"id": "deepseek-chat"}]
+        }))
+        .unwrap();
+        let p = chat(&cfg);
+        assert_eq!(
+            p.endpoint("chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_stream_normalizes_usage_and_ignores_null_usage_chunks() {
+        let payload = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":null}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],",
+            "\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":20,",
+            "\"prompt_cache_hit_tokens\":990,\"prompt_cache_miss_tokens\":10}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let s = stream_chat_completions(futures::stream::iter(vec![
+            Ok::<Bytes, HarnessError>(Bytes::from_static(payload.as_bytes())),
+        ]));
+        futures::pin_mut!(s);
+        let mut done = None;
+        while let Some(item) = s.next().await {
+            if let Ok(StreamChunk::Done { usage, .. }) = item {
+                done = Some(usage);
+            }
+        }
+        let usage = done.expect("stream must finish with Done");
+        assert_eq!(usage.input_tokens, 10);
+        assert_eq!(usage.cache_read_input_tokens, 990);
+        assert_eq!(usage.output_tokens, 20);
+        assert!((usage.cache_hit_rate() - 0.99).abs() < 1e-9);
     }
 }
