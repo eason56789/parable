@@ -67,6 +67,142 @@ fn default_timeout() -> u64 {
     60_000
 }
 
+fn mcp_id_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in raw.chars() {
+        let c = ch.to_ascii_lowercase();
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "server".to_string()
+    } else {
+        out.chars().take(48).collect()
+    }
+}
+
+impl McpServerConfig {
+    /// 校验并规范化一条 MCP 配置（UI 保存与 AI 管理工具共用）：
+    /// - type 只接受 stdio / http（兼容 streamable-http 写法）；
+    /// - stdio 必须有 command，http 必须有合法的 http(s) url；
+    /// - env/headers 去空 key、去重（后值覆盖前值）、value 保持原样；
+    /// - timeout 钳制到 [1s, 300s]，0 回落默认 60s。
+    pub fn normalize(&mut self) -> Result<(), String> {
+        self.id = self.id.trim().to_ascii_lowercase();
+        if !self.id.is_empty()
+            && !self.id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "MCP id `{}` 只能包含小写字母、数字、连字符和下划线",
+                self.id
+            ));
+        }
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            if self.id.is_empty() {
+                return Err("MCP 服务器必须提供 `name`".into());
+            }
+            self.name = self.id.clone();
+        }
+        let ty = self.r#type.trim().to_ascii_lowercase();
+        self.r#type = match ty.as_str() {
+            "" | "stdio" => "stdio".to_string(),
+            "http" | "streamable-http" | "streamable_http" => "http".to_string(),
+            other => {
+                return Err(format!(
+                    "不支持的 MCP 传输类型 `{other}`（只支持 stdio 或 http）"
+                ))
+            }
+        };
+        self.timeout_ms = if self.timeout_ms == 0 {
+            default_timeout()
+        } else {
+            self.timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
+        };
+        let clean_pairs = |pairs: &mut Vec<(String, String)>| {
+            let mut out: Vec<(String, String)> = Vec::new();
+            for (k, v) in pairs.drain(..) {
+                let k = k.trim().to_string();
+                if k.is_empty() {
+                    continue;
+                }
+                if let Some(slot) = out.iter_mut().find(|(ek, _)| *ek == k) {
+                    slot.1 = v;
+                } else {
+                    out.push((k, v));
+                }
+            }
+            *pairs = out;
+        };
+        clean_pairs(&mut self.env);
+        clean_pairs(&mut self.headers);
+        if self.r#type == "http" {
+            self.url = self.url.trim().to_string();
+            if !(self.url.starts_with("http://") || self.url.starts_with("https://")) {
+                return Err(format!(
+                    "MCP 服务器 `{}` 是 http 类型，`url` 必须是 http:// 或 https:// 开头",
+                    self.name
+                ));
+            }
+            self.command.clear();
+            self.args.clear();
+            self.env.clear();
+        } else {
+            self.command = self.command.trim().to_string();
+            if self.command.is_empty() {
+                return Err(format!(
+                    "MCP 服务器 `{}` 是 stdio 类型，必须提供非空的 `command`",
+                    self.name
+                ));
+            }
+            self.url.clear();
+            self.headers.clear();
+        }
+        Ok(())
+    }
+}
+
+/// 规范化整个服务器列表：缺失 id 的按 name（再退回 command）生成唯一 slug，
+/// 已显式给出的重复 id 直接报错，避免保存后静默覆盖。
+pub fn normalize_mcp_servers(servers: &mut [McpServerConfig]) -> Result<(), String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in servers.iter_mut() {
+        if s.id.trim().is_empty() {
+            let seed = if !s.name.trim().is_empty() {
+                s.name.trim().to_string()
+            } else if !s.command.trim().is_empty() {
+                s.command.trim().to_string()
+            } else if !s.url.trim().is_empty() {
+                s.url.trim().to_string()
+            } else {
+                "server".to_string()
+            };
+            let base = mcp_id_slug(&seed);
+            let mut cand = base.clone();
+            let mut n = 2usize;
+            while seen.contains(&cand) {
+                cand = format!("{base}-{n}");
+                n += 1;
+            }
+            s.id = cand;
+        }
+        s.normalize()?;
+        if !seen.insert(s.id.clone()) {
+            return Err(format!("MCP 服务器 id 重复：`{}`", s.id));
+        }
+    }
+    Ok(())
+}
+
 /// 运行中的服务器状态。
 #[derive(Debug, Clone, Serialize)]
 pub struct McpStatus {
@@ -122,6 +258,11 @@ fn sanitize_name(name: &str) -> String {
         out.push_str("server");
     }
     out
+}
+
+/// 暴露给模型/UI 的 MCP 工具名前缀：`mcp_<sanitized-server>_`。
+pub fn exposed_prefix(name: &str) -> String {
+    format!("mcp_{}_", sanitize_name(name))
 }
 
 /// JSON-RPC 请求行（换行分隔协议——不是 LSP 的 Content-Length 分帧）。
@@ -1140,6 +1281,114 @@ impl McpManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_stdio_config_rules() {
+        let mut c = McpServerConfig {
+            id: " My-Srv ".into(),
+            name: "  ".into(),
+            r#type: " STDIO ".into(),
+            command: "  npx  ".into(),
+            args: vec!["-y".into()],
+            env: vec![
+                (" A ".into(), "1".into()),
+                ("".into(), "skip".into()),
+                ("A".into(), "2".into()),
+            ],
+            url: "https://ignored".into(),
+            headers: vec![("X".into(), "y".into())],
+            enabled: true,
+            timeout_ms: 0,
+        };
+        c.normalize().unwrap();
+        assert_eq!(c.id, "my-srv");
+        assert_eq!(c.name, "my-srv");
+        assert_eq!(c.r#type, "stdio");
+        assert_eq!(c.command, "npx");
+        assert_eq!(c.env, vec![("A".to_string(), "2".to_string())]);
+        assert!(c.url.is_empty());
+        assert!(c.headers.is_empty());
+        assert_eq!(c.timeout_ms, 60_000);
+    }
+
+    #[test]
+    fn normalize_http_config_and_validation() {
+        let mut http = McpServerConfig {
+            id: "remote".into(),
+            name: "Remote".into(),
+            r#type: "streamable-http".into(),
+            command: "should-clear".into(),
+            args: vec!["x".into()],
+            env: vec![("K".into(), "V".into())],
+            url: " https://example.com/mcp ".into(),
+            headers: vec![("Authorization".into(), "Bearer x".into())],
+            enabled: true,
+            timeout_ms: 999_999,
+        };
+        http.normalize().unwrap();
+        assert_eq!(http.r#type, "http");
+        assert_eq!(http.url, "https://example.com/mcp");
+        assert!(http.command.is_empty() && http.args.is_empty() && http.env.is_empty());
+        assert_eq!(http.headers.len(), 1);
+        assert_eq!(http.timeout_ms, MAX_TIMEOUT_MS);
+
+        let mut bad_http = http.clone();
+        bad_http.url = "ftp://example.com".into();
+        assert!(bad_http.normalize().is_err());
+
+        let mut bad_stdio = McpServerConfig {
+            id: "s".into(),
+            name: "s".into(),
+            r#type: "stdio".into(),
+            command: "  ".into(),
+            args: vec![],
+            env: vec![],
+            url: String::new(),
+            headers: vec![],
+            enabled: true,
+            timeout_ms: 1000,
+        };
+        assert!(bad_stdio.normalize().is_err());
+
+        let mut bad_id = bad_stdio.clone();
+        bad_id.command = "node".into();
+        bad_id.id = "bad id!".into();
+        assert!(bad_id.normalize().is_err());
+
+        let mut bad_type = bad_stdio.clone();
+        bad_type.command = "node".into();
+        bad_type.r#type = "websocket".into();
+        assert!(bad_type.normalize().is_err());
+    }
+
+    #[test]
+    fn normalize_list_generates_unique_slugs_and_rejects_dup_ids() {
+        let mk = |id: &str, name: &str| McpServerConfig {
+            id: id.into(),
+            name: name.into(),
+            r#type: "stdio".into(),
+            command: "node".into(),
+            args: vec![],
+            env: vec![],
+            url: String::new(),
+            headers: vec![],
+            enabled: true,
+            timeout_ms: 60_000,
+        };
+        let mut list = vec![mk("", "My Server!"), mk("", "My Server!")];
+        normalize_mcp_servers(&mut list).unwrap();
+        assert_eq!(list[0].id, "my-server");
+        assert_eq!(list[1].id, "my-server-2");
+
+        let mut dup = vec![mk("same", "a"), mk("same", "b")];
+        assert!(normalize_mcp_servers(&mut dup).is_err());
+    }
+
+    #[test]
+    fn exposed_prefix_sanitizes_name() {
+        assert_eq!(exposed_prefix("GitHub Copilot!"), "mcp_github_copilot__");
+        assert_eq!(exposed_prefix(""), "mcp_server_");
+    }
 
     // ---------- 纯解析层（不起进程） ----------
 

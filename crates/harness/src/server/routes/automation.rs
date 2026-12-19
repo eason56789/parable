@@ -81,7 +81,23 @@ pub(crate) async fn mcp_state(State(state): State<SharedState>) -> Response {
     let servers = cfg.mcp_servers.clone();
     drop(cfg);
     let status = state.agent.mcp.list_status().await;
-    Json(json!({"servers": servers, "status": status})).into_response()
+    // GET 回显与 /api/config 同口径：env/headers 的 value 常含令牌，一律用
+    // mask_key 打码；前端原样保存回来时由 mcp_save 按 key 还原真值。
+    let mut servers_json = serde_json::to_value(&servers).unwrap_or_else(|_| json!([]));
+    if let Some(arr) = servers_json.as_array_mut() {
+        for s in arr {
+            for field in ["env", "headers"] {
+                if let Some(pairs) = s.get_mut(field).and_then(|x| x.as_array_mut()) {
+                    for pair in pairs.iter_mut() {
+                        if let Some(val) = pair.get(1).and_then(|x| x.as_str()) {
+                            pair[1] = json!(crate::config::mask_key(val));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Json(json!({"servers": servers_json, "status": status})).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,25 +110,32 @@ pub(crate) async fn mcp_save(
     State(state): State<SharedState>,
     Json(r): Json<McpSaveReq>,
 ) -> Response {
-    {
+    let servers = {
         let mut cfg = state.config.write().await;
         cfg.refresh_from_disk();
-        // GET /api/config 的回显是打码过的（mask_key 的 `…`/`•`）。含掩码标记
+        // GET /api/mcp 的回显是打码过的（mask_key 的 `…`/`•`）。含掩码标记
         // 的 env/headers 值不覆盖已存的真值——与 provider key / search key 同
-        // 一条规则，防止 UI 原样 PATCH 回来时把真机密换成掩码串。
+        // 一条规则，防止 UI 原样保存回来时把真机密换成掩码串。
         let mut servers = r.servers.clone();
         for s in &mut servers {
             if let Some(old) = cfg.mcp_servers.iter().find(|x| x.id == s.id) {
-                restore_masked_pairs(&mut s.env, &old.env);
-                restore_masked_pairs(&mut s.headers, &old.headers);
+                crate::config::restore_masked_pairs(&mut s.env, &old.env);
+                crate::config::restore_masked_pairs(&mut s.headers, &old.headers);
             }
+        }
+        if let Err(e) = crate::mcp::normalize_mcp_servers(&mut servers) {
+            return bad_request(&e);
         }
         cfg.mcp_servers = servers.clone();
         if let Err(e) = cfg.save() {
             return server_error(e);
         }
-    }
-    state.agent.mcp.set_servers(r.servers).await;
+        servers
+    };
+    // 关键修复：此前把原始 `r.servers`（含掩码串）传给 manager，导致保存后
+    // 连接实际拿到的是 `abcd…wxyz` 假密钥；必须传已还原真值并规范化的列表。
+    state.agent.mcp.set_servers(servers).await;
+    let _ = crate::tools::refresh_mcp_cache(&state.agent.mcp).await;
     let status = state.agent.mcp.list_status().await;
     Json(json!({"ok": true, "status": status})).into_response()
 }
@@ -130,6 +153,7 @@ pub(crate) async fn mcp_connect(
     if let Err(e) = state.agent.mcp.connect(&r.id).await {
         return server_error(e);
     }
+    let _ = crate::tools::refresh_mcp_cache(&state.agent.mcp).await;
     let status = state.agent.mcp.list_status().await;
     Json(json!({"ok": true, "status": status})).into_response()
 }

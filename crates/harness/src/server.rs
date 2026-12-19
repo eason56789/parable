@@ -944,6 +944,37 @@ pub async fn serve_in(
         store.clone(),
     )
     .with_usage(usage.clone());
+    // 原生 MCP：启动时把 config 里已保存的服务器登记进 manager，并后台连接
+    // 所有启用项。旧实现从未调用 set_servers，重启后配置好的 MCP 服务器在
+    // 管理器/设置页里是完全不可见的（必须先保存一次 UI 才生效）。
+    {
+        let startup_servers = config.read().await.mcp_servers.clone();
+        agent_base.mcp.set_servers(startup_servers.clone()).await;
+        let mcp = agent_base.mcp.clone();
+        let hub_mcp = hub.clone();
+        tokio::spawn(async move {
+            let mut tasks = Vec::new();
+            for s in startup_servers.into_iter().filter(|s| s.enabled) {
+                let m = mcp.clone();
+                let h = hub_mcp.clone();
+                tasks.push(tokio::spawn(async move {
+                    match m.connect(&s.id).await {
+                        Ok(()) => {
+                            let _ = crate::tools::refresh_mcp_cache(&m).await;
+                            h.publish("", "mcp.status", json!({"id": s.id, "name": s.name, "connected": true}));
+                        }
+                        Err(e) => {
+                            tracing::warn!("MCP 服务器 `{}` 启动连接失败: {}", s.name, e);
+                            h.publish("", "mcp.status", json!({"id": s.id, "name": s.name, "connected": false, "error": e.to_string()}));
+                        }
+                    }
+                }));
+            }
+            for t in tasks {
+                let _ = t.await;
+            }
+        });
+    }
     // 内置浏览器：app 引导页 + 无头开关（默认隐藏窗口，侧栏实况即视图）。
     // C-16：引导页同样走鉴权，token 经 query 带入（与桌面启动链接同一口径）。
     agent_base

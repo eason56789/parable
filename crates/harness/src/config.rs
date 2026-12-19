@@ -172,6 +172,18 @@ pub fn mask_key(key: &str) -> String {
     }
 }
 
+/// MCP env/headers 的掩码回显保护：PATCH / AI 更新里含掩码标记（`…` / `•`）的
+/// value 用已存的真值顶回去，同 key 才顶（key 变了就是用户在改条目，照单全收）。
+pub fn restore_masked_pairs(incoming: &mut [(String, String)], stored: &[(String, String)]) {
+    for (k, v) in incoming.iter_mut() {
+        if (v.contains('…') || v.contains('•')) && !v.is_empty() {
+            if let Some((_, real)) = stored.iter().find(|(sk, _)| sk == k) {
+                *v = real.clone();
+            }
+        }
+    }
+}
+
 /// 当前 Unix 时间戳（秒），用于损坏文件备份命名。
 fn unix_ts() -> u64 {
     std::time::SystemTime::now()
@@ -1227,6 +1239,16 @@ static CLIENT_CACHE: std::sync::Mutex<Option<(String, reqwest::Client)>> =
 /// 传入 (proxy, no_proxy)；proxy 为空 = 直连。
 pub fn set_proxy(proxy: String, no_proxy: String) {
     *PROXY.write().expect("proxy lock") = Some((proxy, no_proxy));
+}
+
+/// 当前是否配置了非空代理（web_search 单引擎代理失败时据此决定是否回退直连）。
+pub fn has_proxy() -> bool {
+    PROXY
+        .read()
+        .expect("proxy lock")
+        .as_ref()
+        .map(|(p, _)| !p.trim().is_empty())
+        .unwrap_or(false)
 }
 
 /// 代理感知的共享 HTTP client：模型请求、web 工具共用。按当前代理串缓存，

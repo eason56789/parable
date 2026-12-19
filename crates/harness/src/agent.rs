@@ -1290,44 +1290,45 @@ impl AgentRuntime {
                 ));
             }
         }
-        const KEEP: usize = 6;
         let history = self.store.neutral_messages(session_id).await;
         let before = history.len();
-        if history.len() <= KEEP + 2 {
+        // ZCode 同款：手动压缩是一个完整的摘要回合，至少要有两轮对话可折叠；
+        // 通过后把全部可总结轮次折成一条检查点（不再固定保留 6 条尾巴）。
+        let groups = compact_groups(&history);
+        if groups.len() < 2 || !history.iter().any(|m| matches!(m, Msg::Assistant(_))) {
             return Ok(json!({"folded": 0, "remaining": history.len(),
                 "before": before, "after": before}));
         }
-        // 切分点对齐：不能把 assistant(tool_use) 与其后续 tool_result 切开。
-        let split = align_compact_split(&history, history.len() - KEEP);
-        if split == 0 {
-            return Ok(json!({"folded": 0, "remaining": history.len(),
-                "before": before, "after": before}));
-        }
+        let split = history.len();
         let digest = format!(
             "BEGIN TRANSCRIPT\n{}\nEND TRANSCRIPT",
             render_for_summary(&history[..split])
         );
         let chain = self.resolve_provider(model_sel).await?;
         let provider = chain.primary.provider;
-        let summary = summarize(
+        let raw = summarize_with_max(
             provider.as_ref(),
             COMPACTION_PROMPT,
             &digest,
+            compaction_max_tokens(128_000),
         )
         .await?;
+        let summary = extract_compact_summary(&raw);
         if summary.is_empty() {
             return Err(HarnessError::Other("the summariser returned nothing".into()));
         }
-        let body = format!(
-            "[context compacted — the {split} older messages were summarised by hand]\n{summary}"
-        );
-        let folded = self.store.compact_store(session_id, split, &body).await?;
+        let body = build_compact_summary_body(&summary, split, true, false);
+        let folded = self.store.compact_store_neutral(session_id, split, &body).await?;
+        if folded == 0 {
+            return Ok(json!({"folded": 0, "remaining": before,
+                "before": before, "after": before}));
+        }
         self.hub.publish(
             session_id,
             "compaction",
-            json!({"turnId": "", "compacted": folded, "remaining": KEEP + 1, "manual": true}),
+            json!({"turnId": "", "compacted": folded, "remaining": 1, "manual": true}),
         );
-        Ok(json!({"folded": folded, "remaining": KEEP + 1,
+        Ok(json!({"folded": folded, "remaining": 1,
             "before": before, "after": before - folded + 1}))
     }
 
@@ -1560,7 +1561,21 @@ If the task needs a capability that no current tool provides, you can build it y
 tool is reloaded immediately and is callable in your next step of the same turn; arguments arrive \
 as JSON in the `PARABLE_TOOL_ARGS` environment variable. Keep tools small and focused, give them \
 clear descriptions, and prefer built-in tools when one already fits. You can inspect and manage \
-your plugins with `plugin_list`, `plugin_edit`, `plugin_toggle`, and `plugin_delete`.",
+your plugins with `plugin_list`, `plugin_edit`, `plugin_toggle`, and `plugin_delete`.\n\n\
+# Native MCP servers\n\
+Parable has a native MCP client. When the user wants to add, connect, inspect, edit or remove an \
+MCP server (stdio command or Streamable HTTP URL), do it yourself with `mcp_list`, `mcp_add`, \
+`mcp_connect`, `mcp_update`, and `mcp_delete` — no bridge script or plugin needed. Added servers \
+are persisted to the app config; a connected server's tools are exposed as `mcp_<server>_<tool>` \
+and become callable in your very next step of the same turn. Never echo env/header secrets back \
+to the user. If the user gives a server URL or command, add it directly instead of telling them \
+to configure it manually.\n\n\
+# Workspace file boundary\n\
+Read-only tools accept absolute paths anywhere; `write_file` and `edit_file` also accept explicit \
+absolute paths outside the workspace (including `~/...`), which pop a one-off confirmation for \
+the user. When the user asks you to edit a file outside the workspace (for example \
+`~/.cursor/mcp.json`), call `write_file`/`edit_file` with the absolute path directly — do not \
+work around it with a shell/Python script.",
         );
         // Memories: standing user context. Like the goal and team blocks these
         // live outside `build_system_prompt`, so a `systemPromptRaw` override
@@ -1909,42 +1924,11 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             history.push(Msg::User(user_parts));
         }
 
-        // ---- 提示词注入（top_of_chat / bottom_of_chat / at_depth）
-        //
-        // 只影响这一轮发给上游的 wire 消息，不落库：注入是「每次请求都带上」
-        // 的运行时修饰，不是用户说的话。落库会让会话历史里多出模型看不见
-        // 却重放出来的幽灵消息。
-        //
-        // 放在这里而不是 step 循环里：注射一次即可，循环里每步重建 history
-        // 的代价没必要付；压缩在后面的 1660 行附近，此时 history 还是原始长度。
-        {
-            let cfg = self.config.read().await;
-            let has_msg_inj = cfg.injections.iter().any(|i| {
-                i.enabled
-                    && !i.content.trim().is_empty()
-                    && (i.position == crate::config::INJ_TOP_OF_CHAT
-                        || i.position == crate::config::INJ_BOTTOM_OF_CHAT
-                        || i.position == crate::config::INJ_AT_DEPTH)
-            });
-            if has_msg_inj {
-                let ctx = PlaceholderCtx {
-                    cfg: &cfg,
-                    workspace: &workspace,
-                    opts: &opts,
-                    session_id,
-                };
-                let expanded: Vec<crate::config::InjectionConfig> = cfg
-                    .injections
-                    .iter()
-                    .cloned()
-                    .map(|mut i| {
-                        i.content = expand_placeholders(&i.content, &ctx);
-                        i
-                    })
-                    .collect();
-                crate::injection::apply_to_messages(&mut history, &expanded);
-            }
-        }
+        // 提示词注入（top_of_chat / bottom_of_chat / at_depth）只修饰「这一轮
+        // 发给上游的 wire 消息」，绝不写进 history 或落库：注入在每步请求前
+        // 现算。此前在进入循环前把注入直接插进 history，会让压缩时的内存下标
+        // 与 store 下标错位（注入条数被算进 folded，store 多删真实消息），
+        // 摘要失败时还会把注入当成对话历史。与 ZCode 的 per-request 组装一致。
 
         // ---- provider
         // 先落库再解析供应商：供应商没配好（缺 key / 模型被删）也是「这一轮
@@ -2016,6 +2000,11 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             .await;
 
         let mut steps = 0usize;
+        // ZCode 同款「供应商用量锚点」：记录最近一次成功模型调用所基于的
+        // history 长度与真实上下文 token（input+cache+output）。下一步开始
+        // 时用它 + 新增消息的估算来判断是否逼近窗口，比纯字符估算准。
+        // 压缩或 microcompact 改写 history 后锚点失效，回到本地估算。
+        let mut usage_anchor: Option<(usize, usize)> = None;
         // 自动重连计数：连接失败与空响应共享，本轮内累计（前端显示 x/10）。
         let mut retry_count = 0u32;
         let mut turn_usage = Usage::default();
@@ -2100,8 +2089,6 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .await;
             steps += 1;
 
-            // Context guard: if the conversation is about to overflow, summarise
-            // the older part before sending anything to the model.
             // 智能体库 profile 的工具白名单：白名单外的工具不进模型清单。
             let tools = if opts.tool_filter.is_empty() {
                 registry.specs()
@@ -2121,54 +2108,146 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 )
             };
             let fixed_tokens = estimate_fixed(&system, &tools);
-            let compaction = tcfg.compaction_pct.clamp(50, 95);
-            let compact_fut = async {
-                if !tcfg.compaction_enabled {
-                    Ok((0usize, None::<String>))
-                } else {
-                    compact_history(
+
+            // Context guard (ZCode 逻辑)：
+            // 1) microcompact —— 先本地清掉较早的工具结果正文（保留最近 5 组），
+            //    不花模型调用，经常一步就把水位压回安全线；
+            // 2) 仍超过阈值时再走完整摘要压缩：保留最近 1 个完整用户轮次，
+            //    其余折成结构化检查点。
+            // 触发依据优先用供应商真实用量锚点 + 新增消息估算，避免本地字符
+            // 估算偏低导致压缩触发过晚。
+            let compaction = tcfg.compaction_pct.clamp(50, 95) as usize;
+            if tcfg.compaction_enabled {
+                let limit = (ctx_limit.max(8_000)) as usize;
+                let compact_threshold = limit * compaction / 100;
+                let mut used_now =
+                    compaction_used_tokens(&history, fixed_tokens, usage_anchor);
+                let micro_threshold = compact_threshold.saturating_sub(2_000)
+                    .min(compact_threshold * 9 / 10);
+                if used_now >= micro_threshold {
+                    let cleared = microcompact_history(&mut history);
+                    if cleared > 0 {
+                        // 历史内容被就地改写：供应商锚点不再代表当前上下文。
+                        usage_anchor = None;
+                        used_now = fixed_tokens
+                            + history.iter().map(|m| m.estimate()).sum::<usize>();
+                        tracing::info!(
+                            session_id,
+                            cleared,
+                            used = used_now,
+                            threshold = micro_threshold,
+                            "microcompact cleared old tool results"
+                        );
+                    }
+                }
+                if used_now >= compact_threshold {
+                    let compact_fut = compact_history_measured(
                         &*provider,
                         &mut history,
                         &self.hub,
                         session_id,
                         ctx_limit,
                         fixed_tokens,
-                        compaction,
-                    )
-                    .await
-                }
-            };
-            let compact_result = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => break 'turn Ok("cancelled".to_string()),
-                r = compact_fut => r,
-            };
-            match compact_result {
-                Ok((n, summary)) => {
-                    if n > 0 {
-                        // 自动压缩同步落库，保持内存与 store 一致（压缩事件照发）。
-                        if let Some(body) = &summary {
-                            if let Err(e) = self.store.compact_store(session_id, n, body).await {
-                                tracing::error!("session {session_id}: compaction persist failed: {e}");
+                        compaction as u64,
+                        Some(used_now),
+                    );
+                    let compact_result = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break 'turn Ok("cancelled".to_string()),
+                        r = compact_fut => r,
+                    };
+                    match compact_result {
+                        Ok((n, summary)) => {
+                            if n > 0 {
+                                usage_anchor = None;
+                                // 自动压缩同步落库，保持内存与 store 一致（压缩事件照发）。
+                                let mut persisted = true;
+                                if let Some(body) = &summary {
+                                    match self.store.compact_store_neutral(session_id, n, body).await {
+                                        Ok(folded) if folded > 0 => {
+                                            tracing::info!(
+                                                session_id,
+                                                folded,
+                                                remaining = history.len(),
+                                                "auto compaction persisted"
+                                            );
+                                        }
+                                        Ok(_) => {
+                                            // store 判定无可折叠（理论上不该发生）：撤回内存压缩。
+                                            persisted = false;
+                                            tracing::error!(
+                                                session_id,
+                                                "auto compaction produced no store change; reloading history"
+                                            );
+                                        }
+                                        Err(e) => {
+                                            persisted = false;
+                                            tracing::error!("session {session_id}: compaction persist failed: {e}");
+                                        }
+                                    }
+                                }
+                                if persisted {
+                                    let pre = used_now;
+                                    let post = fixed_tokens
+                                        + history.iter().map(|m| m.estimate()).sum::<usize>();
+                                    self.hub.publish(
+                                        session_id,
+                                        "compaction",
+                                        json!({"turnId": turn_id, "compacted": n,
+                                               "remaining": history.len(),
+                                               "preTokens": pre, "postTokens": post}),
+                                    );
+                                } else {
+                                    // 落盘失败时以 store 为准重建内存历史，避免两侧错位。
+                                    history = self.store.neutral_messages(session_id).await;
+                                }
                             }
                         }
-                        self.hub.publish(
-                            session_id,
-                            "compaction",
-                            json!({"turnId": turn_id, "compacted": n,
-                                   "remaining": history.len()}),
-                        );
+                        Err(e) => {
+                            tracing::warn!("compaction skipped: {e}");
+                        }
                     }
-                }
-                Err(e) => {
-                    tracing::warn!("compaction skipped: {e}");
                 }
             }
 
+            // 提示词注入在每步请求前现算：只修饰 wire 消息，不改 history。
+            let wire_messages = {
+                let cfg = self.config.read().await;
+                let has_msg_inj = cfg.injections.iter().any(|i| {
+                    i.enabled
+                        && !i.content.trim().is_empty()
+                        && (i.position == crate::config::INJ_TOP_OF_CHAT
+                            || i.position == crate::config::INJ_BOTTOM_OF_CHAT
+                            || i.position == crate::config::INJ_AT_DEPTH)
+                });
+                if has_msg_inj {
+                    let ictx = PlaceholderCtx {
+                        cfg: &cfg,
+                        workspace: &workspace,
+                        opts: &opts,
+                        session_id,
+                    };
+                    let expanded: Vec<crate::config::InjectionConfig> = cfg
+                        .injections
+                        .iter()
+                        .cloned()
+                        .map(|mut i| {
+                            i.content = expand_placeholders(&i.content, &ictx);
+                            i
+                        })
+                        .collect();
+                    let mut wire = history.clone();
+                    crate::injection::apply_to_messages(&mut wire, &expanded);
+                    coalesce_user_messages(&wire)
+                } else {
+                    coalesce_user_messages(&history)
+                }
+            };
+            let req_history_len = history.len();
             let req = ChatRequest {
                 model: model_id.clone(),
                 system: system.clone(),
-                messages: coalesce_user_messages(&history),
+                messages: wire_messages,
                 tools: tools.clone(),
                 // 输出上限/温度来自 config（None = provider 现有默认值，与
                 // 硬编码 8192 时代行为一致）；provider 侧按各自协议落字段。
@@ -2584,6 +2663,12 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             }
 
             turn_usage.add(&stream_usage);
+            // 本步请求的上下文真实占用（输入 + 缓存读/写 + 输出），作为下一步
+            // 压缩判定的锚点；与 ZCode 的 provider usage override 同思路。
+            let anchor_tokens = usage_context_tokens(&stream_usage);
+            if anchor_tokens > 0 {
+                usage_anchor = Some((req_history_len, anchor_tokens as usize));
+            }
             // 每步输出 token 累加：provider 给了真实值用真实值，没给（或空流）时
             // 退回本步的流式估算，避免多步 turn 取 max 漏算后面的步骤。
             let step_out_tokens = if stream_usage.output_tokens > 0 {
@@ -3448,16 +3533,190 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
     }
 }
 
-/// Summarise older history when the conversation approaches the context limit.
-///
-/// Keeps the most recent `KEEP` messages verbatim and replaces everything before
-/// them with one structured summary message. Returns `(folded, summary_body)` —
-/// `folded` is how many messages were folded away (0 = nothing to do); the
-/// caller persists `summary_body` into the store to keep disk in sync.
-///
-/// `fixed_tokens` 是 system + tools 的固定 token 估计：阈值按
-/// system + tools + history 合计 vs ctx_limit 判定（此前 system/tools 计 0，
-/// 上下水线比真实请求小得多，压缩触发过晚）。
+/// 供应商最近一次调用真实占用的上下文 token（输入 + 缓存 + 输出）。
+fn usage_context_tokens(u: &Usage) -> u64 {
+    u.input_tokens
+        .saturating_add(u.cache_read_input_tokens)
+        .saturating_add(u.cache_creation_input_tokens)
+        .saturating_add(u.output_tokens)
+}
+
+/// 估算当前上下文：本地估算与「供应商用量锚点 + 新增消息」取较大值。
+fn compaction_used_tokens(
+    history: &[Msg],
+    fixed_tokens: usize,
+    anchor: Option<(usize, usize)>,
+) -> usize {
+    let local = fixed_tokens + history.iter().map(|m| m.estimate()).sum::<usize>();
+    if let Some((anchor_len, base)) = anchor {
+        if anchor_len <= history.len() {
+            let delta: usize = history[anchor_len..].iter().map(|m| m.estimate()).sum();
+            return local.max(base.saturating_add(delta));
+        }
+    }
+    local
+}
+
+fn is_real_user_message(m: &Msg) -> bool {
+    matches!(
+        m,
+        Msg::User(parts) if parts.iter().any(|p| matches!(
+            p, UserPart::Text(_) | UserPart::Image { .. } | UserPart::File { .. }
+        ))
+    )
+}
+
+fn is_tool_result_only(m: &Msg) -> bool {
+    matches!(m, Msg::User(parts) if parts.iter().any(|p| matches!(p, UserPart::ToolResult { .. }))
+        && !parts.iter().any(|p| matches!(
+            p, UserPart::Text(_) | UserPart::Image { .. } | UserPart::File { .. }
+        )))
+}
+
+/// 把历史切成「用户轮次组」。组首是一个真实的用户消息；紧跟工具结果之后
+/// 的 steering/后台通知用户消息归入当前组（与 ZCode 按 compactGroupKey 分组
+/// 的语义一致：steering 不另起新轮次）。摘要消息本身也是真实用户文本，
+/// 因此下一次压缩会把它连同更早轮次一起重新摘要。
+fn compact_groups(msgs: &[Msg]) -> Vec<(usize, usize)> {
+    let mut groups = Vec::new();
+    if msgs.is_empty() {
+        return groups;
+    }
+    let mut start = 0usize;
+    for i in 1..msgs.len() {
+        if is_real_user_message(&msgs[i]) && !is_tool_result_only(&msgs[i - 1]) {
+            groups.push((start, i));
+            start = i;
+        }
+    }
+    groups.push((start, msgs.len()));
+    groups
+}
+
+const MICRO_CLEARED: &str = "[Old tool result content cleared]";
+const MICRO_KEEP_GROUPS: usize = 5;
+
+fn is_micro_compactable_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "write_file"
+            | "edit_file"
+            | "multi_edit"
+            | "apply_patch"
+            | "list_dir"
+            | "glob"
+            | "grep"
+            | "bash"
+            | "web_fetch"
+            | "web_search"
+            | "deepseek_search"
+            | "anysearch_search"
+            | "doc_read"
+    )
+}
+
+/// ZCode 的 microcompact：不调用模型，把较早的工具结果正文清成占位符，
+/// 只保留最近 `MICRO_KEEP_GROUPS` 组（一组 = 某个 assistant tool_use 轮次
+/// 产生的全部工具结果）。返回清除的结果条数；收益不足约 256 token 时不改。
+fn microcompact_history(history: &mut Vec<Msg>) -> usize {
+    use std::collections::HashMap;
+    let mut tool_names: HashMap<String, String> = HashMap::new();
+    for m in history.iter() {
+        if let Msg::Assistant(parts) = m {
+            for p in parts {
+                if let AsstPart::ToolUse { id, name, .. } = p {
+                    tool_names.insert(id.clone(), name.clone());
+                }
+            }
+        }
+    }
+    let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut cur: Option<Vec<(usize, usize)>> = None;
+    let flush = |cur: &mut Option<Vec<(usize, usize)>>, groups: &mut Vec<Vec<(usize, usize)>>| {
+        if let Some(g) = cur.take() {
+            if !g.is_empty() {
+                groups.push(g);
+            }
+        }
+    };
+    for (i, m) in history.iter().enumerate() {
+        match m {
+            Msg::Assistant(parts) => {
+                flush(&mut cur, &mut groups);
+                if parts.iter().any(|p| matches!(p, AsstPart::ToolUse { .. })) {
+                    cur = Some(Vec::new());
+                }
+            }
+            Msg::User(parts) => {
+                let mut has_tool_result = false;
+                for (j, p) in parts.iter().enumerate() {
+                    if let UserPart::ToolResult {
+                        id,
+                        content,
+                        is_error,
+                    } = p
+                    {
+                        has_tool_result = true;
+                        let tool = tool_names.get(id).map(|s| s.as_str()).unwrap_or("");
+                        if !*is_error
+                            && is_micro_compactable_tool(tool)
+                            && !content.starts_with(MICRO_CLEARED)
+                        {
+                            if let Some(g) = cur.as_mut() {
+                                g.push((i, j));
+                            }
+                        }
+                    }
+                }
+                if !has_tool_result {
+                    flush(&mut cur, &mut groups);
+                }
+            }
+        }
+    }
+    flush(&mut cur, &mut groups);
+    if groups.len() <= MICRO_KEEP_GROUPS {
+        return 0;
+    }
+    let old_groups = groups.len() - MICRO_KEEP_GROUPS;
+    let placeholder_tokens = crate::token::estimate(MICRO_CLEARED);
+    let mut targets: Vec<(usize, usize)> = Vec::new();
+    let mut saved = 0usize;
+    for g in groups.into_iter().take(old_groups) {
+        for (i, j) in g {
+            if let Msg::User(parts) = &history[i] {
+                if let UserPart::ToolResult { content, .. } = &parts[j] {
+                    if !content.starts_with(MICRO_CLEARED) {
+                        saved += crate::token::estimate(content).saturating_sub(placeholder_tokens);
+                        targets.push((i, j));
+                    }
+                }
+            }
+        }
+    }
+    if saved < 256 {
+        return 0;
+    }
+    let mut cleared = 0usize;
+    for (i, j) in targets {
+        if let Msg::User(parts) = &mut history[i] {
+            if let UserPart::ToolResult { content, .. } = &mut parts[j] {
+                *content = MICRO_CLEARED.to_string();
+                cleared += 1;
+            }
+        }
+    }
+    cleared
+}
+
+/// 摘要输出预算：上下文窗口的约 1/12，夹在 2048..8192 token。
+/// 旧实现固定 1500，长对话的结构化摘要常在 <summary> 中途被截断。
+fn compaction_max_tokens(ctx_limit: u64) -> u32 {
+    (ctx_limit / 12).clamp(2048, 8192) as u32
+}
+
+/// 旧入口（测试/外部调用）：用本地估算判定阈值。
 pub async fn compact_history(
     provider: &dyn provider::Provider,
     history: &mut Vec<Msg>,
@@ -3467,56 +3726,172 @@ pub async fn compact_history(
     fixed_tokens: usize,
     threshold_pct: u64,
 ) -> Result<(usize, Option<String>), HarnessError> {
-    const KEEP: usize = 6;
-
-    let msg_tokens: usize = history.iter().map(|m| m.estimate()).sum();
-    let used = fixed_tokens + msg_tokens;
-    let limit = ctx_limit.max(8_000) as usize;
-    if used * 100 / limit < threshold_pct as usize {
-        return Ok((0, None));
-    }
-    if history.len() <= KEEP + 2 {
-        return Ok((0, None));
-    }
-
-    // 切分点对齐：assistant(tool_use) 与其后续 tool_result 用户消息必须
-    // 同侧，否则折叠后 provider 看到 dangling tool_result 直接拒绝重放。
-    let split = align_compact_split(history, history.len() - KEEP);
-    if split == 0 {
-        return Ok((0, None));
-    }
-    let tail: Vec<Msg> = history.split_off(split);
-    let head: Vec<Msg> = std::mem::take(history);
-
-    // Ask the model for a compact, structured summary of the older part.
-    let digest = format!("BEGIN TRANSCRIPT\n{}\nEND TRANSCRIPT", render_for_summary(&head));
-    let summary = summarize(provider, COMPACTION_PROMPT, &digest).await?;
-    if summary.is_empty() {
-        // Put the history back unchanged rather than losing it.
-        *history = head;
-        history.extend(tail);
-        return Ok((0, None));
-    }
-
-    let folded = head.len();
-    let body = format!(
-        "[context compacted — the {folded} messages below were summarised to fit the window]\n{summary}"
-    );
-    history.push(Msg::User(vec![UserPart::Text(body.clone())]));
-    history.extend(tail);
-
-    hub.publish(
+    compact_history_measured(
+        provider,
+        history,
+        hub,
         session_id,
-        "status",
-        json!({"note": "compacted"}),
-    );
+        ctx_limit,
+        fixed_tokens,
+        threshold_pct,
+        None,
+    )
+    .await
+}
+
+/// ZCode 同款自动压缩：
+/// - 阈值：`(fixed + history) / ctx_limit >= threshold_pct`（可用真实用量覆盖）；
+/// - 保留：最近 1 个完整用户轮次组，其余全部摘要；
+/// - 原子性：摘要成功前绝不改动 `history`（旧实现先 split 再 `?`，摘要失败会
+///   把整个上下文清空）；
+/// - 摘要请求超预算时从最老组开始丢弃（仍折叠全部旧消息），避免二次爆窗。
+#[allow(clippy::too_many_arguments)]
+async fn compact_history_measured(
+    provider: &dyn provider::Provider,
+    history: &mut Vec<Msg>,
+    hub: &EventHub,
+    session_id: &str,
+    ctx_limit: u64,
+    fixed_tokens: usize,
+    threshold_pct: u64,
+    used_override: Option<usize>,
+) -> Result<(usize, Option<String>), HarnessError> {
+    let local = fixed_tokens + history.iter().map(|m| m.estimate()).sum::<usize>();
+    let used = used_override.unwrap_or(local);
+    let limit = ctx_limit.max(8_000) as usize;
+    if used.saturating_mul(100) < limit.saturating_mul(threshold_pct as usize) {
+        return Ok((0, None));
+    }
+    let groups = compact_groups(history);
+    if groups.len() < 2 {
+        return Ok((0, None));
+    }
+    // 保留最后一组（当前进行中的用户轮次），折叠其之前的全部组。
+    let split = groups[groups.len() - 1].0;
+    if split == 0 || !history[..split].iter().any(|m| matches!(m, Msg::Assistant(_))) {
+        return Ok((0, None));
+    }
+
+    // 摘要请求本身不能再次溢窗：预算 = 窗口的 70% 字符估算，超了就从最老
+    // 的完整组开始丢弃（仍然折叠全部旧消息，只是摘要看不到最早的几轮）。
+    let digest_budget = (limit * 70 / 100).saturating_sub(2_000).max(2_000);
+    let summarizable_groups = groups.len() - 1;
+    let mut start_group = 0usize;
+    let digest = loop {
+        let from = groups[start_group].0;
+        let d = format!(
+            "BEGIN TRANSCRIPT\n{}\nEND TRANSCRIPT",
+            render_for_summary(&history[from..split])
+        );
+        if crate::token::estimate(&d) <= digest_budget || start_group + 1 >= summarizable_groups {
+            break d;
+        }
+        start_group += 1;
+    };
+
+    let raw = summarize_with_max(
+        provider,
+        COMPACTION_PROMPT,
+        &digest,
+        compaction_max_tokens(ctx_limit),
+    )
+    .await?;
+    let summary = extract_compact_summary(&raw);
+    if summary.is_empty() {
+        // 不修改 history，交给调用方继续用完整上下文。
+        return Ok((0, None));
+    }
+
+    let folded = split;
+    let tail: Vec<Msg> = history[split..].to_vec();
+    let body = build_compact_summary_body(&summary, folded, false, !tail.is_empty());
+    let mut next = Vec::with_capacity(1 + tail.len());
+    next.push(Msg::User(vec![UserPart::Text(body.clone())]));
+    next.extend(tail);
+    *history = next;
+
+    hub.publish(session_id, "status", json!({"note": "compacted"}));
     Ok((folded, Some(body)))
+}
+
+/// 从摘要模型输出中提取 `<summary>` 正文；去掉 `<analysis>` 草稿。若模型
+/// 没按标签输出但给了纯文本摘要，则兜底使用剩余文本；只剩 analysis 视为空。
+fn extract_compact_summary(raw: &str) -> String {
+    let mut text = raw.trim().to_string();
+    if let Some(a) = text.find("<summary>") {
+        let rest = &text[a + "<summary>".len()..];
+        if let Some(e) = rest.find("</summary>") {
+            text = rest[..e].to_string();
+        } else {
+            text = rest.to_string();
+        }
+    } else {
+        if let Some(a) = text.find("<analysis>") {
+            if let Some(e) = text[a..].find("</analysis>") {
+                let cut = a + e + "</analysis>".len();
+                text = text[cut..].trim().to_string();
+            }
+        }
+        if text.contains("<analysis>") {
+            // 没有闭合标签的 analysis 草稿：没有可用的摘要。
+            return String::new();
+        }
+        // 模型可能省略 </summary> 但留了标签；清掉残余 tag。
+        text = text.replace("</summary>", "");
+    }
+    let mut out = String::new();
+    let mut blank_run = 0usize;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            blank_run += 1;
+            if blank_run <= 2 {
+                out.push('\n');
+            }
+        } else {
+            blank_run = 0;
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+    out.trim().to_string()
+}
+
+/// 构造写入 history/store 的检查点消息正文。前缀 `[context compacted` 保持
+/// 兼容（前端用它把这条用户消息识别为压缩分隔条，而不是用户气泡）。
+fn build_compact_summary_body(
+    summary: &str,
+    folded: usize,
+    manual: bool,
+    tail_kept: bool,
+) -> String {
+    let how = if manual { "by hand" } else { "to fit the window" };
+    let mut body = format!(
+        "[context compacted — the {folded} older messages were summarised {how}]\n\n\
+         This session is being continued from a previous conversation that ran out of context. \
+         The summary below covers the earlier portion of the conversation.\n\n{summary}"
+    );
+    if tail_kept {
+        body.push_str(
+            "\n\nThe messages after this summary are the most recent messages from before \
+             compaction, kept verbatim. The summary was written without seeing them, so \
+             something it says has not happened yet may already have happened in them.",
+        );
+    }
+    if !manual {
+        body.push_str(
+            "\n\nContinue the conversation from where it left off without asking the user any \
+             further questions. Resume directly — do not acknowledge the summary, do not recap \
+             what was happening, and do not preface with 'I'll continue'. Pick up the last task \
+             as if the break never happened.",
+        );
+    }
+    body
 }
 
 /// 切分点对齐：把拟切分下标向回挪，直到 `history[split]` 不是 tool_result
 /// 用户消息——即边界总是落在"一个 assistant(tool_use) 消息及其紧跟的全部
 /// tool_result 用户消息"完整组之后（组整体要么全折进摘要，要么全保留）。
-fn align_compact_split(msgs: &[Msg], mut split: usize) -> usize {
+pub(crate) fn align_compact_split(msgs: &[Msg], mut split: usize) -> usize {
     let is_tool_result = |m: &Msg| {
         matches!(m, Msg::User(parts) if parts.iter().any(|p| matches!(p, UserPart::ToolResult { .. })))
     };
@@ -3566,37 +3941,48 @@ fn estimate_fixed(system: &str, tools: &[ToolSpec]) -> usize {
 /// (section list follows the dsh / zcode checkpoints). The "do not continue"
 /// lines matter: weak models happily continue the transcript they are given
 /// instead of summarising it.
-const COMPACTION_PROMPT: &str = "You are a compaction engine. Below you will receive a transcript \
-of an older conversation between a USER and an ASSISTANT. Produce a structured checkpoint that \
-lets the assistant continue the work without the original text.\n\
-Do NOT continue the conversation. Do NOT answer anyone. Do NOT ask questions. Do NOT mention \
-that the transcript was compacted. Output ONLY the checkpoint, starting with the exact line:\n\
-## Primary Request and Intent\n\
-Cover exactly these sections, in this order:\n\
-## Primary Request and Intent\n\
-## Key Technical Concepts\n\
-## Files and Code\n\
-## Errors and Fixes\n\
-## Pending Jobs\n\
-## Current Work\n\
-## Next Step\n\
-## Critical Context\n\
-Rules: preserve exact file paths, commands, error strings and identifiers. Only carry user \
-requests that are still unresolved. No preamble.";
+const COMPACTION_PROMPT: &str = "You are a conversation summarization engine. Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions. This summary will be used to continue the conversation, so preserve technical details, code snippets, file paths, commands, error strings and decisions.\n\
+CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. Do NOT continue the conversation. Do NOT answer the user.\n\
+Your entire response must follow this exact format:\n\
+<analysis>\n\
+Chronologically review the conversation: what the user asked, what approach you took, key technical decisions, errors and fixes, and any unfinished work. This section is a private scratchpad and will be discarded.\n\
+</analysis>\n\
+<summary>\n\
+1. Primary Request and Intent: Capture the user's explicit requests and intents in detail.\n\
+2. Key Technical Concepts: List the technologies, frameworks, libraries, patterns and protocols discussed.\n\
+3. Files and Code Sections: List files examined or modified, why they matter, and include important code snippets/function signatures.\n\
+4. Errors and Fixes: List errors encountered and how they were fixed, including user feedback.\n\
+5. Problem Solving: Describe solved and ongoing troubleshooting and decisions.\n\
+6. All User Messages: List ALL non-tool-result user messages (do not omit any).\n\
+7. Pending Tasks: List tasks explicitly requested but not yet completed.\n\
+8. Current Work: Describe precisely what was being worked on immediately before this summary.\n\
+9. Optional Next Step: The next step directly in line with the user's most recent request, only if clearly in progress; quote the relevant text.\n\
+</summary>\n\
+Rules: preserve exact identifiers, paths, commands and error strings. Do not fabricate anything. Do not mention that the transcript was compacted. No preamble before <analysis> or after </summary>.";
 
-/// One-shot text-only model call — compaction summaries and goal judges.
+/// One-shot text-only model call — goal judges.
 async fn summarize(
     provider: &dyn provider::Provider,
     system: &str,
     digest: &str,
+) -> Result<String, HarnessError> {
+    summarize_with_max(provider, system, digest, 1500).await
+}
+
+/// One-shot text-only model call with an explicit output-token cap.
+async fn summarize_with_max(
+    provider: &dyn provider::Provider,
+    system: &str,
+    digest: &str,
+    max_tokens: u32,
 ) -> Result<String, HarnessError> {
     let req = ChatRequest {
         model: String::new(),
         system: system.to_string(),
         messages: vec![Msg::user(digest.to_string())],
         tools: std::sync::Arc::new(Vec::new()),
-        // 压缩摘要保持固定预算与默认采样：不随用户温度/上限配置漂移。
-        max_tokens: Some(1500),
+        // 压缩摘要用独立预算与默认采样：不随用户温度/上限配置漂移。
+        max_tokens: Some(max_tokens),
         temperature: None,
         thinking_level: 0,
         workspace: String::new(),
@@ -4436,12 +4822,84 @@ mod tests {
     fn fill(n: usize) -> Vec<Msg> {
         (0..n)
             .map(|i| {
-                Msg::user(format!(
+                let text = format!(
                     "message number {i} with enough text to cost tokens: {}",
                     "context grows with every turn. ".repeat(12)
-                ))
+                );
+                if i % 2 == 0 {
+                    Msg::user(text)
+                } else {
+                    Msg::Assistant(vec![AsstPart::Text(text)])
+                }
             })
             .collect()
+    }
+
+    #[test]
+    fn compact_summary_extraction_strips_analysis_and_keeps_summary() {
+        let raw = "<analysis>secret scratchpad that must be dropped</analysis>\n\
+                   <summary>\n1. Primary Request: fix it\n2. Next Step: build\n</summary>";
+        let got = extract_compact_summary(raw);
+        assert!(got.starts_with("1. Primary Request"));
+        assert!(!got.contains("scratchpad"));
+        assert_eq!(extract_compact_summary("<analysis>only draft</analysis>"), "");
+        assert_eq!(extract_compact_summary("plain fallback summary"), "plain fallback summary");
+    }
+
+    #[test]
+    fn microcompact_clears_only_old_tool_results() {
+        let mut h: Vec<Msg> = Vec::new();
+        for i in 0..8 {
+            let id = format!("t{i}");
+            h.push(Msg::user(format!("turn {i}")));
+            h.push(Msg::Assistant(vec![AsstPart::ToolUse {
+                id: id.clone(),
+                name: "read_file".into(),
+                args: serde_json::json!({}),
+            }]));
+            h.push(Msg::User(vec![UserPart::ToolResult {
+                id,
+                content: "x".repeat(4000),
+                is_error: false,
+            }]));
+            h.push(Msg::Assistant(vec![AsstPart::Text("done".into())]));
+        }
+        let cleared = microcompact_history(&mut h);
+        assert_eq!(cleared, 3, "8 groups keep last 5, clear the first 3");
+        // Last 5 groups' tool results stay intact.
+        for i in 3..8 {
+            let idx = i * 4 + 2;
+            match &h[idx] {
+                Msg::User(parts) => match &parts[0] {
+                    UserPart::ToolResult { content, .. } => {
+                        assert_eq!(content.len(), 4000, "recent group {i} must stay");
+                    }
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            }
+        }
+        // Second pass clears nothing.
+        assert_eq!(microcompact_history(&mut h), 0);
+    }
+
+    #[tokio::test]
+    async fn compaction_error_leaves_history_untouched() {
+        struct ErrProvider;
+        #[async_trait]
+        impl provider::Provider for ErrProvider {
+            fn kind(&self) -> &'static str { "err" }
+            async fn stream_chat(&self, _req: ChatRequest) -> Result<provider::ChunkStream, HarnessError> {
+                Err(HarnessError::Other("upstream 500".into()))
+            }
+            async fn test(&self) -> Result<TestReport, HarnessError> { unimplemented!() }
+        }
+        let hub = EventHub::new();
+        let mut h = fill(120);
+        let before = h.len();
+        let err = compact_history(&ErrProvider, &mut h, &hub, "s", 200, 0, 85).await;
+        assert!(err.is_err());
+        assert_eq!(h.len(), before, "a failed summary must not wipe history");
     }
 
     #[test]
@@ -4501,8 +4959,12 @@ mod tests {
         assert!(n > 0, "expected compaction to fire, got 0 of {before}");
         assert!(n < before);
         assert!(body.is_some(), "summary body must be returned for persistence");
-        // Exactly 1 summary message + the 6 kept verbatim.
-        assert_eq!(h.len(), 7, "1 summary + 6 kept, got {}", h.len());
+        // ZCode 同款：1 条摘要检查点 + 最近一个完整用户轮次（user + assistant）。
+        assert_eq!(h.len(), 3, "1 summary + last user group, got {}", h.len());
+        // 摘要正文保留 <summary> 而丢掉 <analysis> 草稿，并带续接提示。
+        let saved = body.as_deref().unwrap_or("");
+        assert!(saved.contains("fix the build"));
+        assert!(saved.contains("Continue the conversation from where it left off"));
         // The summary replaced the folded region.
         match &h[0] {
             Msg::User(parts) => match &parts[0] {

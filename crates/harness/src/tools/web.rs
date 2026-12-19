@@ -230,7 +230,27 @@ fn pinned_client(
     total_secs: u64,
     ua: &str,
 ) -> Result<reqwest::Client, HarnessError> {
-    let mut b = crate::config::apply_proxy(reqwest::Client::builder())
+    pinned_client_mode(host, port, addrs, connect_secs, total_secs, ua, false)
+}
+
+/// [`pinned_client`] 的直连/代理模式版本：`direct=true` 时显式绕过全局代理
+/// （web_search 在代理失效时对单个引擎做直连回退用；固定公共搜索端点，
+/// 仍走同一套 DNS 校验 + IP 钉住，不会变成任意 SSRF 通道）。
+fn pinned_client_mode(
+    host: &str,
+    port: u16,
+    addrs: &[SocketAddr],
+    connect_secs: u64,
+    total_secs: u64,
+    ua: &str,
+    direct: bool,
+) -> Result<reqwest::Client, HarnessError> {
+    let b = if direct {
+        reqwest::Client::builder()
+    } else {
+        crate::config::apply_proxy(reqwest::Client::builder())
+    };
+    let mut b = b
         .connect_timeout(std::time::Duration::from_secs(connect_secs))
         .timeout(std::time::Duration::from_secs(total_secs))
         .user_agent(ua)
@@ -504,11 +524,157 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
+const SEARCH_PER_PLATFORM_SECS: u64 = 12;
+const SEARCH_ENGINE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+/// 单个搜索源的一次抓取：固定公共搜索 URL，手动 6 跳重定向，每跳独立
+/// 「解析→校验→钉住 IP」。`direct=true` 时不走全局代理（单引擎容错回退）。
+async fn search_engine_once(
+    url: &str,
+    per_engine: usize,
+    direct: bool,
+) -> Result<String, String> {
+    let mut current = url.to_string();
+    let mut resp = None;
+    for _ in 0..6 {
+        let (host, port, addrs) = resolve_public_addrs(&current)
+            .await
+            .map_err(|e| e.to_string())?;
+        let client = pinned_client_mode(&host, port, &addrs, 6, 30, SEARCH_ENGINE_UA, direct)
+            .map_err(|e| e.to_string())?;
+        let r = client
+            .get(&current)
+            .send()
+            .await
+            .map_err(|e| format!("请求失败: {e}"))?;
+        let status = r.status();
+        if status.is_redirection() {
+            let loc = r
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            current = resolve_redirect(&current, &loc)
+                .ok_or_else(|| format!("unsupported redirect target `{loc}` from {current}"))?;
+            continue;
+        }
+        resp = Some(r);
+        break;
+    }
+    let resp = resp.ok_or_else(|| "重定向次数过多".to_string())?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status}"));
+    }
+    let ctype = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    // P3 资源上限：响应体与 fetch 同一口径——10MB 流式截断。
+    let (body, _) = read_body_capped(resp, MAX_BODY_BYTES)
+        .await
+        .map_err(|e| format!("读取失败: {e}"))?;
+    let text = if ctype.contains("html") || body.trim_start().starts_with('<') {
+        html_to_text(&body)
+    } else {
+        body
+    };
+    if is_blocked(&text) {
+        return Err("该平台返回了反爬验证页，未取得结果".to_string());
+    }
+    let clipped = clip(&text, per_engine);
+    if clipped.trim().is_empty() {
+        return Err("无结果".to_string());
+    }
+    Ok(clipped)
+}
+
+/// 单个搜索源带容错：先按配置（可能走代理）尝试，失败且当前配置了代理时
+/// 立刻直连重试一次。只影响这一个引擎，不影响其它引擎的并发结果。
+async fn search_engine_attempt(url: &str, per_engine: usize) -> Result<String, String> {
+    let run = |direct: bool, url: String| async move {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(SEARCH_PER_PLATFORM_SECS),
+            search_engine_once(&url, per_engine, direct),
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(_) => Err(format!("超时（>{SEARCH_PER_PLATFORM_SECS}s）")),
+        }
+    };
+    let first = run(false, url.to_string()).await;
+    if first.is_ok() || !crate::config::has_proxy() {
+        return first;
+    }
+    match run(true, url.to_string()).await {
+        Ok(v) => Ok(v),
+        Err(e2) => Err(format!(
+            "{}；直连回退失败: {e2}",
+            first.err().unwrap_or_default()
+        )),
+    }
+}
+
+/// AnySearch 聚合 API 的单次带容错调用（代理失败→直连回退）。
+async fn anysearch_with_fallback(
+    key: &str,
+    query: &str,
+) -> Option<(usize, String, Option<String>)> {
+    let once = |direct: bool, key: String, query: String| async move {
+        let mut b = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(6))
+            .timeout(std::time::Duration::from_secs(30));
+        if !direct {
+            b = crate::config::apply_proxy(b);
+        }
+        let ac = match b.build() {
+            Ok(c) => c,
+            Err(e) => return Err(e.to_string()),
+        };
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(SEARCH_PER_PLATFORM_SECS),
+            anysearch_call(&ac, &key, &query, 8, "", "", "", None, false),
+        )
+        .await
+        {
+            Ok(Ok((n, text))) => Ok((n, text)),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!("超时（>{SEARCH_PER_PLATFORM_SECS}s）")),
+        }
+    };
+    let first = once(false, key.to_string(), query.to_string()).await;
+    let final_res = match first {
+        Ok(v) => Ok(v),
+        Err(e1) => {
+            if crate::config::has_proxy() {
+                match once(true, key.to_string(), query.to_string()).await {
+                    Ok(v) => Ok(v),
+                    Err(e2) => Err(format!("{e1}；直连回退失败: {e2}")),
+                }
+            } else {
+                Err(e1)
+            }
+        }
+    };
+    match final_res {
+        Ok((n, text)) => Some((n, text, None)),
+        Err(e) => Some((0, String::new(), Some(e))),
+    }
+}
+
 /// Multi-engine web search.
 ///
-/// Queries several public search endpoints, converts each results page to text,
-/// and returns them concatenated with a per-platform header — the same shape as
-/// a hand-run multi-platform search. Engines that block the request (Baidu's
+/// Queries several public search endpoints in parallel, converts each results
+/// page to text, and returns them concatenated with a per-platform header —
+/// the same shape as a hand-run multi-platform search.
+///
+/// 单个引擎失败只影响它自己：每个源独立超时，配了代理时失败自动直连重试
+/// 一次；当 `multi` 偏好下 5 个引擎全部失败，再用 AnySearch 聚合 API 兜底，
+/// 不再出现代理一断就 0/5 全灭、什么结果都没有的情况。 Engines that block the request (Baidu's
 /// anti-bot interstitial, for instance) are reported honestly as blocked rather
 /// than dropped or faked.
 pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
@@ -541,13 +707,10 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
         Vec::new()
     };
 
-    // AnySearch 走固定 API 端点（不接受模型给的 URL），普通 client 即可；
-    // 各引擎抓取则改用与 web_fetch 相同的手动重定向循环 + 逐跳钉 IP
-    // （不再用 Policy::limited 自动跟随——那会让中间跳绕过 SSRF 复检）。
-    let api_client = crate::config::apply_proxy(reqwest::Client::builder())
-        .connect_timeout(std::time::Duration::from_secs(6))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
+    // 每个平台独立超时：弱网下单个源拖到 30s，串行执行就会卡死在第一个慢
+    // 平台上。12s 是「弱网还能回」与「别让人干等」的折中；超时的源如实
+    // 标注，其它平台的结果照常返回。各引擎抓取走与 web_fetch 相同的手动
+    // 重定向 + 逐跳钉 IP；AnySearch 走固定 API 端点（不接受模型给的 URL）。
 
     let total_platforms = engines.len() + usize::from(anysearch_on);
     let mut out = format!(
@@ -557,105 +720,20 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
     );
     let mut ok_count = 0usize;
 
-    // 每个平台独立超时：弱网下单个源拖到 30s，串行执行就会卡死在第一个慢
-    // 平台上。12s 是「弱网还能回」与「别让人干等」的折中；超时的源如实
-    // 标注，其它平台的结果照常返回。
-    const PER_PLATFORM_SECS: u64 = 12;
-    const ENGINE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
-
-    // AnySearch 与各引擎**并发**抓取：旧实现串行（AnySearch → 必应 → 百度
-    // → …），6 个源各 1-3 秒就是十几秒的空等。现在同时发出，谁先回谁先落，
-    // 总耗时 ≈ 最慢的那个（且被 12s 上限兜住）。
+    // AnySearch 与各引擎**并发**抓取，每个源独立超时；AnySearch 走带容错的
+    // helper（代理失败自动直连回退）。
     let key = anysearch_key(ctx);
     let aq = query.clone();
-    let ac = api_client.clone();
     let anysearch_fut = async move {
         if !anysearch_on {
             return None;
         }
-        let call = anysearch_call(&ac, &key, &aq, 8, "", "", "", None, false);
-        match tokio::time::timeout(std::time::Duration::from_secs(PER_PLATFORM_SECS), call).await {
-            Ok(Ok((n, text))) => Some((n, text, None)),
-            Ok(Err(e)) => Some((0, String::new(), Some(e.to_string()))),
-            Err(_) => Some((0, String::new(), Some(format!("超时（>{PER_PLATFORM_SECS}s）")))),
-        }
+        anysearch_with_fallback(&key, &aq).await
     };
 
     let engine_futs = engines.into_iter().map(|(label, url)| {
         async move {
-            let per = per_engine;
-            let work = async {
-                // 与 fetch 同一纪律：手动 6 跳重定向循环，每一跳独立
-                // 「解析 → 校验 → 钉住 IP」，响应体走 10MB 流式上限。
-                let mut current = url.clone();
-                let mut resp = None;
-                for _ in 0..6 {
-                    let (host, port, addrs) = resolve_public_addrs(&current)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let client = pinned_client(&host, port, &addrs, 6, 30, ENGINE_UA)
-                        .map_err(|e| e.to_string())?;
-                    let r = client
-                        .get(&current)
-                        .send()
-                        .await
-                        .map_err(|e| format!("请求失败: {e}"))?;
-                    let status = r.status();
-                    if status.is_redirection() {
-                        let loc = r
-                            .headers()
-                            .get("location")
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("")
-                            .to_string();
-                        current = resolve_redirect(&current, &loc).ok_or_else(|| {
-                            format!("unsupported redirect target `{loc}` from {current}")
-                        })?;
-                        continue;
-                    }
-                    resp = Some(r);
-                    break;
-                }
-                let resp =
-                    resp.ok_or_else(|| "重定向次数过多".to_string())?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(format!("HTTP {status}"));
-                }
-                let ctype = resp
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_string();
-                // P3 资源上限：响应体与 fetch 同一口径——10MB 流式截断，
-                // 不再 resp.text() 整份进内存。
-                let (body, _) = read_body_capped(resp, MAX_BODY_BYTES)
-                    .await
-                    .map_err(|e| format!("读取失败: {e}"))?;
-                let text = if ctype.contains("html") || body.trim_start().starts_with('<') {
-                    html_to_text(&body)
-                } else {
-                    body
-                };
-                if is_blocked(&text) {
-                    return Err("该平台返回了反爬验证页，未取得结果".to_string());
-                }
-                let clipped = clip(&text, per);
-                if clipped.trim().is_empty() {
-                    return Err("无结果".to_string());
-                }
-                Ok(clipped)
-            };
-            let res = match tokio::time::timeout(
-                std::time::Duration::from_secs(PER_PLATFORM_SECS),
-                work,
-            )
-            .await
-            {
-                Ok(v) => v,
-                Err(_) => Err(format!("超时（>{PER_PLATFORM_SECS}s）")),
-            };
+            let res = search_engine_attempt(&url, per_engine).await;
             (label, url, res)
         }
     });
@@ -685,6 +763,24 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
                 out.push('\n');
             }
             Err(e) => out.push_str(&format!("({e})\n")),
+        }
+    }
+
+    // multi 偏好下所有抓取引擎都失败（典型：共享代理断开/被拦）时，用
+    // AnySearch 聚合 API 兜底一次，避免整次搜索 0 结果返回。
+    if ok_count == 0 && engines_on && !anysearch_on {
+        let key2 = anysearch_key(ctx);
+        if let Some((n, text, err)) = anysearch_with_fallback(&key2, &query).await {
+            out.push_str("\n【AnySearch · 兜底】\n");
+            match err {
+                None if n > 0 => {
+                    ok_count += 1;
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+                None => out.push_str("(无结果)\n"),
+                Some(e) => out.push_str(&format!("(请求失败: {e})\n")),
+            }
         }
     }
 

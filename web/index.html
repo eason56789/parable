@@ -523,6 +523,14 @@ body.chat #main::after{opacity:1}
    它不是任何一方说的话，所以不进气泡、不带按钮和时间。 */
 .sysnote{display:block;text-align:center;font:12px/1.7 var(--sans);color:var(--fg2);opacity:.5;
   margin:18px auto 2px;max-width:78%;user-select:none;letter-spacing:.2px}
+/* 上下文压缩检查点：与系统提示同一条时间线分隔条，可展开查看归档摘要。 */
+.cmpnote{display:block;max-width:82%;margin:18px auto 4px;font:12px/1.6 var(--sans);color:var(--fg2);opacity:.72}
+.cmpnote>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;letter-spacing:.2px;padding:2px 0;user-select:none}
+.cmpnote>summary::-webkit-details-marker{display:none}
+.cmpnote>summary::before,.cmpnote>summary::after{content:"";flex:1;height:.5px;background:var(--line)}
+.cmpnote>summary span{border:.5px solid var(--line);border-radius:999px;padding:2px 10px;white-space:nowrap;background:var(--bg2,transparent)}
+.cmpnote[open]>summary span{border-color:var(--acc)}
+.cmpbody{margin-top:10px;padding:12px 14px;border:.5px solid var(--line);border-radius:12px;max-height:320px;overflow:auto;white-space:pre-wrap;font:12px/1.65 var(--sans);opacity:.9;user-select:text}
 /* 过程折叠壳（ZCode 式「已工作 x 秒」开合）：过程节点移进 .tfold，收起/展开
    用 0fr↔1fr 网格动画——与思考块 .thb、工具组 .tgrp-b 同一套机制，平滑无
    闪烁。收尾后的正文重渲染、改动摘要条留在壳外，天然可见。 */
@@ -2658,6 +2666,82 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .mcpdot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#8a8a85; margin:0 4px; }
 .mcpdot.ok { background:#5aa264; }
 .mcpdot.off { background:#8a8a85; }
+/* ===== 原生 MCP 页面（独立宽页） ===== */
+.mcppg{max-width:1000px;margin:0 auto;display:flex;flex-direction:column}
+.mcp-ban{display:flex;gap:12px;align-items:flex-start;padding:13px 16px;border:1px solid color-mix(in srgb,var(--accent) 32%,var(--line));border-radius:13px;background:color-mix(in srgb,var(--accent) 7%,var(--bg));margin:4px 0 18px;font-size:12.5px;line-height:1.65;color:var(--fg2)}
+.mcp-ban>svg{width:18px;height:18px;flex:none;color:var(--accent);margin-top:1px}
+.mcp-ban b{display:block;color:var(--fg);font-weight:600;font-size:13px;margin-bottom:2px}
+.mcptb{display:flex;align-items:center;gap:8px;margin:0 0 16px;flex-wrap:wrap;color:var(--fg2);font-size:12.5px}
+.mcptb .mpst{display:inline-flex;align-items:baseline;gap:5px;padding:5px 11px;border:1px solid var(--line);border-radius:999px;background:var(--hov)}
+.mcptb .mpst b{font:600 13px var(--sans);color:var(--fg)}
+.mcptb .mpst.ok b{color:var(--diff-add)}
+.mcptb .fl{flex:1}
+.mcptb .btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;font-size:12.5px;color:var(--fg)}
+.mcptb .btn svg{width:14px;height:14px}
+.mcptb .btn.spin svg{animation:skspin calc(.8s * var(--animd)) linear infinite}
+.mcpc{border:.5px solid var(--line);border-radius:14px;background:var(--hov);margin-bottom:12px;transition:border-color calc(.2s * var(--animd)),box-shadow calc(.2s * var(--animd))}
+.mcpc:hover{border-color:color-mix(in srgb,var(--fg2) 40%,var(--line))}
+.mcp-sum{display:flex;align-items:flex-start;gap:14px;padding:16px 18px}
+.mcp-ic{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;flex:none;border:1px solid var(--line);background:var(--bg);color:var(--fg2)}
+.mcp-ic svg{width:19px;height:19px}
+.mcp-ic.http{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 30%,var(--line))}
+.mcp-ic.on{color:var(--diff-add);border-color:color-mix(in srgb,var(--diff-add) 30%,var(--line))}
+.mcp-info{flex:1;min-width:0}
+.mcp-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mcp-hd b{font:600 14px var(--sans);color:var(--fg)}
+.mcp-id{font:11px var(--mono);color:var(--fg2);padding:1px 6px;border-radius:5px;background:var(--bg);border:.5px solid var(--line)}
+.mcp-bdg{font-size:11px;line-height:1.65;padding:1px 8px;border-radius:999px;border:.5px solid var(--line);color:var(--fg2);background:var(--bg);white-space:nowrap}
+.mcp-bdg.t{font-family:var(--mono);text-transform:uppercase;letter-spacing:.03em}
+.mcp-bdg.ok{color:var(--diff-add);border-color:color-mix(in srgb,var(--diff-add) 35%,transparent);background:color-mix(in srgb,var(--diff-add) 12%,transparent)}
+.mcp-bdg.err{color:var(--danger-text);border-color:color-mix(in srgb,var(--danger-text) 38%,transparent);background:color-mix(in srgb,var(--danger-text) 10%,transparent)}
+.mcp-bdg.run{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.mcp-bdg.off{opacity:.72}
+.mcp-cmd{margin-top:7px;font:12px/1.6 var(--mono);color:var(--fg2);word-break:break-all;background:var(--bg);border:.5px solid var(--line);border-radius:8px;padding:6px 9px}
+.mcp-meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font-size:11.5px;color:var(--fg2)}
+.mcp-err{margin-top:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--danger-text) 10%,transparent);border:.5px solid color-mix(in srgb,var(--danger-text) 30%,transparent);color:var(--danger-text);font:12px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:120px;overflow:auto}
+.mcp-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.mcp-tool{font:11px var(--mono);padding:2px 7px;border-radius:6px;background:var(--bg);border:.5px solid var(--line);color:var(--fg2);word-break:break-all}
+.mcp-acts{display:flex;align-items:center;gap:4px;flex:none;padding-top:2px}
+.mcp-acts .ib.danger:hover{color:var(--danger-text)}
+.mcp-acts .btn.conn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;font-size:12px;margin-right:4px}
+.mcp-acts .btn.conn svg{width:14px;height:14px}
+.mcp-acts .btn.conn[disabled]{opacity:.45;pointer-events:none}
+.mcp-act-tg{margin-right:6px;transform:scale(.86);transform-origin:center}
+.mcp-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 24px;border:1px dashed var(--line);border-radius:14px;text-align:center;color:var(--fg2)}
+.mcp-empty .big{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;border:1px solid var(--line);background:var(--hov);color:var(--fg2);margin-bottom:4px}
+.mcp-empty .big svg{width:22px;height:22px}
+.mcp-empty b{color:var(--fg);font:600 15px var(--sans)}
+.mcp-empty p{margin:0;max-width:470px;font-size:12.5px;line-height:1.7}
+.mcp-empty .btn{margin-top:8px;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;color:var(--fg)}
+.mcp-empty .btn svg{width:14px;height:14px}
+.mcpc.ed{border-color:var(--accent);background:var(--bg);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent)}
+.mcp-edhd{display:flex;align-items:center;gap:9px;padding:14px 18px;border-bottom:.5px solid var(--line)}
+.mcp-edhd>svg{width:17px;height:17px;color:var(--accent);flex:none}
+.mcp-edhd b{font:600 14px var(--sans)}
+.mcp-edhd .fl{flex:1}
+.mcp-edhd .btn{display:inline-flex;align-items:center;justify-content:center;min-width:70px;padding:6px 13px;font-size:12.5px;color:var(--fg)}
+.mcp-edhd .btn.pri{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.mcp-edhd .btn.pri[disabled]{opacity:.55;pointer-events:none}
+.mcp-form{display:grid;grid-template-columns:1fr 1fr;gap:15px 18px;padding:18px}
+.mcp-f{display:flex;flex-direction:column;gap:6px;min-width:0}
+.mcp-f.full{grid-column:1/-1}
+.mcp-f>span{font-size:12.5px;font-weight:500;color:var(--fg)}
+.mcp-f>small{font-size:11.5px;color:var(--fg2);line-height:1.55}
+.mcp-f input,.mcp-f textarea{width:100%;box-sizing:border-box;background:var(--input);border:1px solid var(--line);border-radius:9px;padding:8px 11px;color:var(--fg);font:13px/1.55 var(--sans);outline:0;transition:border-color calc(.2s * var(--animd))}
+.mcp-f input:focus,.mcp-f textarea:focus{border-color:var(--accent)}
+.mcp-f input[disabled]{opacity:.55}
+.mcp-f textarea{min-height:72px;resize:vertical;font-family:var(--mono);font-size:12.5px}
+.mcp-f input[data-mf="command"],.mcp-f input[data-mf="url"],.mcp-f input[data-mf="id"]{font-family:var(--mono);font-size:12.5px}
+.mcp-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;width:fit-content;background:var(--input)}
+.mcp-seg button{border:0;background:none;color:var(--fg2);padding:7px 16px;font:12.5px var(--mono);cursor:pointer;transition:background-color calc(.2s * var(--animd)),color calc(.2s * var(--animd))}
+.mcp-seg button+button{border-left:1px solid var(--line)}
+.mcp-seg button.on{background:var(--fg);color:var(--bg)}
+.mcp-f .mcp-ftg{display:inline-flex;align-items:center;min-height:36px}
+@media(max-width:760px){
+  .mcp-form{grid-template-columns:1fr}
+  .mcp-sum{flex-wrap:wrap}
+  .mcp-acts{width:100%;justify-content:flex-end;padding-top:8px;border-top:.5px solid var(--line);margin-top:10px}
+}
 .profon { font-size:12px; color:var(--accent); border:1px solid var(--accent); border-radius:999px; padding:2px 10px; }
 .rwf { font-family:var(--mono); font-size:11px; opacity:.5; margin-left:8px; }
 .rwrow { display:flex; gap:10px; align-items:center; border-top:1px solid var(--line); padding:10px 0; }
@@ -3555,10 +3639,38 @@ const L = {
     cfClearAll:'确定删除全部会话？所有对话历史将永久丢失！',
     retention:'会话保留天数', retentionH:'已归档会话超过所选天数后在启动时删除（0 = 永不清理；活跃/置顶永不碰）',
     sr_0:'永久', sr_7:'7 天', sr_30:'30 天', sr_90:'90 天', sr_365:'1 年',
-    mcpT:'MCP 服务器', mcpH:'接入 Model Context Protocol 服务器（stdio），其工具以 mcp_<服务器>_<工具> 呈现给模型',
+    mcpT:'MCP 服务器', mcpH:'原生 MCP 客户端：接入 stdio 本地进程或 Streamable HTTP 远程服务器，工具以 mcp_<服务器>_<工具> 呈现给模型',
     mcp_add:'添加服务器', mcp_empty:'还没有 MCP 服务器——添加一个（如 filesystem、everything），保存后点「连接」',
     mcp_connect:'连接', mcp_reconnect:'重连', mcp_off:'已停用', mcp_ok:'已连接，{n} 个工具',
     mcp_pname:'服务器显示名（如 filesystem）：', mcp_pcmd:'启动命令（空格分参）：',
+    mcp_ai_title:'AI 可以直接帮你管理 MCP',
+    mcp_ai_desc:'对 AI 说「添加某个 MCP 服务器 / 帮我连接 / 改一下环境变量 / 删掉它」即可。它会调用 mcp_list、mcp_add、mcp_update、mcp_connect、mcp_delete 完成配置并即时生效，无需手写桥接脚本。',
+    mcp_refresh:'刷新状态', mcp_loading:'正在读取 MCP 配置…',
+    mcp_stat_connected:'已连接', mcp_stat_total:'服务器', mcp_stat_tools:'可用工具',
+    mcp_empty_title:'还没有 MCP 服务器',
+    mcp_empty_desc:'添加本地 stdio 服务器（启动命令 + 参数 + 环境变量）或远程 Streamable HTTP 服务器（URL + 请求头）。连接成功后，它的工具会立即以 mcp_<server>_<tool> 暴露给 AI。',
+    mcp_add_first:'添加第一个服务器',
+    mcp_state_connected:'已连接', mcp_state_connecting:'连接中…', mcp_state_disabled:'已禁用',
+    mcp_state_failed:'连接失败', mcp_state_idle:'未连接', mcp_tools_n:'{n} 个工具',
+    mcp_connecting_btn:'连接中…', mcp_tooltip_edit:'编辑参数', mcp_tooltip_delete:'删除服务器',
+    mcp_timeout_s:'超时 {n}s', mcp_env_n:'环境变量 {n}', mcp_headers_n:'请求头 {n}', mcp_no_tools:'该服务器未声明工具',
+    mcp_new_title:'添加 MCP 服务器', mcp_edit_title:'编辑 MCP 服务器',
+    mcp_f_name:'显示名称', mcp_f_id:'服务器 ID（小写字母、数字、-、_；留空自动生成）',
+    mcp_f_type:'传输方式', mcp_f_cmd:'启动命令', mcp_f_url:'服务地址（Streamable HTTP）',
+    mcp_f_args:'参数（每行一个）', mcp_f_env:'环境变量（每行一个 KEY=VALUE）',
+    mcp_f_headers:'请求头（每行一个 Name: Value 或 Name=Value）',
+    mcp_f_timeout:'调用超时（秒）', mcp_f_enabled:'启用并自动连接',
+    mcp_f_args_hint:'每行一个参数，参数里的空格不会被拆分；含空格的参数可用引号包裹。',
+    mcp_f_kv_hint:'已保存的密钥以打码形式回显：不改动则保留原值，直接输入新值即可替换。',
+    mcp_save_btn:'保存', mcp_saving:'保存中…', mcp_cancel_btn:'取消',
+    mcp_need_name:'请填写服务器名称', mcp_need_cmd:'请填写启动命令',
+    mcp_need_url:'请填写以 http:// 或 https:// 开头的服务地址',
+    mcp_kv_bad:'第 {n} 行格式不正确，请使用 KEY=VALUE 或 Name: Value',
+    mcp_saved:'已保存', mcp_saved_connect_fail:'已保存，但连接失败：{e}',
+    mcp_deleted:'已删除 MCP 服务器',
+    mcp_del_confirm:'删除 MCP 服务器「{n}」？它的连接与进程会被关闭。',
+    mcp_toggle_connect_fail:'已启用，但连接失败：{e}',
+    mcp_gone:'这个 MCP 服务器已不存在，可能刚被 AI 或别处删除了，请刷新后重试',
     hkT:'Hooks', hkH:'生命周期钩子：在事件点执行本地命令（payload JSON 走 stdin；退出码 2 = 阻断本次调用）',
     hk_add:'添加钩子', hk_empty:'还没有钩子。示例：pre_tool_use + bash + "npm *"，命令写校验脚本',
     hk_cmd:'要执行的命令', hk_pre_tool_use:'工具调用前', hk_post_tool_use:'工具调用后',
@@ -3964,10 +4076,38 @@ const L = {
     cfClearAll:'Delete ALL sessions? Every conversation will be lost permanently!',
     retention:'Session retention', retentionH:'Archived sessions older than this are deleted at startup (0 = keep forever; active/pinned sessions are never touched)',
     sr_0:'Forever', sr_7:'7 days', sr_30:'30 days', sr_90:'90 days', sr_365:'1 year',
-    mcpT:'MCP servers', mcpH:'Connect Model Context Protocol servers (stdio); their tools appear to the model as mcp_<server>_<tool>',
+    mcpT:'MCP servers', mcpH:'Native MCP client: connect stdio local processes or Streamable HTTP servers; tools appear to the model as mcp_<server>_<tool>',
     mcp_add:'Add server', mcp_empty:'No MCP servers yet — add one (e.g. filesystem, everything), save, then hit Connect',
     mcp_connect:'Connect', mcp_reconnect:'Reconnect', mcp_off:'Disabled', mcp_ok:'Connected, {n} tools',
     mcp_pname:'Server display name (e.g. filesystem):', mcp_pcmd:'Launch command (space-separated):',
+    mcp_ai_title:'The AI can manage MCP for you',
+    mcp_ai_desc:'Just ask: “add this MCP server”, “connect it”, “change its environment variables” or “remove it”. The model calls mcp_list, mcp_add, mcp_update, mcp_connect and mcp_delete to configure and apply it immediately — no bridge script needed.',
+    mcp_refresh:'Refresh', mcp_loading:'Loading MCP configuration…',
+    mcp_stat_connected:'connected', mcp_stat_total:'servers', mcp_stat_tools:'tools available',
+    mcp_empty_title:'No MCP servers yet',
+    mcp_empty_desc:'Add a local stdio server (command + args + env) or a remote Streamable HTTP server (URL + headers). Once connected, its tools are immediately exposed to the AI as mcp_<server>_<tool>.',
+    mcp_add_first:'Add your first server',
+    mcp_state_connected:'Connected', mcp_state_connecting:'Connecting…', mcp_state_disabled:'Disabled',
+    mcp_state_failed:'Connection failed', mcp_state_idle:'Not connected', mcp_tools_n:'{n} tools',
+    mcp_connecting_btn:'Connecting…', mcp_tooltip_edit:'Edit configuration', mcp_tooltip_delete:'Delete server',
+    mcp_timeout_s:'timeout {n}s', mcp_env_n:'env {n}', mcp_headers_n:'headers {n}', mcp_no_tools:'No tools declared',
+    mcp_new_title:'Add MCP server', mcp_edit_title:'Edit MCP server',
+    mcp_f_name:'Display name', mcp_f_id:'Server ID (lowercase letters, digits, -, _; blank = auto)',
+    mcp_f_type:'Transport', mcp_f_cmd:'Command', mcp_f_url:'Server URL (Streamable HTTP)',
+    mcp_f_args:'Arguments (one per line)', mcp_f_env:'Environment (KEY=VALUE per line)',
+    mcp_f_headers:'Headers (Name: Value or Name=Value per line)',
+    mcp_f_timeout:'Call timeout (seconds)', mcp_f_enabled:'Enable and auto-connect',
+    mcp_f_args_hint:'One argument per line; spaces inside a line are preserved. Wrap arguments containing spaces in quotes.',
+    mcp_f_kv_hint:'Saved secrets are shown masked: leave unchanged to keep the original value, or type a new value to replace it.',
+    mcp_save_btn:'Save', mcp_saving:'Saving…', mcp_cancel_btn:'Cancel',
+    mcp_need_name:'Please enter a server name', mcp_need_cmd:'Please enter a launch command',
+    mcp_need_url:'Please enter an http:// or https:// URL',
+    mcp_kv_bad:'Line {n} is malformed — use KEY=VALUE or Name: Value',
+    mcp_saved:'Saved', mcp_saved_connect_fail:'Saved, but connection failed: {e}',
+    mcp_deleted:'MCP server deleted',
+    mcp_del_confirm:'Delete MCP server “{n}”? Its connection and process will be stopped.',
+    mcp_toggle_connect_fail:'Enabled, but connection failed: {e}',
+    mcp_gone:'This MCP server no longer exists — it may have been removed by the AI or elsewhere. Refresh and try again.',
     hkT:'Hooks', hkH:'Lifecycle hooks: run a local command at each event (payload JSON via stdin; exit code 2 blocks the call)',
     hk_add:'Add hook', hk_empty:'No hooks yet. Example: pre_tool_use + bash + "npm *" running a check script',
     hk_cmd:'Command to run', hk_pre_tool_use:'Before tool', hk_post_tool_use:'After tool',
@@ -13025,6 +13165,11 @@ function applyDoneTurn(bubble, done) {
   finishTurnBubble(bubble, typeof done.ms === 'number' ? done.ms : null);
 }
 
+function isCompactSummaryParts(parts) {
+  const tx = (parts || []).filter(p => p.k === 'text');
+  return tx.length === 1 && /^\[context compacted\b/.test(String(tx[0].text || '').trim());
+}
+
 /**
  * 事件缓冲兜底去重：如果最后一条已落库的 assistant 步已经包含缓冲里的
  * thinking / tool_call，就把这一段从 SHADOW 里剪掉。正常情况下
@@ -13248,6 +13393,31 @@ async function openSession(id, focusMsg) {
         const shown = texts
           .map(x => x.text)
           .filter(t => !/^The user attached the following files:/.test(String(t).trim()));
+        if (!files.length && shown.length === 1 && /^\[context compacted\b/.test(shown[0].trim())) {
+          // 压缩检查点是「系统归档」而不是用户发言：画成可展开的时间线分隔条，
+          // 不再伪装成用户气泡（ZCode 的 context_compaction display:separator）。
+          closeA();
+          const raw = shown[0].trim();
+          const firstLine = raw.split('\n')[0];
+          const mg = /the (\d+) older messages/.exec(firstLine);
+          const det = document.createElement('details');
+          det.className = 'cmpnote';
+          const sum = document.createElement('summary');
+          const sp = document.createElement('span');
+          sp.textContent = S.lang === 'zh'
+            ? ('上下文已压缩 · ' + (mg ? mg[1] + ' 条较早消息' : '历史') + '已折叠为摘要')
+            : firstLine.replace(/^\[|\]$/g, '');
+          sum.append(sp);
+          const cbody = document.createElement('div');
+          cbody.className = 'cmpbody';
+          cbody.textContent = raw.split('\n').slice(1).join('\n')
+            .replace(/\n\nThe messages after this summary are the most recent messages[\s\S]*$/, '')
+            .replace(/\n\nContinue the conversation from where it left off[\s\S]*$/, '')
+            .trim();
+          det.append(sum, cbody);
+          feed.append(det);
+          continue;
+        }
         if (shown.length || files.length) {
           closeA();
           curTurnTs = m.created_at || curTurnTs;
@@ -13415,12 +13585,22 @@ async function openSession(id, focusMsg) {
       const sawStored = !lastNewUser && !!(lastA && lastA.querySelector('.ec'));
       turnSawTool = sawStored;
       const live = !!(sh && (((sh.events || []).length) || (sh.text || '').trim()));
-      // 存储里已经有当前这轮的 assistant 步（工具正在跑、ask_user 正在等回答）
-      // 且没有未落库的尾巴时，复用最后一条气泡；再 startTurnUI() 会凭空多出
-      // 一条空白/重复气泡。
-      const canReuse = !live && !!(lastA && last &&
-        (last.role === 'assistant' ||
-         (last.role === 'user' && lastParts.some(p => p.k === 'result'))));
+      // 存储里已经有当前这轮的 assistant 步（工具正在跑、部分正文已落库，
+      // 或 ask_user 正在等回答）时，必须复用最后一条气泡。
+      // 旧实现只在 `!live` 时复用：正在输出时切走再切回，历史重放先画了
+      // 第一条气泡（含已落库的前半段），SHADOW 的尾巴又 startTurnUI() 新建
+      // 第二条气泡，回答就被拦腰截成两段（用户实测）。现在只要最后一条
+      // 存储消息属于在途 turn，无论有没有未落库尾巴都复用同一气泡，把
+      // SHADOW 的事件/文本续进去。
+      const lastAsstOrResult = !!(last && (
+        last.role === 'assistant' ||
+        (last.role === 'user' && lastParts.some(p => p.k === 'result'))));
+      const lastTurn = last ? String(last.turn || '') : '';
+      const bubbleTurns = lastA ? String(lastA.dataset.turns || '').split(',').filter(Boolean) : [];
+      const sameInFlightTurn = !runningTurn0 || !lastTurn
+        ? true
+        : (lastTurn === runningTurn0 || bubbleTurns.includes(runningTurn0));
+      const canReuse = !!(lastA && last && lastAsstOrResult && (!live || sameInFlightTurn));
       if (canReuse) {
         curA = lastA;
         curText = '';
@@ -13442,54 +13622,54 @@ async function openSession(id, focusMsg) {
         // 刚重放出来的回答不该挂「重新生成 / 编辑 / 删除」按钮；
         // turn.end 时 restamp() 会按存储下标补回来。
         if (asRun.length > 1) setActs(asRun[asRun.length - 2], false);
-        // 先按序重放在途事件：思考块与工具卡片必须回到原位，否则切回来
-        // 只剩最后一段正文，思考过程看起来被截断。
-        if (sh && sh.events && sh.events.length) {
-          for (const e of sh.events) replayEvent(e);
-        }
-        // 在途文本作为已提交块直接渲染，不逐字动画——逐字会让几百个字符
-        // 各自排队 1 秒的 pop，视觉上像卡住。
-        // 关键：不要在这里清 curThinkEl。刚重放出来的思考块还开着，清掉它之后
-        // 没有任何代码会调用 finishThink，头部就永久停在「思考中…」；留着让
-        // 后续 text.delta / turn.end 收它。
-        if (sh && (sh.text || '').trim()) {
-          let need = sh.text;
-          // 这段在途正文可能已经落库（step.persisted 到了但前端没收到、
-          // 本轮被打断时后端先折叠落库再收尾、或在别的会话里跑完）。
-          // 无论 sh.ended 与否都要问一次存储：只在 ended 时才查的旧实现
-          // 漏掉了「打断后切走再切回」——那时 ended 还是 false，存储里
-          // 已有同一段，重放一次就是「回答出现两份」。
-          try {
-            const msgs2 = (await api('/sessions/' + id + '/messages')).messages || [];
-            if (my !== openTok || convGen !== gen + 1) return;
-            const flat = msgs2.filter(m => m.role === 'assistant')
-              .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))
-              .join('\n\n')
-              .replace(/\s+/g, ' ');
-            const needNorm = need.trim().replace(/\s+/g, ' ');
-            if (needNorm && flat.includes(needNorm)) {
-              // 整段都在存储里：一个字都不补。
-              need = '';
-            } else if (needNorm) {
-              // 部分落库（例如走到工具步边界时落了前半段）：找存储末尾与
-              // need 开头的最长重叠，只补剩下的，别把已显示的前缀再来一遍。
-              let k = Math.min(flat.length, needNorm.length);
-              for (; k > 0; k--) {
-                if (flat.endsWith(needNorm.slice(0, k))) break;
-              }
-              if (k > 0) need = sliceAfterNormalizedPrefix(need, k);
+      }
+      // 先按序重放在途事件：思考块与工具卡片必须回到原位，否则切回来
+      // 只剩最后一段正文，思考过程看起来被截断。复用旧气泡时同样要补。
+      if (sh && sh.events && sh.events.length) {
+        for (const e of sh.events) replayEvent(e);
+      }
+      // 在途文本作为已提交块直接渲染，不逐字动画——逐字会让几百个字符
+      // 各自排队 1 秒的 pop，视觉上像卡住。
+      // 关键：不要在这里清 curThinkEl。刚重放出来的思考块还开着，清掉它之后
+      // 没有任何代码会调用 finishThink，头部就永久停在「思考中…」；留着让
+      // 后续 text.delta / turn.end 收它。
+      if (sh && (sh.text || '').trim()) {
+        let need = sh.text;
+        // 这段在途正文可能已经落库（step.persisted 到了但前端没收到、
+        // 本轮被打断时后端先折叠落库再收尾、或在别的会话里跑完）。
+        // 无论 sh.ended 与否都要问一次存储：只在 ended 时才查的旧实现
+        // 漏掉了「打断后切走再切回」——那时 ended 还是 false，存储里
+        // 已有同一段，重放一次就是「回答出现两份」。
+        try {
+          const msgs2 = (await api('/sessions/' + id + '/messages')).messages || [];
+          if (my !== openTok || convGen !== gen + 1) return;
+          const flat = msgs2.filter(m => m.role === 'assistant')
+            .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))
+            .join('\n\n')
+            .replace(/\s+/g, ' ');
+          const needNorm = need.trim().replace(/\s+/g, ' ');
+          if (needNorm && flat.includes(needNorm)) {
+            // 整段都在存储里：一个字都不补。
+            need = '';
+          } else if (needNorm) {
+            // 部分落库（例如走到工具步边界时落了前半段）：找存储末尾与
+            // need 开头的最长重叠，只补剩下的，别把已显示的前缀再来一遍。
+            let k = Math.min(flat.length, needNorm.length);
+            for (; k > 0; k--) {
+              if (flat.endsWith(needNorm.slice(0, k))) break;
             }
-          } catch (e) { /* 存储读不到就照常补渲染，宁可多不可少 */ }
-          if (need.trim()) {
-            // await 之后 curA 可能已被 resetTurn() 清掉，别对 null 解引用。
-            if (!curA || my !== openTok || convGen !== gen + 1) return;
-            curStream = null;
-            renderBlocks(curA.querySelector('.ab'), need);
-            curText = (curText || '') + need;
-            follow();
+            if (k > 0) need = sliceAfterNormalizedPrefix(need, k);
           }
-          delete SHADOW[id];
+        } catch (e) { /* 存储读不到就照常补渲染，宁可多不可少 */ }
+        if (need.trim()) {
+          // await 之后 curA 可能已被 resetTurn() 清掉，别对 null 解引用。
+          if (!curA || my !== openTok || convGen !== gen + 1) return;
+          curStream = null;
+          renderBlocks(curA.querySelector('.ab'), need);
+          curText = (curText || '') + need;
+          follow();
         }
+        delete SHADOW[id];
       }
       // 收尾事件万一丢了（INFLIGHT 过时），3 秒内由轮询核对纠正回来。
       startTurnProbe();
@@ -13592,6 +13772,8 @@ async function restamp() {
   for (let i = iStart; i < msgs.length && ni < nodes.length; i++) {
     const m = msgs[i];
     if (m.hidden) continue;   // hidden 不渲染成气泡，也不参与下标配对
+    // 压缩检查点：只渲染成 .cmpnote 分隔条（不是 .u 节点），不参与气泡配对。
+    if (m.role === 'user' && isCompactSummaryParts(normParts(m.parts))) continue;
     const tx = normParts(m.parts).filter(p => p.k === 'text');
     if (m.role === 'user' && tx.length) {
       // 存储里遇到下一条提问，说明上一个 .a 气泡的区间到此结束。必须先把
@@ -15564,17 +15746,525 @@ function rulesRender(host) {
   rulesLoad().then(() => { if (!rulesDirty) draw(); });
 }
 
+/* ==================================================================
+   原生 MCP 设置页
+   ------------------------------------------------------------------
+   与记忆 / 技能页同款独立宽页：服务器卡片 + 状态点 + 工具 chips +
+   启用开关 / 连接 / 编辑 / 删除。支持 stdio 与 Streamable HTTP，
+   配置存后端 config.json，保存走 POST /api/mcp（掩码密钥由后端还原）。
+   ================================================================== */
+let MCP_SERVERS = [];
+let MCP_STATUS = {};
+let MCP_EDIT = null;
+let MCP_BUSY = {};
+let MCP_LOADED = false;
+let MCP_LOAD_ERR = '';
+let MCP_LOAD_SEQ = 0;
+let MCP_POLL = null;
+
+function mcpPairs(v) {
+  if (Array.isArray(v)) {
+    return v.map(p => Array.isArray(p) ? [String(p[0] == null ? '' : p[0]), String(p[1] == null ? '' : p[1])]
+      : [String(p && (p.key || p.name) || ''), String(p && p.value == null ? '' : p.value)])
+      .filter(p => p[0]);
+  }
+  if (v && typeof v === 'object') {
+    return Object.keys(v).map(k => [k, String(v[k] == null ? '' : v[k])]).filter(p => p[0]);
+  }
+  return [];
+}
+
+function mcpKvText(v) {
+  return mcpPairs(v).map(p => p[0] + '=' + p[1]).join('\n');
+}
+
+function mcpPrefix(sv) {
+  const nm = String(sv.name || sv.id || 'server').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  return 'mcp_' + (nm || 'server') + '_';
+}
+
+function mcpNewEdit() {
+  return {
+    mode: 'new', id: '', name: '', type: 'stdio', command: '', argsText: '',
+    envText: '', url: '', headersText: '', timeoutSec: '60', enabled: true,
+  };
+}
+
+function mcpEditFrom(sv) {
+  const ty = String(sv.type || sv.transport || 'stdio').toLowerCase();
+  const type = (ty === 'http' || ty === 'streamable-http' || ty === 'streamable_http') ? 'http' : 'stdio';
+  return {
+    mode: 'edit',
+    id: sv.id || '',
+    name: sv.name || '',
+    type: type,
+    command: sv.command || '',
+    argsText: Array.isArray(sv.args) ? sv.args.join('\n') : '',
+    envText: mcpKvText(sv.env),
+    url: sv.url || '',
+    headersText: mcpKvText(sv.headers),
+    timeoutSec: String(Math.max(1, Math.round((sv.timeout_ms || 60000) / 1000))),
+    enabled: sv.enabled !== false,
+  };
+}
+
+function mcpParseArgs(text) {
+  return String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => {
+    if (s.length >= 2 && ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
+        (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'"))) {
+      return s.slice(1, -1);
+    }
+    return s;
+  });
+}
+
+function mcpParseKv(text) {
+  const out = [];
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.charAt(0) === '#') continue;
+    const eq = line.indexOf('=');
+    const co = line.indexOf(':');
+    let idx;
+    if (eq >= 0 && co >= 0) idx = Math.min(eq, co);
+    else idx = eq >= 0 ? eq : co;
+    if (idx <= 0) {
+      toast(t('mcp_kv_bad').replace('{n}', i + 1));
+      return null;
+    }
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    if (!k) {
+      toast(t('mcp_kv_bad').replace('{n}', i + 1));
+      return null;
+    }
+    out.push([k, v]);
+  }
+  return out;
+}
+
+function mcpEditorHtml() {
+  const ed = MCP_EDIT;
+  const isEdit = ed.mode === 'edit';
+  const stdio = ed.type !== 'http';
+  const fields = stdio
+    ? '<label class="mcp-f full"><span>' + esc(t('mcp_f_cmd')) + '</span>' +
+        '<input data-mf="command" value="' + esc(ed.command) + '" placeholder="npx" spellcheck="false" autocomplete="off"></label>' +
+      '<label class="mcp-f full"><span>' + esc(t('mcp_f_args')) + '</span>' +
+        '<textarea data-mf="argsText" rows="3" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;." spellcheck="false">' + esc(ed.argsText) + '</textarea>' +
+        '<small>' + esc(t('mcp_f_args_hint')) + '</small></label>' +
+      '<label class="mcp-f full"><span>' + esc(t('mcp_f_env')) + '</span>' +
+        '<textarea data-mf="envText" rows="3" placeholder="API_KEY=..." spellcheck="false">' + esc(ed.envText) + '</textarea>' +
+        '<small>' + esc(t('mcp_f_kv_hint')) + '</small></label>'
+    : '<label class="mcp-f full"><span>' + esc(t('mcp_f_url')) + '</span>' +
+        '<input data-mf="url" value="' + esc(ed.url) + '" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off"></label>' +
+      '<label class="mcp-f full"><span>' + esc(t('mcp_f_headers')) + '</span>' +
+        '<textarea data-mf="headersText" rows="3" placeholder="Authorization: Bearer ..." spellcheck="false">' + esc(ed.headersText) + '</textarea>' +
+        '<small>' + esc(t('mcp_f_kv_hint')) + '</small></label>';
+  return '<div class="mcpc ed">' +
+    '<div class="mcp-edhd">' + ic('plug') + '<b>' + esc(t(isEdit ? 'mcp_edit_title' : 'mcp_new_title')) + '</b><span class="fl"></span>' +
+      '<button class="btn" data-mcp-cancel="1">' + esc(t('mcp_cancel_btn')) + '</button>' +
+      '<button class="btn pri" data-mcp-save="1"' + (MCP_BUSY.__save ? ' disabled' : '') + '>' +
+        esc(MCP_BUSY.__save ? t('mcp_saving') : t('mcp_save_btn')) + '</button></div>' +
+    '<div class="mcp-form">' +
+      '<label class="mcp-f"><span>' + esc(t('mcp_f_name')) + '</span>' +
+        '<input data-mf="name" value="' + esc(ed.name) + '" placeholder="filesystem" spellcheck="false" autocomplete="off"></label>' +
+      '<label class="mcp-f"><span>' + esc(t('mcp_f_id')) + '</span>' +
+        '<input data-mf="id" value="' + esc(ed.id) + '" placeholder="auto" spellcheck="false" autocomplete="off"' + (isEdit ? ' disabled' : '') + '></label>' +
+      '<div class="mcp-f"><span>' + esc(t('mcp_f_type')) + '</span>' +
+        '<div class="mcp-seg">' +
+          '<button type="button" data-mcp-type="stdio" class="' + (stdio ? 'on' : '') + '">stdio</button>' +
+          '<button type="button" data-mcp-type="http" class="' + (stdio ? '' : 'on') + '">HTTP</button>' +
+        '</div></div>' +
+      '<div class="mcp-f"><span>' + esc(t('mcp_f_timeout')) + '</span>' +
+        '<input data-mf="timeoutSec" type="number" min="1" max="300" step="1" value="' + esc(ed.timeoutSec) + '"></div>' +
+      fields +
+      '<div class="mcp-f"><span>' + esc(t('mcp_f_enabled')) + '</span>' +
+        '<div class="mcp-ftg"><button type="button" class="tg' + (ed.enabled ? ' on' : '') + '" data-mcp-en="1"></button></div></div>' +
+    '</div></div>';
+}
+
+function mcpCard(sv) {
+  const st = MCP_STATUS[sv.id] || {};
+  const busy = MCP_BUSY[sv.id];
+  const enabled = sv.enabled !== false;
+  const ty = String(sv.type || 'stdio').toLowerCase();
+  const type = (ty === 'http' || ty === 'streamable-http' || ty === 'streamable_http') ? 'http' : 'stdio';
+  const rawErr = st.error ? String(st.error) : '';
+  const transitional = rawErr === '(连接中…)' || rawErr === '配置已更新' || rawErr === '已禁用' || rawErr === '已移除' || rawErr === '已停用';
+  const connecting = !!(busy === 'connect' || rawErr === '(连接中…)');
+  const connected = !!st.connected;
+  let cls = 'off', state = t('mcp_state_disabled');
+  if (enabled) {
+    if (connected) { cls = 'ok'; state = t('mcp_state_connected'); }
+    else if (connecting) { cls = 'run'; state = t('mcp_state_connecting'); }
+    else if (rawErr && !transitional) { cls = 'err'; state = t('mcp_state_failed'); }
+    else { cls = 'off'; state = t('mcp_state_idle'); }
+  }
+  const meta = [];
+  if (connected && Array.isArray(st.tools) && st.tools.length) meta.push(t('mcp_tools_n').replace('{n}', st.tools.length));
+  else if (connected) meta.push(t('mcp_no_tools'));
+  meta.push(t('mcp_timeout_s').replace('{n}', Math.round((sv.timeout_ms || 60000) / 1000)));
+  if (type === 'stdio' && mcpPairs(sv.env).length) meta.push(t('mcp_env_n').replace('{n}', mcpPairs(sv.env).length));
+  if (type === 'http' && mcpPairs(sv.headers).length) meta.push(t('mcp_headers_n').replace('{n}', mcpPairs(sv.headers).length));
+  const cmd = type === 'http' ? (sv.url || '')
+    : ((sv.command || '') + (Array.isArray(sv.args) && sv.args.length ? ' ' + sv.args.join(' ') : '')).trim();
+  const err = enabled && rawErr && !transitional && !connecting ? rawErr : '';
+  let tools = '';
+  if (connected && Array.isArray(st.tools) && st.tools.length) {
+    const pf = mcpPrefix(sv);
+    tools = '<div class="mcp-tools">' + st.tools.map(x => '<span class="mcp-tool">' + esc(pf + x) + '</span>').join('') + '</div>';
+  }
+  const connLabel = connected ? t('mcp_reconnect') : (connecting ? t('mcp_connecting_btn') : t('mcp_connect'));
+  return '<div class="mcpc" data-mcp-card="' + esc(sv.id) + '"><div class="mcp-sum">' +
+    '<div class="mcp-ic ' + (type === 'http' ? 'http ' : '') + (connected ? 'on' : '') + '">' + ic(type === 'http' ? 'globe' : 'terminal') + '</div>' +
+    '<div class="mcp-info">' +
+      '<div class="mcp-hd"><b>' + esc(sv.name || sv.id) + '</b>' +
+        '<span class="mcp-id">' + esc(sv.id) + '</span>' +
+        '<span class="mcp-bdg t">' + (type === 'http' ? 'HTTP' : 'stdio') + '</span>' +
+        '<span class="mcp-bdg ' + cls + '">' + esc(state) + '</span></div>' +
+      (cmd ? '<div class="mcp-cmd">' + esc(cmd) + '</div>' : '') +
+      '<div class="mcp-meta">' + meta.map(x => '<span>' + esc(x) + '</span>').join('') + '</div>' +
+      (err ? '<div class="mcp-err">' + esc(err) + '</div>' : '') +
+      tools +
+    '</div>' +
+    '<div class="mcp-acts">' +
+      '<button class="tg mcp-act-tg' + (enabled ? ' on' : '') + '" data-mcp-tg="' + esc(sv.id) + '" title="' + esc(t('mcp_f_enabled')) + '"></button>' +
+      '<button class="btn conn" data-mcp-connect="' + esc(sv.id) + '"' + ((!enabled || busy) ? ' disabled' : '') + '>' +
+        ic('plug') + '<span>' + esc(connLabel) + '</span></button>' +
+      '<button class="ib" data-mcp-edit="' + esc(sv.id) + '" title="' + esc(t('mcp_tooltip_edit')) + '">' + ic('edit') + '</button>' +
+      '<button class="ib danger" data-mcp-del="' + esc(sv.id) + '" title="' + esc(t('mcp_tooltip_delete')) + '">' + ic('trash') + '</button>' +
+    '</div>' +
+  '</div></div>';
+}
+
+function mcpPaintStats() {
+  const total = MCP_SERVERS.length;
+  const connected = MCP_SERVERS.filter(x => MCP_STATUS[x.id] && MCP_STATUS[x.id].connected).length;
+  const tools = MCP_SERVERS.reduce((n, x) => {
+    const st = MCP_STATUS[x.id];
+    return n + (st && st.connected && Array.isArray(st.tools) ? st.tools.length : 0);
+  }, 0);
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  set('mcp-st-conn', connected);
+  set('mcp-st-total', total);
+  set('mcp-st-tools', tools);
+  const chip = document.getElementById('mcp-st-conn-chip');
+  if (chip) chip.classList.toggle('ok', connected > 0);
+}
+
+function mcpDraw() {
+  const body = document.getElementById('mcplist');
+  if (!body) return;
+  mcpPaintStats();
+  if (!MCP_LOADED && !MCP_EDIT) {
+    body.innerHTML = MCP_LOAD_ERR
+      ? '<div class="sknone">' + esc(MCP_LOAD_ERR) + '</div>'
+      : '<div class="sknone">' + esc(t('mcp_loading')) + '</div>';
+    return;
+  }
+  let h = '';
+  const adding = MCP_EDIT && MCP_EDIT.mode === 'new';
+  if (adding) h += mcpEditorHtml();
+  if (!MCP_SERVERS.length) {
+    if (!adding) {
+      h += '<div class="mcp-empty"><div class="big">' + ic('plug') + '</div>' +
+        '<b>' + esc(t('mcp_empty_title')) + '</b><p>' + esc(t('mcp_empty_desc')) + '</p>' +
+        '<button class="btn" data-mcp-add="1">' + ic('plus') + '<span>' + esc(t('mcp_add_first')) + '</span></button></div>';
+    }
+  } else {
+    h += MCP_SERVERS.map(sv =>
+      (MCP_EDIT && MCP_EDIT.mode === 'edit' && MCP_EDIT.id === sv.id) ? mcpEditorHtml() : mcpCard(sv)
+    ).join('');
+  }
+  body.innerHTML = h;
+}
+
+function mcpSchedulePoll() {
+  clearTimeout(MCP_POLL);
+  if (tab !== 'mcp' || !document.getElementById('mcplist')) return;
+  MCP_POLL = setTimeout(() => {
+    if (tab !== 'mcp' || !document.getElementById('mcplist')) return;
+    mcpLoad();
+  }, 4000);
+}
+
+async function mcpLoad() {
+  const seq = ++MCP_LOAD_SEQ;
+  try {
+    const d = await api('/mcp');
+    if (seq !== MCP_LOAD_SEQ) return;
+    MCP_SERVERS = Array.isArray(d.servers) ? d.servers : [];
+    const m = {};
+    (d.status || []).forEach(x => { m[x.id] = x; });
+    MCP_STATUS = m;
+    MCP_LOADED = true;
+    MCP_LOAD_ERR = '';
+    if (!MCP_EDIT && document.getElementById('mcplist')) mcpDraw();
+    else mcpPaintStats();
+  } catch (e) {
+    if (seq !== MCP_LOAD_SEQ) return;
+    if (!MCP_LOADED) {
+      MCP_LOAD_ERR = e && e.message ? e.message : String(e);
+      if (document.getElementById('mcplist') && !MCP_EDIT) mcpDraw();
+    }
+  } finally {
+    if (seq === MCP_LOAD_SEQ) mcpSchedulePoll();
+  }
+}
+
+async function mcpConnect(id) {
+  if (MCP_BUSY[id]) return;
+  if (!MCP_SERVERS.some(x => x.id === id)) return;
+  MCP_BUSY[id] = 'connect';
+  mcpDraw();
+  try {
+    const r = await api('/mcp/connect', { method: 'POST', body: { id: id } });
+    const st = (r.status || []).find(x => x.id === id);
+    if (st && st.connected) toast(t('mcp_ok').replace('{n}', (st.tools || []).length));
+    else if (st && st.error) toast(st.error);
+  } catch (err) {
+    toast(err && err.message ? err.message : String(err));
+  } finally {
+    delete MCP_BUSY[id];
+    await mcpLoad();
+  }
+}
+
+async function mcpToggle(id) {
+  if (MCP_BUSY[id]) return;
+  const sv = MCP_SERVERS.find(x => x.id === id);
+  if (!sv) return;
+  const next = sv.enabled === false;
+  MCP_BUSY[id] = 'toggle';
+  mcpDraw();
+  try {
+    const d = await api('/mcp');
+    const fresh = (d.servers || []).map(x => x.id === id ? Object.assign({}, x, { enabled: next }) : x);
+    await api('/mcp', { method: 'POST', body: { servers: fresh } });
+    if (next) {
+      try { await api('/mcp/connect', { method: 'POST', body: { id: id } }); }
+      catch (err) { toast(t('mcp_toggle_connect_fail').replace('{e}', err && err.message ? err.message : String(err))); }
+    }
+  } catch (err) {
+    toast(err && err.message ? err.message : String(err));
+  } finally {
+    delete MCP_BUSY[id];
+    await mcpLoad();
+  }
+}
+
+async function mcpDelete(id) {
+  const sv = MCP_SERVERS.find(x => x.id === id);
+  if (!sv) return;
+  const ok = await confirmBox(t('mcp_del_confirm').replace('{n}', sv.name || id));
+  if (!ok) return;
+  try {
+    const d = await api('/mcp');
+    const fresh = (d.servers || []).filter(x => x.id !== id);
+    await api('/mcp', { method: 'POST', body: { servers: fresh } });
+    toast(t('mcp_deleted'));
+    if (MCP_EDIT && MCP_EDIT.id === id) MCP_EDIT = null;
+  } catch (err) {
+    toast(err && err.message ? err.message : String(err));
+  }
+  await mcpLoad();
+}
+
+async function mcpSave() {
+  const ed = MCP_EDIT;
+  if (!ed || MCP_BUSY.__save) return;
+  const z = S.lang === 'zh';
+  const name = String(ed.name || '').trim();
+  if (!name) { toast(t('mcp_need_name')); return; }
+  const idRaw = String(ed.id || '').trim().toLowerCase();
+  if (ed.mode === 'new' && idRaw && !/^[a-z0-9_-]+$/.test(idRaw)) {
+    toast(z ? '服务器 ID 只能包含小写字母、数字、- 和 _' : 'Server ID may only contain lowercase letters, digits, - and _');
+    return;
+  }
+  const type = ed.type === 'http' ? 'http' : 'stdio';
+  let command = '', url = '', args = [], env = [], headers = [];
+  if (type === 'stdio') {
+    command = String(ed.command || '').trim();
+    if (!command) { toast(t('mcp_need_cmd')); return; }
+    args = mcpParseArgs(ed.argsText);
+    env = mcpParseKv(ed.envText);
+    if (env === null) return;
+  } else {
+    url = String(ed.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) { toast(t('mcp_need_url')); return; }
+    headers = mcpParseKv(ed.headersText);
+    if (headers === null) return;
+  }
+  const timeoutSec = Math.max(1, Math.min(300, Number(ed.timeoutSec) || 60));
+  const rec = {
+    id: ed.mode === 'edit' ? ed.id : idRaw,
+    name: name,
+    type: type,
+    command: command,
+    args: args,
+    env: env,
+    url: url,
+    headers: headers,
+    enabled: !!ed.enabled,
+    timeout_ms: Math.round(timeoutSec * 1000),
+  };
+  MCP_BUSY.__save = true;
+  mcpDraw();
+  try {
+    const d = await api('/mcp');
+    const fresh = Array.isArray(d.servers) ? d.servers : [];
+    const beforeIds = new Set(fresh.map(x => x.id));
+    let savedId = rec.id;
+    if (ed.mode === 'edit') {
+      const idx = fresh.findIndex(x => x.id === ed.id);
+      if (idx < 0) throw new Error(t('mcp_gone'));
+      fresh[idx] = Object.assign({}, fresh[idx], rec);
+    } else {
+      if (idRaw && fresh.some(x => x.id === idRaw)) {
+        throw new Error(z ? '服务器 ID「' + idRaw + '」已存在，请换一个' : 'Server ID “' + idRaw + '” already exists');
+      }
+      fresh.push(rec);
+    }
+    await api('/mcp', { method: 'POST', body: { servers: fresh } });
+    let savedEnabled = !!ed.enabled;
+    if (ed.mode === 'new') {
+      const after = await api('/mcp');
+      const created = (after.servers || []).find(x => !beforeIds.has(x.id));
+      if (created) { savedId = created.id; savedEnabled = created.enabled !== false; }
+    }
+    MCP_EDIT = null;
+    MCP_BUSY.__save = false;
+    await mcpLoad();
+    if (savedEnabled && savedId) {
+      const st = MCP_STATUS[savedId] || {};
+      if (!st.connected) {
+        try { await api('/mcp/connect', { method: 'POST', body: { id: savedId } }); }
+        catch (err) {
+          toast(t('mcp_saved_connect_fail').replace('{e}', err && err.message ? err.message : String(err)));
+          await mcpLoad();
+          return;
+        }
+      }
+    }
+    toast(t('mcp_saved'));
+    await mcpLoad();
+  } catch (err) {
+    toast(err && err.message ? err.message : String(err));
+  } finally {
+    MCP_BUSY.__save = false;
+    const b = document.querySelector('[data-mcp-save]');
+    if (b) { b.disabled = false; b.textContent = t('mcp_save_btn'); }
+  }
+}
+
+function renderMcpPage(host) {
+  MCP_EDIT = null;
+  MCP_LOADED = false;
+  MCP_LOAD_ERR = '';
+  clearTimeout(MCP_POLL);
+  const z = S.lang === 'zh';
+  const statChip = (id, labelKey, chipId) => {
+    const label = esc(t(labelKey));
+    const num = '<b id="' + id + '">0</b>';
+    return '<span class="mpst"' + (chipId ? ' id="' + chipId + '"' : '') + '>' +
+      (z ? '<span>' + label + '</span>' + num : num + '<span>' + label + '</span>') + '</span>';
+  };
+  host.innerHTML =
+    '<div class="mcppg" style="' + SP_PAD + '">' +
+      spHead(t('mcpT'), t('mcpH'),
+        '<button class="mp-add" data-mcp-add="1">' + ic('plus') + '<span>' + t('mcp_add') + '</span></button>') +
+      '<div class="mcp-ban">' + ic('wand') + '<div><b>' + esc(t('mcp_ai_title')) + '</b><span>' + esc(t('mcp_ai_desc')) + '</span></div></div>' +
+      '<div class="mcptb">' +
+        statChip('mcp-st-conn', 'mcp_stat_connected', 'mcp-st-conn-chip') +
+        statChip('mcp-st-total', 'mcp_stat_total', '') +
+        statChip('mcp-st-tools', 'mcp_stat_tools', '') +
+        '<span class="fl"></span>' +
+        '<button class="btn" data-mcp-refresh="1">' + ic('refresh') + '<span>' + esc(t('mcp_refresh')) + '</span></button>' +
+      '</div>' +
+      '<div id="mcplist"><div class="sknone">' + esc(t('mcp_loading')) + '</div></div>' +
+    '</div>';
+
+  host.onclick = async e => {
+    if (!document.getElementById('mcplist')) return;
+    const g = k => e.target.closest('[' + k + ']');
+    if (g('data-mcp-add')) {
+      if (MCP_EDIT) return;
+      MCP_EDIT = mcpNewEdit();
+      mcpDraw();
+      const inp = document.querySelector('.mcpc.ed [data-mf="name"]');
+      if (inp) inp.focus();
+      return;
+    }
+    if (g('data-mcp-refresh')) {
+      const b = g('data-mcp-refresh');
+      b.classList.add('spin');
+      await mcpLoad();
+      setTimeout(() => b.classList.remove('spin'), 500);
+      return;
+    }
+    if (g('data-mcp-cancel')) { MCP_EDIT = null; mcpDraw(); return; }
+    if (g('data-mcp-save')) { mcpSave(); return; }
+    const ty = g('data-mcp-type');
+    if (ty && MCP_EDIT) {
+      MCP_EDIT.type = ty.dataset.mcpType === 'http' ? 'http' : 'stdio';
+      mcpDraw();
+      return;
+    }
+    if (g('data-mcp-en') && MCP_EDIT) {
+      MCP_EDIT.enabled = !MCP_EDIT.enabled;
+      mcpDraw();
+      return;
+    }
+    const edBtn = g('data-mcp-edit');
+    if (edBtn) {
+      const sv = MCP_SERVERS.find(x => x.id === edBtn.dataset.mcpEdit);
+      if (!sv) return;
+      MCP_EDIT = mcpEditFrom(sv);
+      mcpDraw();
+      const form = document.querySelector('.mcpc.ed');
+      if (form && form.scrollIntoView) form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+    const cn = g('data-mcp-connect');
+    if (cn) { mcpConnect(cn.dataset.mcpConnect); return; }
+    const tgg = g('data-mcp-tg');
+    if (tgg) { mcpToggle(tgg.dataset.mcpTg); return; }
+    const dl = g('data-mcp-del');
+    if (dl) { mcpDelete(dl.dataset.mcpDel); return; }
+  };
+  host.oninput = e => {
+    if (!MCP_EDIT || !e.target.dataset) return;
+    const f = e.target.dataset.mf;
+    if (f) MCP_EDIT[f] = e.target.value;
+  };
+  host.onkeydown = e => {
+    if (!document.getElementById('mcplist')) return;
+    if (e.key === 'Escape' && MCP_EDIT) { MCP_EDIT = null; mcpDraw(); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && MCP_EDIT) {
+      if (e.target && (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.target.dataset.mf))) {
+        e.preventDefault();
+        mcpSave();
+      }
+    }
+  };
+  mcpDraw();
+  mcpLoad();
+}
+
 function panel() {
   if (pvs) pvs.stop = true;
   const p = $('#sp');
   p.innerHTML = '';
   let i = 0;
-  $('#card').classList.toggle('wide', tab === 'm' || tab === 'u');
+  $('#card').classList.toggle('wide', tab === 'm' || tab === 'u' || tab === 'mcp');
   if (tab === 'm') { renderModelPage(p); return; }
   if (tab === 'mem') { renderMemoryPage(p); return; }
   if (tab === 'sk') { renderSkillsPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
+  if (tab === 'mcp') { renderMcpPage(p); return; }
   // 工作区栏目自绘：多工作区列表 + 系统文件夹选择框，通用行渲染表达不了。
   if (tab === 'ws') { renderWorkspacePage(p); return; }
   // 手机连接页自绘：二维码 + 配对链接。
@@ -23522,13 +24212,16 @@ async function r2LoadMcpFallback() {
     connected: 0, failed: 0, total: servers.length,
     servers: servers.map(sv => {
       const st = stMap[sv.id] || {};
-      return { id: sv.id, name: sv.name, transport: 'stdio',
-        status: st.connected ? 'connected' : (sv.enabled ? 'connecting' : 'disabled'),
+      return { id: sv.id, name: sv.name, transport: sv.transport || 'stdio',
+        status: st.connected ? 'connected'
+          : (sv.enabled && st.error && st.error !== '(连接中…)' && st.error !== '配置已更新' && st.error !== '已禁用')
+            ? 'failed'
+            : (sv.enabled ? 'connecting' : 'disabled'),
         error: st.error || null };
     })
   };
   mcp.connected = mcp.servers.filter(x => x.status === 'connected').length;
-  mcp.failed = mcp.servers.filter(x => x.status === 'disabled').length;
+  mcp.failed = mcp.servers.filter(x => x.status === 'failed').length;
   r2PaintMcp(mcp);
 }
 

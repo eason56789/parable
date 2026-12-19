@@ -225,7 +225,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill"
+                    | "read_skill" | "mcp_list"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -330,6 +330,50 @@ impl ToolCtx {
         self.gate(tool, path, risk, None, reason, preview).await
     }
 
+    /// 工作区外写操作的专项确认：即使 full 模式也**绕过 auto_allow**，必须由
+    /// 用户在权限面板明确点允许（reason 写明「工作区外路径」并附 diff 预览）；
+    /// plan 模式与 deny 规则照旧硬拒。
+    pub async fn authorize_outside_workspace(
+        &self,
+        tool: &str,
+        path: &str,
+        risk: Risk,
+        preview: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        if self.plan_mode {
+            return Err(HarnessError::PermissionDenied(
+                "plan mode is on: only read-only tools and planning are allowed".into(),
+            ));
+        }
+        if self.broker.rule_denied(tool, path, None).await {
+            self.broker.note_decision(&self.call_id, "deny").await;
+            return Err(HarnessError::PermissionDenied(format!(
+                "denied by rule: {tool} on {path}"
+            )));
+        }
+        let reason = "target path is outside the workspace — confirm to let the AI access this file";
+        let d = self
+            .broker
+            .request(
+                &self.call_id,
+                &self.session_id,
+                tool,
+                path,
+                risk,
+                reason,
+                preview.map(|s| s.to_string()),
+                None,
+            )
+            .await?;
+        if d.allowed() {
+            Ok(())
+        } else {
+            Err(HarnessError::PermissionDenied(format!(
+                "user declined {tool} on {path} (outside workspace)"
+            )))
+        }
+    }
+
     /// 权限总闸收口（P1）：信息型/控制型工具的轻量闸门。
     ///
     /// `GATED_INFO_TOOLS` 里的工具此前从不调用 authorize——plan 模式白名单与
@@ -349,7 +393,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill"
+                    | "read_skill" | "mcp_list"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -714,6 +758,24 @@ pub fn mcp_set_tools(specs: Vec<crate::provider::ToolSpec>) {
 
 fn mcp_gen() -> u64 {
     MCP_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 从 McpManager 拉取当前已连接服务器的工具并刷新共享缓存（bump 世代号，
+/// 下一步 `Registry::specs()` 立即看到新工具）。返回暴露的工具数量。
+pub async fn refresh_mcp_cache(mcp: &crate::mcp::McpManager) -> usize {
+    let tools = mcp.all_tools().await;
+    let n = tools.len();
+    mcp_set_tools(
+        tools
+            .into_iter()
+            .map(|(name, description, input_schema)| crate::provider::ToolSpec {
+                name,
+                description,
+                input_schema,
+            })
+            .collect(),
+    );
+    n
 }
 
 pub struct Registry {
@@ -1484,6 +1546,58 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "id": str_prop("Plugin id"),
                 }), &["id"]),
             },
+            // ---- native MCP client management (the agent maintains its own MCP servers) ----
+            ToolSpec {
+                name: "mcp_list".into(),
+                description: "List configured native MCP servers: id, name, transport (stdio/http), enabled, launch command or URL, timeout, masked env/headers, live connection status and tool names. Secrets are always masked. Use this before updating/deleting/connecting a server.".into(),
+                input_schema: obj(json!({}), &[]),
+            },
+            ToolSpec {
+                name: "mcp_add".into(),
+                description: "Add, persist and immediately connect a native MCP server. stdio servers need `command` (+ optional `args`/`env`); Streamable HTTP servers need `url` (+ optional `headers`). Once connected its tools appear as `mcp_<server>_<tool>` and can be called in your NEXT step of the same turn — no bridge script or plugin needed. Env/header values may be secrets; they are stored in the local config and never echoed back unmasked.".into(),
+                input_schema: obj(json!({
+                    "id": str_prop("Optional stable id (lowercase a-z0-9_-); auto-generated from name when omitted"),
+                    "name": str_prop("Display name; also used in exposed tool prefix mcp_<name>_<tool>"),
+                    "type": str_prop("Transport: 'stdio' (default) or 'http'"),
+                    "command": str_prop("stdio: executable to launch, e.g. npx, uvx, python, node, or an absolute path"),
+                    "args": json!({"type":"array","items":{"type":"string"},"description":"stdio: command arguments"}),
+                    "env": json!({"type":"object","additionalProperties":{"type":"string"},"description":"stdio: extra environment variables (KEY -> VALUE)"}),
+                    "url": str_prop("http: Streamable HTTP MCP endpoint URL (http:// or https://)"),
+                    "headers": json!({"type":"object","additionalProperties":{"type":"string"},"description":"http: extra request headers (Header-Name -> value)"}),
+                    "enabled": json!({"type":"boolean","description":"Whether the server is enabled (default true)"}),
+                    "timeout_ms": json!({"type":"integer","description":"Per tool-call timeout in milliseconds (1000-300000, default 60000)"}),
+                }), &["name"]),
+            },
+            ToolSpec {
+                name: "mcp_update".into(),
+                description: "Update an existing MCP server in place (partial update: omitted fields keep their current values; passing env/headers/args replaces that whole map/list). Persists, tears down the old connection if needed, reconnects when enabled and refreshes exposed MCP tools immediately. Masked secrets returned by mcp_list may be passed back unchanged — they are restored to the stored real values.".into(),
+                input_schema: obj(json!({
+                    "id": str_prop("Existing server id (from mcp_list)"),
+                    "name": str_prop("New display name"),
+                    "type": str_prop("'stdio' or 'http'"),
+                    "command": str_prop("stdio: executable"),
+                    "args": json!({"type":"array","items":{"type":"string"},"description":"stdio: full argument list"}),
+                    "env": json!({"type":"object","additionalProperties":{"type":"string"},"description":"stdio: full env map (malformed/masked values are restored)"}),
+                    "url": str_prop("http: endpoint URL"),
+                    "headers": json!({"type":"object","additionalProperties":{"type":"string"},"description":"http: full header map"}),
+                    "enabled": json!({"type":"boolean","description":"Enable or disable the server"}),
+                    "timeout_ms": json!({"type":"integer","description":"Per tool-call timeout (ms)"}),
+                }), &["id"]),
+            },
+            ToolSpec {
+                name: "mcp_delete".into(),
+                description: "Permanently remove an MCP server by id, disconnect/kill its process if running, persist the config and refresh exposed tools.".into(),
+                input_schema: obj(json!({
+                    "id": str_prop("Server id to delete"),
+                }), &["id"]),
+            },
+            ToolSpec {
+                name: "mcp_connect".into(),
+                description: "Connect (or reconnect) an enabled MCP server now, pull its tool list and refresh exposed tools immediately. Returns connected/error status and exposed tool names.".into(),
+                input_schema: obj(json!({
+                    "id": str_prop("Server id (from mcp_list)"),
+                }), &["id"]),
+            },
         ];
         let plugin_tools = self
             .plugin_tools
@@ -1649,6 +1763,9 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }
                 r
             }
+            "mcp_list" | "mcp_add" | "mcp_update" | "mcp_delete" | "mcp_connect" => {
+                mcp_admin(name, args, ctx).await
+            }
             "schedule_create" | "schedule_list" | "schedule_view" | "schedule_edit" => {
                 self.schedule_tool(name, args, ctx).await
             }
@@ -1715,7 +1832,11 @@ impl Registry {
     }
 
     async fn write_file(&self, a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
-        let path = self.resolve(a["path"].as_str().unwrap_or(""))?;
+        let (path, outside) = fs_impl::resolve_write_target(
+            &self.workspace,
+            &self.extra_dirs,
+            a["path"].as_str().unwrap_or(""),
+        )?;
         let content = a["content"].as_str().ok_or_else(|| {
             HarnessError::Tool("`content` is required and must be a string".into())
         })?;
@@ -1727,13 +1848,23 @@ impl Registry {
         // 覆盖已有文件是不可逆的破坏性操作:ws/ask 模式下必须确认(auto_allow
         // 对 Destructive 一律送确认),只有新建文件才是普通 Write。
         let risk = if path.exists() { Risk::Destructive } else { Risk::Write };
-        ctx.authorize_with_preview(
-            "write_file",
-            &path.to_string_lossy(),
-            risk,
-            &preview,
-        )
-        .await?;
+        if outside {
+            ctx.authorize_outside_workspace(
+                "write_file",
+                &path.to_string_lossy(),
+                risk,
+                Some(&preview),
+            )
+            .await?;
+        } else {
+            ctx.authorize_with_preview(
+                "write_file",
+                &path.to_string_lossy(),
+                risk,
+                &preview,
+            )
+            .await?;
+        }
         // 文件检查点：写前快照旧内容；新建文件记 None，回退时应删除。
         // 此前只有 edit_file 记检查点，新建的文件一直无法回退。
         {
@@ -1748,7 +1879,11 @@ impl Registry {
     }
 
     async fn edit_file(&self, a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
-        let path = self.resolve(a["path"].as_str().unwrap_or(""))?;
+        let (path, outside) = fs_impl::resolve_write_target(
+            &self.workspace,
+            &self.extra_dirs,
+            a["path"].as_str().unwrap_or(""),
+        )?;
         let old = a["old_string"].as_str().ok_or_else(|| {
             HarnessError::Tool("`old_string` is required and must be a string".into())
         })?;
@@ -1763,8 +1898,18 @@ impl Registry {
             ));
         }
         let preview = fs_impl::preview_replace(&path, old, new, replace_all)?;
-        ctx.authorize_with_preview("edit_file", &path.to_string_lossy(), Risk::Write, &preview)
+        if outside {
+            ctx.authorize_outside_workspace(
+                "edit_file",
+                &path.to_string_lossy(),
+                Risk::Write,
+                Some(&preview),
+            )
             .await?;
+        } else {
+            ctx.authorize_with_preview("edit_file", &path.to_string_lossy(), Risk::Write, &preview)
+                .await?;
+        }
         // 文件检查点：改前快照旧内容（同 turn 同路径保留最早状态）
         {
             let cur = std::fs::read(&path).ok();
@@ -2424,20 +2569,44 @@ you cannot switch models yourself.",
     }
 
     async fn ask_user(&self, a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
-        let question = a["question"].as_str().unwrap_or("").trim().to_string();
+        // 兼容常见别名（prompt/text/message）：模型偶尔不按 schema 的 `question`
+        // 传参，旧实现直接报一句生硬的 "question must not be empty"。
+        let question = ["question", "prompt", "text", "message"]
+            .iter()
+            .filter_map(|k| a.get(*k).and_then(|v| v.as_str()))
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         if question.is_empty() {
-            return Err(HarnessError::Tool("question must not be empty".into()));
+            return Err(HarnessError::Tool(
+                "ask_user 参数错误：缺少非空的 `question` 字符串。示例：\
+                 {\"question\":\"要使用哪个方案？\",\"options\":[\"方案 A\",\"方案 B\"]}。\
+                 `question` 不能是空串或纯空白。"
+                    .into(),
+            ));
         }
         // Keep the UI bounded and deterministic: trim, drop blanks/duplicates,
-        // and cap the number of suggested choices.
+        // and cap the number of suggested choices. 选项既接受字符串，也接受
+        // `{label/title/value/text, description?}` 对象（与其它 agent 的用法兼容）。
         let mut options: Vec<String> = Vec::new();
         if let Some(raw) = a["options"].as_array() {
-            for o in raw.iter().filter_map(|x| x.as_str()) {
-                let v = o.trim();
-                if v.is_empty() || options.iter().any(|x| x == v) {
+            for o in raw {
+                let v = match o {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Object(_) => ["label", "title", "text", "value"]
+                        .iter()
+                        .filter_map(|k| o.get(*k).and_then(|x| x.as_str()))
+                        .map(|s| s.trim())
+                        .find(|s| !s.is_empty())
+                        .unwrap_or("")
+                        .to_string(),
+                    _ => String::new(),
+                };
+                if v.is_empty() || options.iter().any(|x| x == &v) {
                     continue;
                 }
-                options.push(v.to_string());
+                options.push(v);
                 if options.len() >= 8 {
                     break;
                 }
@@ -3267,6 +3436,518 @@ fn truncate(s: &str, n: usize) -> String {
 
 #[allow(unused_imports)]
 use Config as _Config;
+
+/// Agent-facing native MCP server management: list / add / update / delete /
+/// connect. Persists to config, updates the shared McpManager, and refreshes
+/// the exposed `mcp_*` tool cache so newly connected tools are callable in the
+/// NEXT model step of the same turn.
+pub async fn mcp_admin(
+    name: &str,
+    args: &Value,
+    ctx: &ToolCtx,
+) -> Result<ToolOutcome, HarnessError> {
+    use crate::mcp::{exposed_prefix, normalize_mcp_servers, McpServerConfig};
+    let mcp = ctx
+        .mcp
+        .as_ref()
+        .ok_or_else(|| HarnessError::Tool("MCP 未挂载".into()))?;
+    let config = ctx
+        .config
+        .as_ref()
+        .ok_or_else(|| HarnessError::Tool("实时配置不可用，无法管理 MCP".into()))?;
+
+    let pairs_from = |v: Option<&Value>| -> Result<Vec<(String, String)>, HarnessError> {
+        match v {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(arr)) => {
+                let mut out = Vec::new();
+                for item in arr {
+                    match item {
+                        Value::Array(a) if a.len() >= 2 => {
+                            let k = a[0].as_str().unwrap_or("").trim();
+                            let val = a[1].as_str().unwrap_or("");
+                            if !k.is_empty() {
+                                out.push((k.to_string(), val.to_string()));
+                            }
+                        }
+                        Value::Object(o) => {
+                            let k = ["key", "name"]
+                                .iter()
+                                .filter_map(|x| o.get(*x).and_then(|v| v.as_str()))
+                                .map(str::trim)
+                                .find(|x| !x.is_empty())
+                                .unwrap_or("");
+                            if !k.is_empty() {
+                                let val = o
+                                    .get("value")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                out.push((k.to_string(), val));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(out)
+            }
+            Some(Value::Object(map)) => Ok(map
+                .iter()
+                .filter(|(k, _)| !k.trim().is_empty())
+                .map(|(k, v)| {
+                    (
+                        k.trim().to_string(),
+                        match v {
+                            Value::String(s) => s.clone(),
+                            Value::Null => String::new(),
+                            other => other.to_string(),
+                        },
+                    )
+                })
+                .collect()),
+            Some(_) => Err(HarnessError::Tool(
+                "env/headers 必须是对象（KEY: VALUE）或 [[key, value], ...] 数组".into(),
+            )),
+        }
+    };
+    let args_from = |v: Option<&Value>| -> Result<Vec<String>, HarnessError> {
+        match v {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(arr)) => Ok(arr
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| x.to_string())
+                })
+                .collect()),
+            Some(_) => Err(HarnessError::Tool("`args` 必须是字符串数组".into())),
+        }
+    };
+    let preview = |c: &McpServerConfig| -> String {
+        let mut s = format!(
+            "id: {}\nname: {}\ntype: {}\nenabled: {}\ntimeout_ms: {}\n",
+            c.id, c.name, c.r#type, c.enabled, c.timeout_ms
+        );
+        if c.r#type == "http" {
+            s.push_str(&format!("url: {}\n", c.url));
+            if !c.headers.is_empty() {
+                s.push_str(&format!(
+                    "headers: {}\n",
+                    c.headers
+                        .iter()
+                        .map(|(k, _)| format!("{k}=••••"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        } else {
+            s.push_str(&format!("command: {} {}\n", c.command, c.args.join(" ")));
+            if !c.env.is_empty() {
+                s.push_str(&format!(
+                    "env: {}\n",
+                    c.env
+                        .iter()
+                        .map(|(k, _)| format!("{k}=••••"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        s
+    };
+    let describe = |s: &McpServerConfig,
+                    st: Option<&crate::mcp::McpStatus>|
+     -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "- {} (id: {}, {}, {}, timeout {}ms)\n",
+            s.name,
+            s.id,
+            s.r#type,
+            if s.enabled { "enabled" } else { "disabled" },
+            s.timeout_ms
+        ));
+        if s.r#type == "http" {
+            out.push_str(&format!("  url: {}\n", s.url));
+            if !s.headers.is_empty() {
+                out.push_str(&format!(
+                    "  headers: {}\n",
+                    s.headers
+                        .iter()
+                        .map(|(k, v)| format!("{k}={}", crate::config::mask_key(v)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        } else {
+            out.push_str(&format!("  command: {} {}\n", s.command, s.args.join(" ")));
+            if !s.env.is_empty() {
+                out.push_str(&format!(
+                    "  env: {}\n",
+                    s.env
+                        .iter()
+                        .map(|(k, v)| format!("{k}={}", crate::config::mask_key(v)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        match st {
+            Some(x) if x.connected => {
+                let prefix = exposed_prefix(&s.name);
+                let exposed: Vec<String> =
+                    x.tools.iter().map(|t| format!("{prefix}{t}")).collect();
+                out.push_str(&format!(
+                    "  status: connected · {} tool(s)\n",
+                    exposed.len()
+                ));
+                if !exposed.is_empty() {
+                    out.push_str(&format!("  exposed tools: {}\n", exposed.join(", ")));
+                }
+            }
+            Some(x) if x.error == "(连接中…)" => out.push_str("  status: connecting…\n"),
+            Some(x) if x.error.is_empty() => {
+                out.push_str("  status: not connected (call mcp_connect to connect)\n")
+            }
+            Some(x) => out.push_str(&format!("  status: failed — {}\n", x.error)),
+            None if !s.enabled => out.push_str("  status: disabled\n"),
+            None => out.push_str("  status: not connected (call mcp_connect to connect)\n"),
+        }
+        out
+    };
+
+    match name {
+        "mcp_list" => {
+            ctx.gate_info("mcp_list").await?;
+            let servers = { config.read().await.mcp_servers.clone() };
+            let status = mcp.list_status().await;
+            if servers.is_empty() {
+                return Ok(ToolOutcome::text(
+                    true,
+                    "No MCP servers",
+                    "还没有配置原生 MCP 服务器。用 `mcp_add` 添加（stdio：name+command+args/env；http：name+url/headers），添加后会自动连接，工具以 `mcp_<server>_<tool>` 暴露。",
+                ));
+            }
+            let mut out = format!("已配置 {} 个 MCP 服务器：\n", servers.len());
+            for s in &servers {
+                let st = status.iter().find(|x| x.id == s.id);
+                out.push_str(&describe(s, st));
+            }
+            Ok(ToolOutcome::text(
+                true,
+                format!("{} MCP servers", servers.len()),
+                out,
+            ))
+        }
+        "mcp_add" => {
+            let explicit_id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some();
+            let mut new_cfg = McpServerConfig {
+                id: args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                name: args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                r#type: args
+                    .get("type")
+                    .or_else(|| args.get("transport"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("stdio")
+                    .to_string(),
+                command: args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                args: args_from(args.get("args"))?,
+                env: pairs_from(args.get("env"))?,
+                url: args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+                headers: pairs_from(args.get("headers"))?,
+                enabled: args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+                timeout_ms: args.get("timeout_ms").and_then(|v| v.as_u64()).unwrap_or(0),
+            };
+            // 单条规范化会按 name 生成 slug id；若与已有 id 冲突则自动加后缀
+            // （显式传了 id 且冲突时直接报错，避免覆盖已有服务器）。
+            let existing = { config.read().await.mcp_servers.clone() };
+            normalize_mcp_servers(std::slice::from_mut(&mut new_cfg))
+                .map_err(|e| HarnessError::Tool(format!("MCP 配置无效：{e}")))?;
+            if existing.iter().any(|x| x.id == new_cfg.id) {
+                if explicit_id {
+                    return Err(HarnessError::Tool(format!(
+                        "MCP id `{}` 已存在；改用它请用 mcp_update，或换一个 id",
+                        new_cfg.id
+                    )));
+                }
+                let base = new_cfg.id.clone();
+                let mut n = 2usize;
+                while existing.iter().any(|x| x.id == format!("{base}-{n}")) {
+                    n += 1;
+                }
+                new_cfg.id = format!("{base}-{n}");
+            }
+            let reason = format!("Add MCP server `{}` ({})", new_cfg.name, new_cfg.r#type);
+            ctx.authorize_with_reason(
+                "mcp_add",
+                &format!("mcp:{}", new_cfg.id),
+                Risk::Write,
+                &reason,
+                Some(&preview(&new_cfg)),
+            )
+            .await?;
+            let all_servers = {
+                let mut cfg = config.write().await;
+                cfg.refresh_from_disk();
+                if cfg.mcp_servers.iter().any(|x| x.id == new_cfg.id) {
+                    return Err(HarnessError::Tool(format!(
+                        "MCP id `{}` 已存在（配置刚被别处修改）；请重试或换一个 id",
+                        new_cfg.id
+                    )));
+                }
+                cfg.mcp_servers.push(new_cfg.clone());
+                let mut all = cfg.mcp_servers.clone();
+                normalize_mcp_servers(&mut all)
+                    .map_err(|e| HarnessError::Tool(format!("MCP 配置无效：{e}")))?;
+                cfg.mcp_servers = all.clone();
+                cfg.save()
+                    .map_err(|e| HarnessError::Other(format!("保存 MCP 配置失败：{e}")))?;
+                all
+            };
+            mcp.set_servers(all_servers).await;
+            let (connected, connect_err) = if new_cfg.enabled {
+                match mcp.connect(&new_cfg.id).await {
+                    Ok(()) => (true, String::new()),
+                    Err(e) => (false, e.to_string()),
+                }
+            } else {
+                (false, String::new())
+            };
+            let tool_count = crate::tools::refresh_mcp_cache(mcp).await;
+            let status = mcp.list_status().await;
+            let st = status.iter().find(|x| x.id == new_cfg.id);
+            let mut msg = format!(
+                "已保存 MCP 服务器 `{}` (id: {})。\n{}",
+                new_cfg.name,
+                new_cfg.id,
+                describe(&new_cfg, st)
+            );
+            if !new_cfg.enabled {
+                msg.push_str("\n该服务器当前为 disabled；用 mcp_update 设置 enabled:true 后 mcp_connect。");
+            } else if connected {
+                let prefix = exposed_prefix(&new_cfg.name);
+                let names: Vec<String> = st
+                    .map(|x| x.tools.iter().map(|t| format!("{prefix}{t}")).collect())
+                    .unwrap_or_default();
+                msg.push_str(&format!(
+                    "\n已连接并刷新工具缓存（当前全局 {} 个 MCP 工具）。\n{}",
+                    tool_count,
+                    if names.is_empty() {
+                        "该服务器未声明任何工具。".to_string()
+                    } else {
+                        format!("现在可以在下一步直接调用：{}", names.join(", "))
+                    }
+                ));
+            } else {
+                msg.push_str(&format!(
+                    "\n服务器已保存但连接失败：{connect_err}\n请检查 command/args/env（或 url/headers），用 mcp_update 修正后再 mcp_connect。"
+                ));
+            }
+            Ok(ToolOutcome::text(connected || !new_cfg.enabled, format!("MCP server {}", if connected { "added & connected" } else if new_cfg.enabled { "saved (connect failed)" } else { "saved (disabled)" }), msg))
+        }
+        "mcp_update" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                return Err(HarnessError::Tool("`id` is required — use mcp_list to see server ids".into()));
+            }
+            let existing = {
+                let cfg = config.read().await;
+                cfg.mcp_servers.iter().find(|x| x.id == id).cloned()
+            }
+            .ok_or_else(|| HarnessError::NotFound(format!("MCP 服务器 `{id}` 不存在——用 mcp_list 查看")))?;
+            let mut updated = existing.clone();
+            if let Some(v) = args.get("name").and_then(|v| v.as_str()) {
+                updated.name = v.to_string();
+            }
+            if let Some(v) = args.get("type").or_else(|| args.get("transport")).and_then(|v| v.as_str()) {
+                updated.r#type = v.to_string();
+            }
+            if let Some(v) = args.get("command").and_then(|v| v.as_str()) {
+                updated.command = v.to_string();
+            }
+            if args.get("args").is_some_and(|v| !v.is_null()) {
+                updated.args = args_from(args.get("args"))?;
+            }
+            if let Some(v) = args.get("env") {
+                if v.is_null() {
+                    updated.env.clear();
+                } else if v.is_object() || v.is_array() {
+                    let mut pairs = pairs_from(Some(v))?;
+                    crate::config::restore_masked_pairs(&mut pairs, &existing.env);
+                    updated.env = pairs;
+                } else {
+                    return Err(HarnessError::Tool("`env` 必须是对象或 [[key, value], ...]".into()));
+                }
+            }
+            if let Some(v) = args.get("url").and_then(|v| v.as_str()) {
+                updated.url = v.to_string();
+            }
+            if let Some(v) = args.get("headers") {
+                if v.is_null() {
+                    updated.headers.clear();
+                } else if v.is_object() || v.is_array() {
+                    let mut pairs = pairs_from(Some(v))?;
+                    crate::config::restore_masked_pairs(&mut pairs, &existing.headers);
+                    updated.headers = pairs;
+                } else {
+                    return Err(HarnessError::Tool("`headers` 必须是对象或 [[key, value], ...]".into()));
+                }
+            }
+            if let Some(v) = args.get("enabled").and_then(|v| v.as_bool()) {
+                updated.enabled = v;
+            }
+            if let Some(v) = args.get("timeout_ms").and_then(|v| v.as_u64()) {
+                updated.timeout_ms = v;
+            }
+            normalize_mcp_servers(std::slice::from_mut(&mut updated))
+                .map_err(|e| HarnessError::Tool(format!("MCP 配置无效：{e}")))?;
+            let reason = format!("Update MCP server `{}` ({})", updated.name, updated.id);
+            ctx.authorize_with_reason(
+                "mcp_update",
+                &format!("mcp:{}", updated.id),
+                Risk::Write,
+                &reason,
+                Some(&preview(&updated)),
+            )
+            .await?;
+            let all_servers = {
+                let mut cfg = config.write().await;
+                cfg.refresh_from_disk();
+                let Some(slot) = cfg.mcp_servers.iter_mut().find(|x| x.id == id) else {
+                    return Err(HarnessError::NotFound(format!("MCP 服务器 `{id}` 已不存在")));
+                };
+                *slot = updated.clone();
+                if let Err(e) = normalize_mcp_servers(&mut cfg.mcp_servers) {
+                    return Err(HarnessError::Tool(format!("MCP 配置无效：{e}")));
+                }
+                let all = cfg.mcp_servers.clone();
+                cfg.save()
+                    .map_err(|e| HarnessError::Other(format!("保存 MCP 配置失败：{e}")))?;
+                all
+            };
+            mcp.set_servers(all_servers).await;
+            let (connected, connect_err) = if updated.enabled {
+                match mcp.connect(&updated.id).await {
+                    Ok(()) => (true, String::new()),
+                    Err(e) => (false, e.to_string()),
+                }
+            } else {
+                (false, String::new())
+            };
+            let _ = crate::tools::refresh_mcp_cache(mcp).await;
+            let status = mcp.list_status().await;
+            let st = status.iter().find(|x| x.id == updated.id);
+            let mut msg = format!(
+                "已更新 MCP 服务器 `{}` (id: {})。\n{}",
+                updated.name,
+                updated.id,
+                describe(&updated, st)
+            );
+            if updated.enabled && !connected {
+                msg.push_str(&format!("\n连接失败：{connect_err}"));
+            } else if !updated.enabled {
+                msg.push_str("\n已禁用并断开连接。");
+            } else {
+                msg.push_str("\n已重新连接并刷新工具缓存。");
+            }
+            Ok(ToolOutcome::text(connected || !updated.enabled, format!("MCP server updated{}", if connected { " & reconnected" } else { "" }), msg))
+        }
+        "mcp_delete" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                return Err(HarnessError::Tool("`id` is required — use mcp_list to see server ids".into()));
+            }
+            let existing = {
+                let cfg = config.read().await;
+                cfg.mcp_servers.iter().find(|x| x.id == id).cloned()
+            }
+            .ok_or_else(|| HarnessError::NotFound(format!("MCP 服务器 `{id}` 不存在——用 mcp_list 查看")))?;
+            ctx.authorize_with_reason(
+                "mcp_delete",
+                &format!("mcp:{}", id),
+                Risk::Write,
+                &format!("Delete MCP server `{}` ({})", existing.name, existing.id),
+                Some(&format!("会断开并删除 MCP 服务器：{} ({})\n{}", existing.name, existing.id, preview(&existing))),
+            )
+            .await?;
+            let remaining = {
+                let mut cfg = config.write().await;
+                cfg.refresh_from_disk();
+                cfg.mcp_servers.retain(|x| x.id != id);
+                let all = cfg.mcp_servers.clone();
+                cfg.save()
+                    .map_err(|e| HarnessError::Other(format!("保存 MCP 配置失败：{e}")))?;
+                all
+            };
+            mcp.set_servers(remaining.clone()).await;
+            let tool_count = crate::tools::refresh_mcp_cache(mcp).await;
+            Ok(ToolOutcome::text(
+                true,
+                format!("MCP server {} deleted", existing.name),
+                format!(
+                    "已删除 MCP 服务器 `{}` (id: {})，连接与进程已回收；剩余 {} 个服务器，当前 {} 个 MCP 工具。",
+                    existing.name,
+                    existing.id,
+                    remaining.len(),
+                    tool_count
+                ),
+            ))
+        }
+        "mcp_connect" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                return Err(HarnessError::Tool("`id` is required — use mcp_list to see server ids".into()));
+            }
+            let existing = {
+                let cfg = config.read().await;
+                cfg.mcp_servers.iter().find(|x| x.id == id).cloned()
+            }
+            .ok_or_else(|| HarnessError::NotFound(format!("MCP 服务器 `{id}` 不存在——用 mcp_list 查看")))?;
+            ctx.authorize_with_reason(
+                "mcp_connect",
+                &format!("mcp:{}", id),
+                Risk::Write,
+                &format!("Connect MCP server `{}` ({})", existing.name, existing.id),
+                None,
+            )
+            .await?;
+            if !existing.enabled {
+                return Err(HarnessError::Tool(format!(
+                    "MCP 服务器 `{}` 当前被禁用；先用 mcp_update 设置 enabled:true 再连接",
+                    existing.name
+                )));
+            }
+            if let Err(e) = mcp.connect(&id).await {
+                let _ = crate::tools::refresh_mcp_cache(mcp).await;
+                return Err(HarnessError::Tool(format!(
+                    "连接 MCP 服务器 `{}` 失败：{e}。请检查 command/args/env 或 url/headers，用 mcp_update 修正后重试。",
+                    existing.name
+                )));
+            }
+            let tool_count = crate::tools::refresh_mcp_cache(mcp).await;
+            let status = mcp.list_status().await;
+            let st = status.iter().find(|x| x.id == id);
+            Ok(ToolOutcome::text(
+                true,
+                format!("MCP server {} connected", existing.name),
+                format!(
+                    "已连接 MCP 服务器 `{}` (id: {})，工具缓存已刷新（全局 {} 个 MCP 工具）。\n{}",
+                    existing.name,
+                    existing.id,
+                    tool_count,
+                    describe(&existing, st)
+                ),
+            ))
+        }
+        other => Err(HarnessError::Tool(format!("unknown MCP management tool: {other}"))),
+    }
+}
 
 /// Agent-facing plugin management: list / create / edit / toggle / delete.
 /// 插件是声明式的（参考 dsh 的 manifest 半）：slash 命令模板 + shell 工具 +

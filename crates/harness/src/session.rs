@@ -1404,6 +1404,78 @@ impl SessionStore {
         Ok(keep_from)
     }
 
+    /// ZCode 同款「按 neutral 消息边界」压缩：从 store 里数出前
+    /// `fold_neutral` 条可解析（neutral）消息并整体折叠成一条摘要检查点。
+    ///
+    /// 旧 `compact_store(raw_keep_from)` 直接用内存 history 下标删 store，
+    /// 一旦两侧消息数不一致（提示词注入、无法解析的旧消息）就会多删/少删
+    /// 真实对话。调用方先保证 history 与 neutral 序列一致（压缩前不把注入
+    /// 写进 history），这里再按解析结果映射到 raw 下标并对齐工具组边界。
+    /// 返回实际折叠的 raw 消息条数（0 = 无变化）。
+    pub async fn compact_store_neutral(
+        &self,
+        id: &str,
+        fold_neutral: usize,
+        summary: &str,
+    ) -> Result<usize, HarnessError> {
+        if fold_neutral == 0 {
+            return Ok(0);
+        }
+        if !self.cache.lock().await.contains_key(id) {
+            return Err(HarnessError::NotFound(format!("session {id}")));
+        }
+        let mut cache = self.cache.lock().await;
+        let s = cache
+            .get_mut(id)
+            .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        let mut neutral: Vec<crate::provider::Msg> = Vec::new();
+        let mut raw_idx: Vec<usize> = Vec::new();
+        for (i, m) in s.messages.iter().enumerate() {
+            if let Ok(msg) = serde_json::from_value::<crate::provider::Msg>(m.parts.clone()) {
+                neutral.push(msg);
+                raw_idx.push(i);
+            }
+        }
+        let want = fold_neutral.min(neutral.len());
+        if want == 0 {
+            return Ok(0);
+        }
+        let aligned = if want == neutral.len() {
+            neutral.len()
+        } else {
+            crate::agent::align_compact_split(&neutral, want)
+        };
+        if aligned == 0 {
+            return Ok(0);
+        }
+        let cut = if aligned >= neutral.len() {
+            s.messages.len()
+        } else {
+            raw_idx[aligned]
+        };
+        if cut == 0 {
+            return Ok(0);
+        }
+        s.messages.drain(0..cut);
+        s.messages.insert(
+            0,
+            StoredMessage {
+                role: "user".into(),
+                parts: serde_json::to_value(crate::provider::Msg::user(summary.to_string()))
+                    .unwrap_or(serde_json::Value::Null),
+                displays: Vec::new(),
+                turn: String::new(),
+                hidden: false,
+                rpc_id: String::new(),
+                created_at: crate::event::now_ms(),
+            },
+        );
+        s.meta.updated_at = crate::event::now_ms();
+        let snapshot = s.clone();
+        self.persist(&snapshot).await?;
+        Ok(cut)
+    }
+
     pub async fn get_goal(&self, id: &str) -> Option<GoalState> {
         self.load(id).await.and_then(|s| s.goal)
     }

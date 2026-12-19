@@ -113,6 +113,62 @@ pub fn resolve_within_roots(
     }
 }
 
+/// 展开 `~` / `~/...` 为用户主目录（Windows 用 USERPROFILE，其余 HOME）。
+/// 只做开头替换，不解析其它 shell 语法；无法取得主目录时原样返回。
+pub fn expand_tilde(raw: &str) -> String {
+    let t = raw.trim();
+    if let Some(rest) = t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\")) {
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            return PathBuf::from(home).join(rest).to_string_lossy().into_owned();
+        }
+    }
+    t.to_string()
+}
+
+fn reject_trailing_dot_space(raw: &str) -> Result<(), HarnessError> {
+    for seg in raw.split(|c: char| c == '/' || c == '\\') {
+        if seg == "." || seg == ".." {
+            continue;
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') {
+            return Err(HarnessError::Tool(format!(
+                "拒绝尾部带点号或空格的路径分量 `{seg}`（Win32 会静默剥离尾缀）"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// 写类文件工具（write_file / edit_file）的路径解析：工作区/追加目录内走
+/// 原安全闸门；**显式给出的绝对路径**（含 `~/...` 展开）可以落在工作区外，
+/// 但返回 `outside = true`，调用方必须走不可跳过的用户确认后再写入。
+/// 相对路径与 `..` 逃逸仍按原规则硬拒。
+pub fn resolve_write_target(
+    workspace: &Path,
+    roots: &[PathBuf],
+    raw: &str,
+) -> Result<(PathBuf, bool), HarnessError> {
+    let raw = expand_tilde(raw);
+    if raw.is_empty() {
+        return Err(HarnessError::Tool("path must not be empty".into()));
+    }
+    match resolve_within_roots(workspace, roots, &raw) {
+        Ok(p) => Ok((p, false)),
+        Err(ws_err) => {
+            if !Path::new(&raw).is_absolute() {
+                return Err(ws_err);
+            }
+            // 显式绝对路径落到工作区外：仍做分量级安全校验（尾点/空格、
+            // Windows 保留名、ADS 冒号），但不做 symlink 根约束——用户会在
+            // 权限面板看到完整解析后的目标路径并明确确认。
+            reject_trailing_dot_space(&raw)?;
+            let normalized = normalize(&PathBuf::from(&raw));
+            validate_normalized(&normalized)?;
+            Ok((normalized, true))
+        }
+    }
+}
+
 fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in p.components() {
@@ -246,7 +302,8 @@ pub fn is_windows_reserved_name(name: &str) -> bool {
 /// segments are normalized away either way. Write tools must keep using
 /// [`resolve_within`].
 pub fn resolve_readonly(workspace: &Path, raw: &str) -> Result<PathBuf, HarnessError> {
-    let raw = raw.trim();
+    let expanded = expand_tilde(raw);
+    let raw = expanded.trim();
     if raw.is_empty() {
         return Err(HarnessError::Tool("path must not be empty".into()));
     }
@@ -712,6 +769,42 @@ pub fn preview_replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_target_allows_explicit_absolute_outside_with_flag() {
+        let ws = std::env::temp_dir().join(format!("parable-test-wt-ws-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&ws);
+        let outside = std::env::temp_dir()
+            .join(format!("parable-test-wt-outside-{}.txt", std::process::id()));
+        let (p, is_out) = resolve_write_target(&ws, &[], &outside.to_string_lossy()).unwrap();
+        assert!(is_out);
+        assert!(p.ends_with(format!("parable-test-wt-outside-{}.txt", std::process::id())));
+
+        let inside = ws.join("in.txt");
+        let (p_in, is_in) = resolve_write_target(&ws, &[], &inside.to_string_lossy()).unwrap();
+        assert!(!is_in);
+        assert_eq!(p_in, normalize(&inside));
+
+        // 相对路径 / .. 逃逸仍然硬拒，尾点分量仍然拒绝。
+        assert!(resolve_write_target(&ws, &[], "../escape.txt").is_err());
+        assert!(resolve_write_target(&ws, &[], "sub/../../escape.txt").is_err());
+        let bad = std::env::temp_dir().join(format!("parable-bad-dot-{}.", std::process::id()));
+        assert!(resolve_write_target(&ws, &[], &bad.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn readonly_expands_tilde_and_accepts_absolute() {
+        let ws = std::env::temp_dir().join(format!("parable-test-ro-ws-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&ws);
+        let abs = std::env::temp_dir().join("parable-anywhere.txt");
+        let p = resolve_readonly(&ws, &abs.to_string_lossy()).unwrap();
+        assert_eq!(p, normalize(&abs));
+        assert!(resolve_readonly(&ws, "rel.txt").unwrap().starts_with(&ws));
+        let tilde = expand_tilde("~/notes.txt");
+        if std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).is_some() {
+            assert!(!tilde.starts_with('~'), "tilde should expand when HOME/USERPROFILE is set");
+        }
+    }
 
     #[test]
     fn blocks_escape() {

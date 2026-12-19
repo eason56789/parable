@@ -441,17 +441,4 @@ pub(crate) async fn update_team_task(
 
 
 // ===== ported from main (restored during 2026-12-05 merge repair) =====
-
-
-/// MCP env/headers 的掩码回显保护：PATCH 里含掩码标记（`…` / `•`）的 value
-/// 用已存的真值顶回去，同 key 才顶（key 变了就是用户在改条目，照单全收）。
-/// 与 provider key / search key 的 mask-echo 规则一致。
-pub(crate) fn restore_masked_pairs(incoming: &mut [(String, String)], stored: &[(String, String)]) {
-    for (k, v) in incoming.iter_mut() {
-        if (v.contains('…') || v.contains('•')) && !v.is_empty() {
-            if let Some((_, real)) = stored.iter().find(|(sk, _)| sk == k) {
-                *v = real.clone();
-            }
-        }
-    }
-}
+// restore_masked_pairs 已上移到 crate::config（automation.rs 与 tools/mod.rs 共用）。
