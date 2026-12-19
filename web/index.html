@@ -13235,7 +13235,7 @@ async function openSession(id, focusMsg) {
   awaitingSession = false;
   pendingSid = null;
   try {
-    const res = await api('/sessions/' + id + '/messages');
+    const res = await api('/sessions/' + id + '/messages?ui=1');
     if (my !== openTok) return;
     go(null);
     if (busy && sig) sig.stop = true;
@@ -13549,6 +13549,9 @@ async function openSession(id, focusMsg) {
     // 都是重对象——几百条消息的会话原先会堆出上万节点，滚动与内存都受
     // 影响。折叠不删数据（点一下就地展开），也不影响 restamp 已回填的下标。
     foldEarlyTurns();
+    // 大历史重放时 JSON 解析与中间字符串会留下很多一次性垃圾；等 DOM 建好
+    // 后主动回收一次，避免它们在 128MB 老生代里常驻（窗口不可见时也不影响）。
+    setTimeout(() => { try { if (typeof window.gc === 'function') window.gc(); } catch (e) {} }, 600);
     // restamp 之后还有多次 await 与 DOM 写入：这里必须再验一次代际，
     // 否则用户在定位/重放期间切走，旧会话的内容会画进新会话。
     if (my !== openTok || convGen !== gen + 1) return;
@@ -13641,7 +13644,7 @@ async function openSession(id, focusMsg) {
         // 漏掉了「打断后切走再切回」——那时 ended 还是 false，存储里
         // 已有同一段，重放一次就是「回答出现两份」。
         try {
-          const msgs2 = (await api('/sessions/' + id + '/messages')).messages || [];
+          const msgs2 = (await api('/sessions/' + id + '/messages?ui=1')).messages || [];
           if (my !== openTok || convGen !== gen + 1) return;
           const flat = msgs2.filter(m => m.role === 'assistant')
             .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))
@@ -13687,7 +13690,7 @@ async function openSession(id, focusMsg) {
       let need = (sh.text || '').trim();
       if (need) {
         try {
-          const msgs = (await api('/sessions/' + id + '/messages')).messages || [];
+          const msgs = (await api('/sessions/' + id + '/messages?ui=1')).messages || [];
           if (my !== openTok || convGen !== gen + 1) return;
           const flat = msgs.filter(m => m.role === 'assistant')
             .map(m => normParts(m.parts).filter(x => x.k === 'text').map(x => x.text).join('\n\n'))

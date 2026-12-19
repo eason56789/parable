@@ -95,13 +95,18 @@ fn main() {
             let _ = Config::ensure_home();
             // V8 老生代上限：additional_browser_args 的 --js-flags 只作用于
             // 浏览器级进程，渲染进程要靠这个 WebView2 环境变量（必须在任何
-            // WebView2 创建之前设置）。界面堆常态 20MB 左右，给 48MB 足够，
-            // 超了就 GC 而不是一路吃到 4GB 上限。
+            // WebView2 创建之前设置）。48MB 上限会在打开几十 MB 的历史会话
+            // （大量截图 + 工具输出）时直接 OOM 崩掉渲染进程；默认放宽到
+            // 128MB，同时保留后台 working-set 裁剪来控制驻留内存。
+            // PARABLE_JS_HEAP_MB 可在排查/测试时覆盖，生产默认 128。
+            let heap_mb = std::env::var("PARABLE_JS_HEAP_MB")
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|n| (32..=2048).contains(n))
+                .unwrap_or(128);
+            let js_flags = format!("--js-flags=\"--max-old-space-size={heap_mb} --expose-gc\"");
             #[cfg(windows)]
-            std::env::set_var(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--js-flags=\"--max-old-space-size=48 --expose-gc\"",
-            );
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &js_flags);
             let mut cfg = Config::load();
             if cfg.workspace.is_empty() {
                 // 安装后的工作目录通常是 Program Files/安装目录，不可写；
@@ -178,13 +183,13 @@ fn main() {
                         // - disable-background-networking / component-update /
                         //   sync / extensions / default-apps：桌面壳不是浏览器，
                         //   不跑这些后台常驻服务
-                        // - js-flags=--max-old-space-size=48 --expose-gc：给 V8
-                        //   明确的老生代上限，更早 GC 而不是一路涨到 4GB；
-                        //   暴露 window.gc 供页面在流式结束后主动回收一次性
-                        //   临时对象（实测可立即释放 80MB 左右 renderer 内存）
+                        // - js-flags=--max-old-space-size=128 --expose-gc：老生代
+                        //   上限放到 128MB（48MB 会在大历史会话重放时 OOM）；
+                        //   暴露 window.gc 供页面在流式/重放结束后主动回收
                         // - disable-gpu-shader-disk-cache：省掉着色器磁盘索引的
                         //   常驻映射（界面只有简单 2D 合成，用不上）
-                        let mut ui_args = "--renderer-process-limit=1 \
+                        let mut ui_args = format!(
+                            "--renderer-process-limit=1 \
                             --in-process-gpu \
                             --enable-features=NetworkServiceInProcess2 \
                             --enable-low-end-device-mode \
@@ -194,10 +199,10 @@ fn main() {
                             --disable-sync \
                             --disable-extensions \
                             --disable-default-apps \
-                            --js-flags=\"--max-old-space-size=48 --expose-gc\" \
+                            --js-flags=\"--max-old-space-size={heap_mb} --expose-gc\" \
                             --disable-gpu-shader-disk-cache \
                             --disable-background-timer-throttling=false"
-                            .to_string();
+                        );
                         // 调试钩子：带上 PARABLE_MAIN_CDP=<port> 启动时，主窗口开
                         // 远程调试端口，可以用 CDP 直接检查页面（验证 ACL 是否放行
                         // 窗口控制这类问题）。不设该变量时行为与发布版一致。

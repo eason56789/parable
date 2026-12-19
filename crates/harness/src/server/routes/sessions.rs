@@ -286,11 +286,21 @@ pub(crate) async fn session_messages(
     // `limit` 只取最近的消息（手机端首屏用）：一段对话里可能攒着几十 MB 的
     // 工具输出与内嵌图片，全量下发会让打开会话要好几秒。
     let limit: Option<usize> = q.get("limit").and_then(|v| v.parse().ok());
+    let ui = q.get("ui").map(|v| v == "1" || v == "true").unwrap_or(false);
     let mut stored = state.store.messages(&id).await;
     if let Some(limit) = limit {
         if stored.len() > limit {
             stored = stored.split_off(stored.len() - limit);
         }
+    }
+    let turn_stats = state.store.turn_stats(&id).await;
+    // 桌面 UI 重放时只需要 `messages`（含 displays），不需要 `neutral`；并且
+    // 存储里的 Image 部件与 displays.data 是同一张截图的重复副本，UI 的
+    // normParts 也根本不消费 Image。会话大到几十 MB 时，这两份重复内容会让
+    // WebView 的 JSON 解析直接 OOM；`?ui=1` 专供界面使用，其他客户端仍走原格式。
+    if ui {
+        let messages = stored.into_iter().map(compact_message_for_ui).collect::<Vec<_>>();
+        return Json(json!({"messages": messages, "turnStats": turn_stats})).into_response();
     }
     // `neutral` 必须由已经裁过的 `stored` 来算：让 store 自己再读一遍全文
     // 会把刚省下的几十 MB 又发一次。
@@ -304,8 +314,71 @@ pub(crate) async fn session_messages(
             }
         })
         .collect::<Vec<_>>();
-    let turn_stats = state.store.turn_stats(&id).await;
     Json(json!({"messages": stored, "neutral": msgs, "turnStats": turn_stats})).into_response()
+}
+
+/// UI 专用消息瘦身：去掉 UI 忽略的 Image 部件（与 displays.data 重复），以及在
+/// 已有 display 的情况下清空 ToolResult.content（full text 已包含在 display 里）。
+fn compact_message_for_ui(mut m: crate::session::StoredMessage) -> crate::session::StoredMessage {
+    let disp_has: Vec<bool> = m.displays.iter().map(|d| d.is_object()).collect();
+    for key in ["User", "Assistant"] {
+        let Some(arr) = m.parts.get_mut(key).and_then(|v| v.as_array_mut()) else { continue };
+        arr.retain(|p| p.get("Image").is_none());
+        if key != "User" || disp_has.is_empty() {
+            continue;
+        }
+        let mut ri = 0usize;
+        for p in arr.iter_mut() {
+            let Some(tr) = p.get_mut("ToolResult") else { continue };
+            if disp_has.get(ri).copied().unwrap_or(false) {
+                if let Some(obj) = tr.as_object_mut() {
+                    obj.insert("content".into(), serde_json::Value::String(String::new()));
+                }
+            }
+            ri += 1;
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod compact_ui_tests {
+    use super::compact_message_for_ui;
+    use crate::session::StoredMessage;
+    use serde_json::json;
+
+    fn compact(v: serde_json::Value) -> serde_json::Value {
+        let m: StoredMessage = serde_json::from_value(v).unwrap();
+        serde_json::to_value(compact_message_for_ui(m)).unwrap()
+    }
+
+    #[test]
+    fn ui_payload_drops_duplicate_image_and_tool_text() {
+        let out = compact(json!({
+            "role": "user",
+            "parts": { "User": [
+                { "ToolResult": { "id": "c1", "content": "huge text", "is_error": false } },
+                { "Image": { "media_type": "image/png", "data": "AAAA" } }
+            ] },
+            "displays": [{ "kind": "image", "media_type": "image/png", "data": "AAAA" }]
+        }));
+        let arr = out["parts"]["User"].as_array().unwrap();
+        assert_eq!(arr.len(), 1, "duplicate Image part removed");
+        assert_eq!(arr[0]["ToolResult"]["content"], "", "text moved to displays");
+        assert_eq!(out["displays"][0]["data"], "AAAA", "display payload kept for UI");
+    }
+
+    #[test]
+    fn ui_payload_keeps_tool_text_without_display() {
+        let out = compact(json!({
+            "role": "user",
+            "parts": { "User": [
+                { "ToolResult": { "id": "c1", "content": "keep me", "is_error": false } }
+            ] },
+            "displays": []
+        }));
+        assert_eq!(out["parts"]["User"][0]["ToolResult"]["content"], "keep me");
+    }
 }
 
 pub(crate) async fn compact_session(
