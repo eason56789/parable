@@ -543,7 +543,8 @@ pub(crate) async fn export_sessions(State(state): State<SharedState>) -> Respons
     use axum::http::header;
     let mut out: Vec<Value> = Vec::new();
     for s in state.store.list("").await {
-        if let Some(full) = state.store.load(&s.id).await {
+        // 导出是批量只读路径：走 load_readonly，不把全部会话常驻进内存。
+        if let Some(full) = state.store.load_readonly(&s.id).await {
             if let Ok(v) = serde_json::to_value(&full) {
                 out.push(v);
             }

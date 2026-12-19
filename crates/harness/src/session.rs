@@ -300,9 +300,105 @@ impl Default for SessionSummary {
     }
 }
 
+/// 会话常驻缓存：键为会话 id，值为整份 `Session`（含全部消息）。
+///
+/// 之前这里是裸 `HashMap`，只进不出：`load()` 每从盘上读一个会话就整份塞进来，
+/// 且此后永不释放。而消息检索、重启回填统计、整库导出这些**批量遍历**路径会
+/// 顺带把每个会话都 `load()` 一遍——它们只想看一眼内容，却把全部会话（含截图
+/// base64）永久留在了进程内存里。会话攒得越多、单会话越长，RSS 只涨不跌。
+///
+/// 现在改成有界 LRU：最多保留 `SESSION_CACHE_MAX` 个会话，超出后淘汰最久未用的
+/// 条目。淘汰带 `SESSION_CACHE_GRACE` 宽限——只有超过宽限期没被碰过的条目才会
+/// 被选中，刚 `load()` 进来、马上要被改写并落盘的会话不会被并发淘汰掉（那会让
+/// 写路径的 `get_mut` 落空）。
+struct SessionCache {
+    map: HashMap<String, CacheSlot>,
+    tick: u64,
+}
+
+struct CacheSlot {
+    session: Session,
+    last_used: u64,
+    last_used_at: std::time::Instant,
+}
+
+/// 常驻内存的会话数上限。桌面端同时活跃的会话通常 1~3 个，8 个足够热。
+const SESSION_CACHE_MAX: usize = 8;
+
+/// 淘汰宽限期：最近被访问过的条目即使超出上限也暂不淘汰。
+const SESSION_CACHE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl SessionCache {
+    fn new() -> Self {
+        Self { map: HashMap::new(), tick: 0 }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    fn contains_key(&self, id: &str) -> bool {
+        self.map.contains_key(id)
+    }
+
+    /// 只读命中（不刷新 LRU）：批量只读路径用，不会把条目"焐热"。
+    fn peek(&self, id: &str) -> Option<&Session> {
+        self.map.get(id).map(|slot| &slot.session)
+    }
+
+    fn touch(&mut self, id: &str) {
+        let tick = self.next_tick();
+        if let Some(slot) = self.map.get_mut(id) {
+            slot.last_used = tick;
+            slot.last_used_at = std::time::Instant::now();
+        }
+    }
+
+    fn get(&mut self, id: &str) -> Option<&Session> {
+        self.touch(id);
+        self.map.get(id).map(|slot| &slot.session)
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut Session> {
+        self.touch(id);
+        self.map.get_mut(id).map(|slot| &mut slot.session)
+    }
+
+    fn insert(&mut self, id: String, session: Session) {
+        let tick = self.next_tick();
+        self.map.insert(
+            id,
+            CacheSlot { session, last_used: tick, last_used_at: std::time::Instant::now() },
+        );
+        self.evict();
+    }
+
+    fn remove(&mut self, id: &str) -> Option<Session> {
+        self.map.remove(id).map(|slot| slot.session)
+    }
+
+    /// 超出上限时按 LRU 淘汰。只淘汰超过宽限期未被访问的条目；若所有条目
+    /// 都很新（宽限期内），宁可暂时超限也不淘汰——避免把正在用的会话踢掉。
+    fn evict(&mut self) {
+        while self.map.len() > SESSION_CACHE_MAX {
+            let Some(victim) = self
+                .map
+                .iter()
+                .filter(|(_, s)| s.last_used_at.elapsed() >= SESSION_CACHE_GRACE)
+                .min_by_key(|(_, s)| s.last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.map.remove(&victim);
+        }
+    }
+}
+
 pub struct SessionStore {
     root: PathBuf,
-    cache: Mutex<HashMap<String, Session>>,
+    cache: Mutex<SessionCache>,
     /// Session metadata index: id -> (summary, file mtime, size).
     ///
     /// `list()` used to read and parse every session file on every call, but
@@ -374,7 +470,7 @@ impl SessionStore {
         let _ = std::fs::create_dir_all(&root);
         Self {
             root,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new(SessionCache::new()),
             meta_index: Mutex::new(HashMap::new()),
             text_index: Mutex::new(HashMap::new()),
             team_locks: Mutex::new(HashMap::new()),
@@ -386,7 +482,7 @@ impl SessionStore {
         let _ = std::fs::create_dir_all(&root);
         Self {
             root,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new(SessionCache::new()),
             meta_index: Mutex::new(HashMap::new()),
             text_index: Mutex::new(HashMap::new()),
             team_locks: Mutex::new(HashMap::new()),
@@ -474,7 +570,7 @@ impl SessionStore {
 
     pub async fn load(&self, id: &str) -> Option<Session> {
         {
-            let cache = self.cache.lock().await;
+            let mut cache = self.cache.lock().await;
             if let Some(s) = cache.get(id) {
                 return Some(s.clone());
             }
@@ -513,6 +609,24 @@ impl SessionStore {
         }
     }
 
+    /// 只读加载：命中常驻缓存就复用；否则直接读盘解析，但**不写回缓存**。
+    ///
+    /// 批量遍历路径（全量消息检索、启动时回填统计、整库导出）必须走这里：
+    /// 它们只是想读一眼内容，不该因此把几百个会话常驻进进程内存。
+    /// 与 `load()` 的唯一区别就是不 insert；不负责损坏文件改名备份（那是
+    /// 正常打开路径的职责，批量只读不该有副作用）。
+    pub async fn load_readonly(&self, id: &str) -> Option<Session> {
+        {
+            let cache = self.cache.lock().await;
+            if let Some(s) = cache.peek(id) {
+                return Some(s.clone());
+            }
+        }
+        let p = self.checked_path_for(id)?;
+        let text = std::fs::read_to_string(&p).ok()?;
+        serde_json::from_str::<Session>(&text).ok()
+    }
+
     /// 会话是否已存在（内存 cache 或磁盘文件），供 schedule 的
     /// `Target::Existing` 校验，避免把任务投进幽灵会话。
     pub async fn exists(&self, id: &str) -> bool {
@@ -528,7 +642,7 @@ impl SessionStore {
     /// archived session never runs another model step.
     pub async fn is_archived(&self, id: &str) -> bool {
         {
-            let cache = self.cache.lock().await;
+            let mut cache = self.cache.lock().await;
             if let Some(s) = cache.get(id) {
                 return s.meta.archived;
             }
@@ -1620,7 +1734,8 @@ impl SessionStore {
             }
         }
         let mut items = Vec::new();
-        for (idx, m) in self.messages(id).await.iter().enumerate() {
+        // 检索是批量只读路径：走 load_readonly，绝不把会话灌进常驻缓存。
+        for (idx, m) in self.load_readonly(id).await.map(|s| s.messages).unwrap_or_default().iter().enumerate() {
             // hidden 消息不进搜索索引：用户看不见的内容也不该被搜出来。
             if m.hidden {
                 continue;
@@ -2643,5 +2758,85 @@ mod tests {
         assert_eq!(s.id, "s_tricky");
         assert_eq!(s.created_at, 1);
         assert_eq!(s.updated_at, 2);
+    }
+
+    // ---------- SessionCache：有界 LRU ----------
+
+    fn blank_session(id: &str) -> Session {
+        Session {
+            meta: SessionSummary { id: id.into(), ..Default::default() },
+            messages: Vec::new(),
+            pending: Vec::new(),
+            queue_auto_drain: true,
+            usage: UsageTotals::default(),
+            goal: None,
+            team: None,
+            turn_stats: Default::default(),
+        }
+    }
+
+    /// 超出上限时按 LRU 淘汰「最久未用」的条目；被访问过的条目不该先走。
+    #[test]
+    fn session_cache_evicts_least_recently_used_beyond_cap() {
+        let mut c = SessionCache::new();
+        let aged = std::time::Instant::now() - SESSION_CACHE_GRACE - std::time::Duration::from_secs(1);
+        for i in 0..10u64 {
+            let id = format!("s_{i}");
+            c.map.insert(
+                id.clone(),
+                CacheSlot { session: blank_session(&id), last_used: i + 1, last_used_at: aged },
+            );
+        }
+        c.tick = 10;
+        // 访问 s_5：它变成热的（在宽限期内），不该被淘汰。
+        assert!(c.get("s_5").is_some());
+        // 插入新条目，触发淘汰。
+        c.insert("s_new".into(), blank_session("s_new"));
+
+        assert!(c.map.len() <= SESSION_CACHE_MAX, "len={}", c.map.len());
+        assert!(c.contains_key("s_new"), "newly inserted entry must survive");
+        assert!(c.contains_key("s_5"), "recently touched entry must survive");
+        assert!(!c.contains_key("s_0"), "oldest untouched entry must be the first victim");
+    }
+
+    /// 宽限期内不淘汰：刚 load 进来、马上要写盘的会话不能被并发踢掉。
+    #[test]
+    fn session_cache_respects_grace_period() {
+        let mut c = SessionCache::new();
+        for i in 0..(SESSION_CACHE_MAX + 4) {
+            let id = format!("s_{i}");
+            c.insert(id.clone(), blank_session(&id));
+        }
+        // 全部都很新 → 暂时超限但不淘汰。
+        assert_eq!(c.map.len(), SESSION_CACHE_MAX + 4);
+        assert!(c.contains_key("s_0"));
+    }
+
+    /// 只读加载（检索/回填统计/导出走的路）不得把会话塞进常驻缓存。
+    #[tokio::test]
+    async fn load_readonly_does_not_populate_the_hot_cache() {
+        let root = std::env::temp_dir().join(format!(
+            "parable-ro-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..12 {
+            let id = format!("s_ro_{i}");
+            let json = serde_json::to_string(&blank_session(&id)).unwrap();
+            std::fs::write(root.join(format!("{id}.json")), json).unwrap();
+        }
+        let store = SessionStore::with_root(root.clone());
+        for i in 0..12 {
+            let id = format!("s_ro_{i}");
+            assert!(store.load_readonly(&id).await.is_some(), "{id} must load");
+        }
+        assert!(
+            store.cache.lock().await.map.is_empty(),
+            "load_readonly must not insert into the hot cache"
+        );
+        // 正常打开（load）仍然会进缓存。
+        assert!(store.load("s_ro_3").await.is_some());
+        assert!(store.cache.lock().await.contains_key("s_ro_3"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1062,7 +1062,8 @@ impl AgentRuntime {
         let mut rebuilt: std::collections::HashMap<String, SessStats> =
             std::collections::HashMap::new();
         for s in self.store.list("").await {
-            let Some(full) = self.store.load(&s.id).await else { continue };
+            // 批量回填只读：不要把这些会话整份灌进常驻缓存（见 SessionCache）。
+            let Some(full) = self.store.load_readonly(&s.id).await else { continue };
             let u = &full.usage;
             if u.turns == 0 && u.output_tokens == 0 && u.input_tokens == 0 {
                 continue;
