@@ -802,6 +802,96 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
 /// engine, returning ranked results with relevance scores and model-ready
 /// summaries. Needs an API key set in Settings (`cfg.search_key`); without
 /// one the tool refuses instead of silently degrading.
+/// 从 URL 里取主机名（作为卡片上的「来源」兜底）。
+fn host_of(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.trim_start_matches("www.").to_string()
+}
+
+/// 把结构化结果渲染成给模型的整齐文本：每条 = 标题 / 来源·日期 / URL / 摘要。
+/// 界面端用同一份 items 渲染卡片，模型与用户看到的是同一份搜索结果。
+fn render_search_text(provider: &str, query: &str, items: &[SearchItem]) -> String {
+    let mut out = format!(
+        "=== 搜索结果 === 关键词: {query} · 来源: {provider} · {} 条\n",
+        items.len()
+    );
+    for (i, it) in items.iter().enumerate() {
+        let source = if it.source.trim().is_empty() { host_of(&it.url) } else { it.source.trim().to_string() };
+        out.push_str(&format!("\n{}. {}\n", i + 1, it.title.trim()));
+        let mut meta: Vec<String> = Vec::new();
+        if !source.is_empty() { meta.push(source); }
+        if !it.date.trim().is_empty() { meta.push(it.date.trim().to_string()); }
+        if !meta.is_empty() { out.push_str(&format!("   {}\n", meta.join(" · "))); }
+        if !it.url.trim().is_empty() { out.push_str(&format!("   {}\n", it.url.trim())); }
+        let sn = it.snippet.trim();
+        if !sn.is_empty() {
+            for line in sn.lines() {
+                out.push_str(&format!("   {line}\n"));
+            }
+        }
+    }
+    if items.is_empty() { out.push_str("(无结果)\n"); }
+    out
+}
+
+/// 统一搜索入口：`web_search(query, provider?)`。
+/// provider = auto(默认，跟随用户配置) | anysearch | deepseek | engines。
+/// 三家实现仍各自独立（便于单测与旧工具名兼容），这里只做路由与档位校验。
+pub async fn search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
+    let raw = a["provider"].as_str().unwrap_or("").trim().to_lowercase();
+    let enabled: Vec<String> = if ctx.search_providers.is_empty() {
+        vec!["anysearch".into(), "deepseek".into(), "engines".into()]
+    } else {
+        ctx.search_providers.clone()
+    };
+    let explicit = match raw.as_str() {
+        "" | "auto" => None,
+        "anysearch" => Some("anysearch"),
+        "deepseek" => Some("deepseek"),
+        "engines" | "multi" | "web" | "scrape" => Some("engines"),
+        other => {
+            return Err(HarnessError::Tool(format!(
+                "未知的搜索供应商 `{other}`；可选：auto / anysearch / deepseek / engines"
+            )));
+        }
+    };
+    let provider = match explicit {
+        Some(p) => p,
+        None => {
+            // auto：尊重设置里的默认（search_pref）与启用顺序；
+            // deepseek 没 key 时自动退到下一个可用供应商，而不是空跑报错。
+            let preferred = match ctx.search_pref.as_str() {
+                "deepseek" => "deepseek",
+                "anysearch" => "anysearch",
+                "multi" => "engines",
+                _ => if !ctx.search_key.trim().is_empty() { "deepseek" } else { "anysearch" },
+            };
+            let mut order: Vec<&str> = vec![preferred];
+            for p in ["anysearch", "deepseek", "engines"] {
+                if !order.contains(&p) { order.push(p); }
+            }
+            order
+                .into_iter()
+                .filter(|p| enabled.iter().any(|e| e == p))
+                // deepseek 自动档位下没 key 直接跳过
+                .find(|p| *p != "deepseek" || !ctx.search_key.trim().is_empty())
+                .unwrap_or("anysearch")
+        }
+    };
+    if !enabled.iter().any(|e| e == provider) {
+        return Err(HarnessError::Tool(format!(
+            "搜索供应商 `{provider}` 已在设置中禁用；当前可用：{}",
+            enabled.join(", ")
+        )));
+    }
+    match provider {
+        "deepseek" => deepseek_search(a, ctx).await,
+        "anysearch" => anysearch_search(a, ctx).await,
+        _ => multi_search(a, ctx).await,
+    }
+}
+
 pub async fn deepseek_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
     if ctx.search_key.trim().is_empty() {
         return Err(HarnessError::Tool(
@@ -854,45 +944,37 @@ pub async fn deepseek_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Ha
     }
 
     let results = v.get("results").and_then(|r| r.as_array());
-    let n = results.map(|r| r.len()).unwrap_or(0);
-    let mut out = format!("=== DeepSeek 搜索 === 关键词: {query} · {n} 条结果\n");
+    let mut items: Vec<SearchItem> = Vec::new();
     if let Some(results) = results {
-        for (i, r) in results.iter().enumerate() {
-            let title = r.get("title").and_then(|t| t.as_str()).unwrap_or("");
-            let url = r.get("url").and_then(|u| u.as_str()).unwrap_or("");
-            let score = r.get("rerank_score").and_then(|s| s.as_f64()).unwrap_or(0.0);
-            let auth = r.get("authority").and_then(|x| x.as_i64()).unwrap_or(-1);
-            let site = r.get("site_name").and_then(|s| s.as_str()).unwrap_or("");
-            let date = r.get("date").and_then(|d| d.as_str()).unwrap_or("");
+        for r in results.iter() {
+            let title = r.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+            let url = r.get("url").and_then(|u| u.as_str()).unwrap_or("").trim().to_string();
+            let site = r.get("site_name").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+            let date = r.get("date").and_then(|d| d.as_str()).unwrap_or("").trim().to_string();
             let summary = r.get("summary").and_then(|s| s.as_str()).unwrap_or("");
             let content = r.get("content").and_then(|c| c.as_str()).unwrap_or("");
-            out.push_str(&format!(
-                "\n{}. {}{}\nURL: {}\n相关性: {:.1} 权威度: {}\n",
-                i + 1,
-                title,
-                if site.is_empty() { String::new() } else { format!(" — {site}") },
-                url,
-                score,
-                auth
-            ));
-            if !date.is_empty() {
-                out.push_str(&format!("发布时间: {date}\n"));
-            }
             // need_content 打开时优先给正文，否则给面向模型的长摘要
             let body_text = if !content.trim().is_empty() { content } else { summary };
-            if !body_text.trim().is_empty() {
-                out.push_str(&clip(body_text, if need_content { 2500 } else { 1200 }));
-                out.push('\n');
-            }
+            let snippet = if body_text.trim().is_empty() {
+                String::new()
+            } else {
+                clip(body_text, if need_content { 2500 } else { 1200 })
+            };
+            items.push(SearchItem {
+                title: if title.is_empty() { url.clone() } else { title },
+                source: if site.is_empty() { host_of(&url) } else { site },
+                date,
+                url,
+                snippet,
+            });
         }
     }
-    if n == 0 {
-        out.push_str("(无结果)\n");
-    }
+    let n = items.len();
+    let out = render_search_text("DeepSeek", &query, &items);
     Ok(ToolOutcome {
         ok: n > 0,
         title: format!("Searched “{query}” · DeepSeek · {n} 条"),
-        display: DisplayKind::Plain(out.clone()),
+        display: DisplayKind::Search { query: query.clone(), provider: "deepseek".into(), items },
         for_model: out,
     })
 }
@@ -932,7 +1014,7 @@ fn sanitize_anysearch_msg(msg: &str) -> String {
 /// Returns (result count, rendered text). `tag` 是 `{domain}.{sub_domain}`
 /// 垂直域能力标签（如 `finance.quote`），留空即通用搜索；`params` 是标签
 /// 专属能力参数。`need_content` 打开时附清洗后的页面正文。
-async fn anysearch_call(
+async fn anysearch_call_raw(
     client: &reqwest::Client,
     key: &str,
     query: &str,
@@ -941,8 +1023,7 @@ async fn anysearch_call(
     zone: &str,
     language: &str,
     params: Option<&Value>,
-    need_content: bool,
-) -> Result<(usize, String), HarnessError> {
+) -> Result<Value, HarnessError> {
     let mut body = serde_json::json!({ "query": query, "max_results": max_results });
     if !tag.is_empty() {
         body["tag"] = serde_json::json!(tag);
@@ -984,7 +1065,72 @@ async fn anysearch_call(
             if rid.is_empty() { String::new() } else { format!(" [request_id: {rid}]") }
         )));
     }
+    Ok(v)
+}
+
+async fn anysearch_call(
+    client: &reqwest::Client,
+    key: &str,
+    query: &str,
+    max_results: u32,
+    tag: &str,
+    zone: &str,
+    language: &str,
+    params: Option<&Value>,
+    need_content: bool,
+) -> Result<(usize, String), HarnessError> {
+    let v = anysearch_call_raw(client, key, query, max_results, tag, zone, language, params).await?;
     parse_anysearch(&v, need_content)
+}
+
+async fn anysearch_call_items(
+    client: &reqwest::Client,
+    key: &str,
+    query: &str,
+    max_results: u32,
+    tag: &str,
+    zone: &str,
+    language: &str,
+    params: Option<&Value>,
+    need_content: bool,
+) -> Result<Vec<SearchItem>, HarnessError> {
+    let v = anysearch_call_raw(client, key, query, max_results, tag, zone, language, params).await?;
+    parse_anysearch_items(&v, need_content)
+}
+
+/// 结构化解析 AnySearch `/v1/search` 响应（标题/URL/摘要；need_content 时附正文）。
+fn parse_anysearch_items(v: &Value, need_content: bool) -> Result<Vec<SearchItem>, HarnessError> {
+    if v.get("code").and_then(|c| c.as_i64()) != Some(0) {
+        let raw = v.get("message").and_then(|m| m.as_str()).unwrap_or("unknown error");
+        return Err(HarnessError::Tool(format!("anysearch: {}", sanitize_anysearch_msg(raw))));
+    }
+    let mut items: Vec<SearchItem> = Vec::new();
+    if let Some(results) = v.pointer("/data/results").and_then(|r| r.as_array()) {
+        for r in results.iter() {
+            let title = r.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+            let url = r.get("url").and_then(|u| u.as_str()).unwrap_or("").trim().to_string();
+            let snippet = r.get("snippet").and_then(|s| s.as_str()).unwrap_or("");
+            let content = r.get("content").and_then(|c| c.as_str()).unwrap_or("");
+            let mut sn = String::new();
+            if !snippet.trim().is_empty() { sn.push_str(&clip(snippet, 600)); }
+            if need_content && !content.trim().is_empty() {
+                if !sn.is_empty() { sn.push('\n'); }
+                sn.push_str(&clip(content, 2500));
+            }
+            let date = r.get("date").or_else(|| r.get("published_at")).or_else(|| r.get("publish_time"))
+                .and_then(|d| d.as_str()).unwrap_or("").trim().to_string();
+            let source = r.get("source").or_else(|| r.get("site_name"))
+                .and_then(|d| d.as_str()).unwrap_or("").trim().to_string();
+            items.push(SearchItem {
+                title: if title.is_empty() { url.clone() } else { title },
+                source: if source.is_empty() { host_of(&url) } else { source },
+                date,
+                url,
+                snippet: sn,
+            });
+        }
+    }
+    Ok(items)
 }
 
 /// Render an AnySearch `/v1/search` envelope into readable text.
@@ -1053,22 +1199,17 @@ pub async fn anysearch_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, H
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
-    let (n, text) = anysearch_call(
+    let items = anysearch_call_items(
         &client, &key, &query, count,
         &tag, &zone, &language, params, need_content,
     )
     .await?;
-
-    let mut out = format!("=== AnySearch 搜索 === 关键词: {query} · {n} 条结果\n");
-    if n == 0 {
-        out.push_str("(无结果)\n");
-    } else {
-        out.push_str(&text);
-    }
+    let n = items.len();
+    let out = render_search_text("AnySearch", &query, &items);
     Ok(ToolOutcome {
         ok: n > 0,
         title: format!("Searched “{query}” · AnySearch · {n} 条"),
-        display: DisplayKind::Plain(out.clone()),
+        display: DisplayKind::Search { query: query.clone(), provider: "anysearch".into(), items },
         for_model: out,
     })
 }

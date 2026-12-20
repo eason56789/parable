@@ -34,9 +34,28 @@ pub struct TodoItem {
     pub status: String,
 }
 
+/// 一条结构化的网页搜索结果（给界面渲染卡片用）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SearchItem {
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub snippet: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum DisplayKind {
     Plain(String),
+    /// 统一搜索工具的结构化结果：界面按「来源/日期 · 标题 · 摘要」卡片排布。
+    Search {
+        query: String,
+        provider: String,
+        items: Vec<SearchItem>,
+    },
     FileRead {
         path: String,
         lines: Vec<(u64, String)>,
@@ -91,6 +110,9 @@ impl DisplayKind {
             }),
             DisplayKind::Todo(items) => json!({
                 "kind":"todo","todos": items
+            }),
+            DisplayKind::Search { query, provider, items } => json!({
+                "kind":"search","query": query,"provider": provider,"items": items
             }),
             DisplayKind::Image { media_type, data } => json!({
                 "kind":"image","media_type": media_type,"data": data
@@ -187,6 +209,9 @@ pub struct ToolCtx {
     pub anysearch_key: String,
     /// User's preferred search source: "auto" | "deepseek" | "anysearch" | "multi".
     pub search_pref: String,
+    /// 搜索供应商管理页里启用的 provider（顺序即优先级）："anysearch" | "deepseek" | "engines"。
+    /// 空 = 全部可用。
+    pub search_providers: Vec<String>,
     /// Computer-use bridge (CDP); present when the runtime mounts it.
     pub computer: Option<Arc<crate::computer::ComputerBridge>>,
     /// OS 级桌面桥（截屏 + UIA + SendInput；仅 Windows）。
@@ -724,10 +749,10 @@ const GATED_INFO_TOOLS: &[&str] = &[
 /// Process-wide memo for the tool schema list. Keyed by everything the
 /// schemas depend on (search preference, key presence, plugin count).
 fn specs_cache() -> &'static std::sync::Mutex<
-    Option<((String, bool, bool, usize, u64), std::sync::Arc<Vec<crate::provider::ToolSpec>>)>,
+    Option<((String, bool, bool, String, usize, u64), std::sync::Arc<Vec<crate::provider::ToolSpec>>)>,
 > {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<Option<((String, bool, bool, usize, u64), std::sync::Arc<Vec<crate::provider::ToolSpec>>)>>,
+        std::sync::Mutex<Option<((String, bool, bool, String, usize, u64), std::sync::Arc<Vec<crate::provider::ToolSpec>>)>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
@@ -793,6 +818,8 @@ pub struct Registry {
     /// AnySearch API key; empty = `anysearch_search` falls back to anonymous
     /// (IP-rate-limited) calls where the preference exposes it.
     pub anysearch_key: String,
+    /// 搜索供应商管理页里启用的 provider（顺序即优先级），空 = 三家全开。
+    pub search_providers: Vec<String>,
 }
 
 impl Registry {
@@ -805,6 +832,7 @@ impl Registry {
             search_pref: String::new(),
             search_key: String::new(),
             anysearch_key: String::new(),
+            search_providers: Vec::new(),
         }
     }
 
@@ -835,6 +863,20 @@ impl Registry {
         self
     }
 
+    /// 搜索供应商管理页里启用的 provider 列表（顺序即优先级）。
+    pub fn with_search_providers(mut self, kinds: Vec<String>) -> Self {
+        self.search_providers = kinds;
+        self
+    }
+
+    /// 本次可用的 provider（空列表 = 默认三家全开）。
+    fn available_search_providers(&self) -> Vec<String> {
+        if self.search_providers.is_empty() {
+            return vec!["anysearch".into(), "deepseek".into(), "engines".into()];
+        }
+        self.search_providers.clone()
+    }
+
     /// JSON Schema list handed to the model.
     ///
     /// Building the 19 built-in schemas costs ~1ms and this runs once per
@@ -848,6 +890,7 @@ impl Registry {
             self.search_pref.clone(),
             !self.search_key.trim().is_empty(),
             !self.anysearch_key.trim().is_empty(),
+            self.available_search_providers().join(","),
             self.plugin_tools
                 .read()
                 .map(|g| g.len())
@@ -880,7 +923,8 @@ impl Registry {
         let plugin_n = self.plugin_tools.read().map(|g| g.len()).unwrap_or(0);
         let mcp_n = MCP_TOOLS.read().map(|g| g.len()).unwrap_or(0);
         let mcp_gen = mcp_gen();
-        let pref_hash = fnv1a_64(&self.search_pref);
+        let pref_sig = format!("{}|{}", self.search_pref, self.available_search_providers().join(","));
+        let pref_hash = fnv1a_64(&pref_sig);
         format!("\"v{SCHEMA_VERSION}-p{plugin_n}-m{mcp_n}-g{mcp_gen}-{pref_hash:016x}\"")
     }
 
@@ -1028,18 +1072,36 @@ impl Registry {
             },
             ToolSpec {
                 name: "web_search".into(),
-                description: if self.search_pref == "deepseek" {
-                    "Search the web across several engines at once (Bing, Sogou, 360, DuckDuckGo, Baidu). FALLBACK ONLY — the user prefers deepseek_search; use that first and reach for this only when it errors or is unavailable.".into()
-                } else if self.search_pref == "anysearch" {
-                    "Search the web via the AnySearch aggregated API plus engine scraping (Bing, Baidu, 360, DuckDuckGo, Sogou). FALLBACK ONLY — the user prefers anysearch_search; use that first and reach for this only when it errors or is unavailable.".into()
-                } else if self.search_pref == "multi" {
-                    "Search the web across several engines at once (Bing, Sogou, 360, DuckDuckGo, Baidu) and return each platform's results. The user prefers the multi-engine comparison view — use this for web searches.".into()
-                } else {
-                    "Search the web across several engines at once (Bing, Sogou, 360, DuckDuckGo, Baidu) and return each platform's results. Use this whenever you need current or factual information from the internet — prefer it over guessing.".into()
+                description: {
+                    let av = self.available_search_providers();
+                    let list = av.join(", ");
+                    let pref = match self.search_pref.as_str() {
+                        "deepseek" => "deepseek",
+                        "anysearch" => "anysearch",
+                        "multi" => "engines",
+                        _ => if !self.search_key.trim().is_empty() { "deepseek" } else { "anysearch" },
+                    };
+                    format!(
+                        "Search the web. One tool, several providers — pass `provider` to pick one:\n\
+                         - \"anysearch\": AnySearch aggregated API across 22+ verticals (general, finance, code, legal, academic …), structured title/URL/snippet, anonymous OK.\n\
+                         - \"deepseek\": DeepSeek search engine, ranked results with rich summaries; supports site:/-site:/quoted phrases. Requires the DeepSeek API key (configured: {}).\n\
+                         - \"engines\": concurrent scraping of Bing, Baidu, 360, DuckDuckGo and Sogou, one block per engine.\n\
+                         Omit `provider` (or pass \"auto\") to let the user's configured default decide (currently: {pref}). Providers enabled by the user: {list}.\n\
+                         Returns numbered results laid out as source · date / title / URL / snippet. Use this whenever a question needs current or factual information from the internet — prefer it over guessing.",
+                        if self.search_key.trim().is_empty() { "no" } else { "yes" },
+                    )
                 },
                 input_schema: obj(json!({
-                    "query": str_prop("Search keywords"),
-                    "max_bytes": int_prop("Max characters per platform (default 3500)"),
+                    "query": str_prop("Search keywords (1-256 chars). DeepSeek also supports site:, -site:, and quoted phrases"),
+                    "provider": str_prop("Which search provider to use: \"auto\" (default, follow the user's setting), \"anysearch\", \"deepseek\", or \"engines\""),
+                    "count": int_prop("Number of results, 1-10 for anysearch (default 8) / 1-50 for deepseek"),
+                    "need_content": json!({"type":"boolean","description":"Also return page content per result (heavier, default false)"}),
+                    "ori_question": str_prop("DeepSeek only: the user's original question (optional, aids ranking)"),
+                    "tag": str_prop("AnySearch only: optional vertical tag, a {domain}.{sub_domain} pair like \"finance.quote\", \"code.snippet\", \"academic.paper\""),
+                    "zone": str_prop("AnySearch only: \"cn\" or \"intl\""),
+                    "language": str_prop("AnySearch only: language code like \"zh-CN\" or \"en\""),
+                    "params": json!({"type":"object","description":"AnySearch tag-specific capability parameters","additionalProperties": true}),
+                    "max_bytes": int_prop("Engines only: max characters per platform (default 3500)"),
                 }), &["query"]),
             },
             ToolSpec {
@@ -1060,42 +1122,6 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "scope": str_prop("Optional: \"user\" or \"project\". Omit to search both."),
                 }), &["id"]),
             },
-            ToolSpec {
-                name: "deepseek_search".into(),
-                // auto 模式下没配 key 就不把工具递给模型，免得模型空跑一次报错。
-                // 显式偏好 deepseek 但 key 缺失时仍然暴露——错误信息会提示去设置。
-                description: if self.search_pref == "deepseek" {
-                    "Search the web via DeepSeek's in-house search engine (POST /v1/tools/search). Returns ranked results with relevance scores, snippets and model-ready summaries; supports site:/-site:/quoted-phrase operators. The user's PREFERRED search — use this before web_search.".into()
-                } else {
-                    "Search the web via DeepSeek's in-house search engine (POST /v1/tools/search). Returns ranked results with relevance scores, snippets and model-ready summaries; supports site:/-site:/quoted-phrase operators. Higher quality than web_search's engine scraping — prefer it when available.".into()
-                },
-                input_schema: obj(json!({
-                    "query": str_prop("Search keywords, 1-128 chars. Supports site:, -site:, and quoted phrases"),
-                    "count": int_prop("Number of results, 1-50 (default 8)"),
-                    "need_content": json!({"type":"boolean","description":"Also return full page content per result (heavier, default false)"}),
-                    "ori_question": str_prop("The user's original question (optional, aids ranking)"),
-                }), &["query"]),
-            },
-            ToolSpec {
-                name: "anysearch_search".into(),
-                // 显式偏好 anysearch 时不因缺 key 收走工具——匿名可调（按 IP
-                // 限流），调用报错会给配置提示。multi 偏好=纯引擎抓取，不给。
-                description: if self.search_pref == "anysearch" {
-                    "Search the web via the AnySearch aggregated API (POST /v1/search) across 22+ verticals (general, finance, code, legal, academic …). Returns structured titles/URLs/snippets with optional page content. The user's PREFERRED search — use this before web_search.".into()
-                } else {
-                    "Search the web via the AnySearch aggregated API (POST /v1/search) across 22+ verticals (general, finance, code, legal, academic …). Returns structured titles/URLs/snippets with optional page content. Higher quality than web_search's engine scraping — prefer it when available.".into()
-                },
-                input_schema: obj(json!({
-                    "query": str_prop("Search keywords, 1-256 chars"),
-                    "count": int_prop("Number of results, 1-10 (default 8)"),
-                    "tag": str_prop("Optional vertical capability tag, a full {domain}.{sub_domain} pair like \"finance.quote\", \"code.snippet\", \"academic.paper\". Omit for general search"),
-                    "zone": str_prop("Optional region: \"cn\" or \"intl\""),
-                    "language": str_prop("Optional language code like \"zh-CN\" or \"en\""),
-                    "params": json!({"type":"object","description":"Tag-specific capability parameters (e.g. finance.quote takes {\"type\":\"stock\",\"symbol\":\"AAPL\"}). See the tag's capability docs","additionalProperties": true}),
-                    "need_content": json!({"type":"boolean","description":"Also return cleaned page content per result (heavier, default false)"}),
-                }), &["query"]),
-            },
-            // ---- scheduled tasks (reference: DeepSeek Harness `schedule`) ----
             ToolSpec {
                 name: "schedule_create".into(),
                 description: "Create a persistent scheduled task that survives restarts. Two action kinds: deliver a prompt to an agent turn (default), or run a shell command directly without any model call (`command`). Timing kinds: after | at | every | daily | weekly | cron.".into(),
@@ -1619,22 +1645,9 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 },
             });
         }
-        // 用户在设置里挑选的搜索来源决定工具暴露：
-        // - auto：web_search + anysearch_search（AnySearch 匿名可调，不需要 key）
-        // - deepseek：web_search + deepseek_search（key 缺失时调用报配置提示）
-        // - anysearch：web_search + anysearch_search（匿名可调，缺 key 不收走）
-        // - multi：只要 web_search（纯引擎抓取），且 multi_search 按偏好裁剪查询源
-        if self.search_pref != "deepseek" && self.search_key.trim().is_empty() {
-            specs.retain(|s| s.name != "deepseek_search");
-        }
-        if self.search_pref == "deepseek" && self.search_key.trim().is_empty() {
-            specs.retain(|s| s.name != "web_search");
-        }
-        // AnySearch 不再要求 key：匿名调用本来就能用（按 IP 限流）。
-        // 只有用户明确选了「纯多平台」时才把它收走。
-        if self.search_pref == "multi" {
-            specs.retain(|s| s.name != "anysearch_search");
-        }
+        // 搜索已合并为单个 `web_search` 工具（provider 由调用方/用户默认值选择），
+        // 不再按搜索来源裁剪工具列表；provider 的启用/禁用由 Registry 在描述和
+        // 执行时分发处理。
         specs
     }
 
@@ -1703,9 +1716,18 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "settings_set" => self.settings_set(args, ctx).await,
             "web_fetch" => web::fetch(args, ctx).await,
             "read_skill" => self.read_skill(args).await,
-            "web_search" => web::multi_search(args, ctx).await,
-            "deepseek_search" => web::deepseek_search(args, ctx).await,
-            "anysearch_search" => web::anysearch_search(args, ctx).await,
+            "web_search" => web::search(args, ctx).await,
+            // 旧工具名保留兼容（老会话历史 / 模型沿用旧习惯），内部走统一入口。
+            "deepseek_search" => {
+                let mut a2 = args.clone();
+                a2["provider"] = json!("deepseek");
+                web::search(&a2, ctx).await
+            }
+            "anysearch_search" => {
+                let mut a2 = args.clone();
+                a2["provider"] = json!("anysearch");
+                web::search(&a2, ctx).await
+            }
             "browser_snapshot" => crate::computer::snapshot(args, ctx).await,
             "browser_screenshot" => crate::computer::screenshot(args, ctx).await,
             "browser_axtree" => crate::computer::axtree(args, ctx).await,
@@ -4448,6 +4470,7 @@ mod tests {
             runtime: None,
             search_key: String::new(),
             anysearch_key: String::new(),
+            search_providers: Vec::new(),
             search_pref: "auto".into(),
             computer: None,
             desktop: None,

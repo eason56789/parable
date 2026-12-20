@@ -286,6 +286,7 @@ impl AgentRuntime {
         search_key: &str,
         search_pref: &str,
         anysearch_key: &str,
+        search_providers: &[String],
     ) -> ToolCtx {
         ToolCtx {
             workspace: workspace.clone(),
@@ -303,6 +304,7 @@ impl AgentRuntime {
             search_key: search_key.to_string(),
             anysearch_key: anysearch_key.to_string(),
             search_pref: search_pref.to_string(),
+            search_providers: search_providers.to_vec(),
             computer: Some(self.computer.clone()),
             desktop: Some(self.desktop.clone()),
             // ask_user 自动裁决：配置开启时 120s 无应答自动选第一项
@@ -1781,7 +1783,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .and_then(|v| v.get(k))
                 .and_then(|x| x.as_u64())
         };
-        let (model_sel, ctx_limit, search_key, search_pref, anysearch_key, extra_dirs, tcfg, opts) = {
+        let (model_sel, ctx_limit, search_key, search_pref, anysearch_key, search_providers, extra_dirs, tcfg, opts) = {
             let cfg = self.config.read().await;
             let sel = if opts.model_sel.is_empty() {
                 ov_s("model").unwrap_or_else(|| cfg.model.clone())
@@ -1834,6 +1836,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 o.plan_mode = plan;
             }
             (sel, limit, cfg.search_key.clone(), cfg.search_pref.clone(), cfg.anysearch_key.clone(),
+                cfg.enabled_search_providers(),
                 cfg.extra_dirs.iter().map(PathBuf::from).collect(), tcfg, o)
         };
 
@@ -1969,6 +1972,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         let registry = Arc::new(
             Registry::new(workspace.clone())
                 .with_search(&search_pref, &search_key, &anysearch_key)
+                .with_search_providers(search_providers.clone())
                 .with_extra_dirs(extra_dirs),
         );
         // MCP 工具清单刷新（≤8s）：写入共享缓存供 specs() 同步读取；
@@ -2931,7 +2935,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                             }
                         };
                         let reg = Arc::clone(&registry);
-                        let ctx = self.tool_ctx(&workspace, &opts, session_id, turn_id, &id, &search_key, &search_pref, &anysearch_key).await;
+                        let ctx = self.tool_ctx(&workspace, &opts, session_id, turn_id, &id, &search_key, &search_pref, &anysearch_key, &search_providers).await;
                         let cancel_tool = cancel.clone();
                         let t0 = std::time::Instant::now();
                         handles.push((id.clone(), name.clone(), tokio::spawn(async move {
@@ -3019,7 +3023,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         }
                     }
                     let reg = Arc::clone(&registry);
-                    let ctx = self.tool_ctx(&workspace, &opts, session_id, turn_id, &id, &search_key, &search_pref, &anysearch_key).await;
+                    let ctx = self.tool_ctx(&workspace, &opts, session_id, turn_id, &id, &search_key, &search_pref, &anysearch_key, &search_providers).await;
                     let t0 = std::time::Instant::now();
                     let r = tokio::select! {
                         biased;
@@ -4567,7 +4571,7 @@ Environment facts are a snapshot from turn start; re-check anything that may hav
 
 # When to use tools
 - Greetings, small talk, and questions you can answer from general knowledge need NO tools at all. Answer directly. Do not run a command, read a file, or spin up a browser just to show activity.
-- Time-sensitive or factual questions about the outside world: use a search tool (web_search / anysearch_search) — that is the one exception where a light question still gets a tool.
+- Time-sensitive or factual questions about the outside world: use `web_search` (pick a `provider` when the default isn't what you need: anysearch / deepseek / engines) — that is the one exception where a light question still gets a tool.
 - Don't chain extra verification steps onto a question that was already answered. If the user asked a one-line question, a one-line answer is the deliverable; open the file only when the answer actually depends on its contents.
 - Reach for a tool when it materially improves the answer (real file contents, real command output, real search results) — not as ritual.
 

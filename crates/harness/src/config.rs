@@ -304,6 +304,10 @@ pub struct Config {
     /// Steers tool exposure and what `web_search` queries.
     #[serde(default = "default_search_pref")]
     pub search_pref: String,
+    /// 搜索供应商管理页的列表（顺序即优先级）：每项 { kind, name, enabled }。
+    /// kind ∈ anysearch | deepseek | engines；mode 为空时按旧行为三家全开。
+    #[serde(default = "default_search_providers")]
+    pub search_providers: Vec<SearchProviderCfg>,
     /// What Enter does while a turn is running: `queue` (deliver after the
     /// current turn) or `steer` (inject at the next model-step boundary).
     #[serde(default = "default_followup_mode")]
@@ -604,6 +608,43 @@ fn default_bind_addr() -> String {
 fn default_search_pref() -> String {
     "auto".into()
 }
+
+/// 搜索供应商（设置 → 搜索 页里的一张卡片）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SearchProviderCfg {
+    /// "anysearch" | "deepseek" | "engines"
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    /// 是否启用（禁用后 agent 不能选它，auto 档位也会跳过）。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+pub fn default_search_providers() -> Vec<SearchProviderCfg> {
+    vec![
+        SearchProviderCfg { kind: "anysearch".into(), name: "AnySearch".into(), enabled: true },
+        SearchProviderCfg { kind: "deepseek".into(), name: "DeepSeek".into(), enabled: true },
+        SearchProviderCfg { kind: "engines".into(), name: "多引擎抓取".into(), enabled: true },
+    ]
+}
+
+impl Config {
+    /// 启用的搜索供应商 kind，按用户排的顺序（空列表 = 三家全开）。
+    pub fn enabled_search_providers(&self) -> Vec<String> {
+        let list: Vec<String> = self
+            .search_providers
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| p.kind.clone())
+            .collect();
+        if list.is_empty() {
+            vec!["anysearch".into(), "deepseek".into(), "engines".into()]
+        } else {
+            list
+        }
+    }
+}
 fn default_followup_mode() -> String {
     "queue".into()
 }
@@ -733,6 +774,7 @@ impl Default for Config {
             search_key: String::new(),
             anysearch_key: String::new(),
             search_pref: default_search_pref(),
+            search_providers: default_search_providers(),
             followup_mode: default_followup_mode(),
             compaction_enabled: true,
             compaction_pct: default_compaction_pct(),

@@ -257,6 +257,40 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                         cfg.search_pref = s.to_string();
                     }
                 }
+                // 搜索供应商管理页：整表替换（顺序即优先级）。kind 只认三家；
+                // 至少保留一个启用的供应商，否则忽略本次写入。
+                "searchProviders" | "search_providers" => {
+                    if let Some(arr) = val.as_array() {
+                        let mut out: Vec<crate::config::SearchProviderCfg> = Vec::new();
+                        for it in arr {
+                            let kind = it.get("kind").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+                            let kind = match kind.as_str() {
+                                "anysearch" => "anysearch",
+                                "deepseek" => "deepseek",
+                                "engines" | "multi" => "engines",
+                                _ => continue,
+                            };
+                            if out.iter().any(|p| p.kind == kind) {
+                                continue;
+                            }
+                            let name = it.get("name").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                            let name = if name.is_empty() {
+                                match kind {
+                                    "anysearch" => "AnySearch".to_string(),
+                                    "deepseek" => "DeepSeek".to_string(),
+                                    _ => "多引擎抓取".to_string(),
+                                }
+                            } else {
+                                name
+                            };
+                            let enabled = it.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+                            out.push(crate::config::SearchProviderCfg { kind: kind.to_string(), name, enabled });
+                        }
+                        if !out.is_empty() && out.iter().any(|p| p.enabled) {
+                            cfg.search_providers = out;
+                        }
+                    }
+                }
                 "followupMode" | "followup_mode" => {
                     let s = val.as_str().unwrap_or("queue");
                     if matches!(s, "queue" | "steer") {

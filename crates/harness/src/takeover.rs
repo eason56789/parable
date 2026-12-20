@@ -377,6 +377,7 @@ mod tests {
             runtime: None,
             search_key: String::new(),
             anysearch_key: String::new(),
+            search_providers: Vec::new(),
             search_pref: "auto".into(),
             computer: None,
             desktop: None,

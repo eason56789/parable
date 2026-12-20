@@ -3037,6 +3037,54 @@ body.kbopen{height:var(--vvh,100%)}
   .chips{margin-top:10px}
   #chat{padding-top:6px}
 }
+
+/* ---- 搜索结果卡片面板（tool card, display.kind === 'search'） ---- */
+.srlist{display:flex;flex-direction:column;gap:10px;padding:12px;max-height:540px;overflow:auto}
+.srppg .srlist{max-height:none}
+.sritem{background:var(--bubble);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.srhead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2);min-width:0}
+.srfav{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:linear-gradient(140deg,#4aa3ff,#7a5cff);color:#fff;flex:none}
+.srsrc{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srdate{flex:none;opacity:.75}
+.srtitle{font-size:15px;font-weight:700;line-height:1.45;color:var(--fg);text-decoration:none;display:block;word-break:break-word}
+a.srtitle:hover{color:var(--accent);text-decoration:underline}
+.srsnip{font-size:13px;line-height:1.65;color:var(--fg2);white-space:pre-wrap;word-break:break-word}
+.srp-empty{color:var(--fg2);font-size:13px;padding:8px 2px}
+
+/* ---- 设置 → 搜索供应商管理页（RikkaHub 风格卡片列表） ---- */
+.srppg .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.srp-list{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+.srp-card{background:var(--bubble);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;transition:opacity .2s,transform .2s}
+.srp-card.off{opacity:.55}
+.srp-top{display:flex;align-items:center;gap:12px}
+.srp-ico{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#fff;flex:none}
+.srp-ttl{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.srp-ttl b{font-size:15px}
+.srp-chips{display:flex;flex-wrap:wrap;gap:6px}
+.srp-chip{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--fg2)}
+.srp-chip.srp-def{background:var(--accent);border-color:var(--accent);color:#fff}
+.srp-chip.srp-off{color:var(--danger-text);border-color:var(--danger-text)}
+.srp-acts{display:flex;align-items:center;gap:6px;flex:none}
+.srp-ib{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.srp-ib:hover:not(:disabled){background:var(--hov)}
+.srp-ib:disabled{opacity:.35;cursor:default}
+.srp-ib.srp-del:hover:not(:disabled){color:var(--danger-text);border-color:var(--danger-text)}
+.srp-desc{font-size:13px;color:var(--fg2)}
+.srp-cfg{display:flex;flex-direction:column;gap:5px}
+.srp-keyrow{display:flex;align-items:center;gap:8px}
+.srp-kl{font-size:12px;color:var(--fg2);flex:none;min-width:110px}
+.srp-key{flex:1;min-width:0;font-size:13px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg)}
+.srp-kh{font-size:12px;color:var(--fg2);opacity:.85}
+.srp-foot{display:flex;justify-content:flex-end}
+.srp-isdef{font-size:12px;color:var(--accent);font-weight:600}
+.btn.srp-defbtn{padding:5px 12px;font-size:12px}
+.btn.srp-defbtn:disabled{opacity:.4;cursor:default}
+.srp-pick{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding:12px 14px;border:1px dashed var(--line);border-radius:12px}
+.srp-pickbtn{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border-radius:10px;border:1px solid var(--line);background:var(--input);color:var(--fg);cursor:pointer;font-size:13px}
+.srp-pickbtn:hover{background:var(--hov)}
+.srp-pickbtn .srp-ico{width:24px;height:24px;border-radius:7px;font-size:12px}
+.srp-common{display:flex;align-items:center;justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--fg2)}
+.srp-common b{color:var(--fg)}
 </style>
 </head>
 <body>
@@ -3767,6 +3815,15 @@ const L = {
     sp_auto:'自动', sp_deepseek:'DeepSeek', sp_anysearch:'AnySearch', sp_multi:'多平台',
     ask:'AnySearch API Key（可选）', askh:'留空即匿名调用（免密钥，按 IP 限流）；填入后走你的配额，结果更稳定',
     anysearchT:'AnySearch', anysearchD:'免密钥可用 · 每次请求 12 秒超时，多平台并发',
+    srp_title:'搜索供应商', srp_desc:'管理 web_search 可用的搜索来源：优先顺序、启用/禁用、默认供应商与密钥。',
+    srp_banner_t:'统一搜索工具', srp_banner_d:'Agent 只看到一个 web_search 工具，调用时用 provider 自动选择供应商；未指定时走这里的「默认」供应商。',
+    srp_add:'添加供应商', srp_default:'默认', srp_make_default:'设为默认', srp_enabled:'启用', srp_key_set:'已保存（输入新值可替换）', srp_key_clear:'清除', srp_key_ph:'粘贴 API Key…',
+    srp_up:'上移', srp_down:'下移', srp_del:'删除', srp_common:'通用选项', srp_avail:'已启用 {n} / {total} 个供应商', srp_only_one:'至少保留一个启用的供应商',
+    srp_n_engines:'多引擎抓取', srp_all_added:'三家供应商都已添加', srp_cancel:'取消', srp_pick_title:'选择要添加的供应商',
+    srp_d_anysearch:'AnySearch 聚合 API · 22+ 垂直域 · 免密钥可用（按 IP 限流）',
+    srp_d_deepseek:'DeepSeek 搜索 · 排序结果 + 长摘要 · 需要 API Key',
+    srp_d_engines:'多引擎并发抓取 · 必应 / 百度 / 360 / DuckDuckGo / 搜狗',
+    srp_nokey:'无需密钥：直接用抓取引擎并发查询。',
     ab_app:'关于 Parable', ab_apph:'版本信息与项目主页',
     ab_srv:'本地服务', ab_srvh:'在浏览器中打开当前界面，或停止这个本地服务',
     ab_upd:'更新', ab_updh:'检查 GitHub 上是否有更新版本',
@@ -4204,6 +4261,15 @@ const L = {
     sp_auto:'Auto', sp_deepseek:'DeepSeek', sp_anysearch:'AnySearch', sp_multi:'Multi-engine',
     ask:'AnySearch API key (optional)', askh:'Leave empty to call anonymously (no key, IP-rate-limited); a key uses your own quota and is more stable',
     anysearchT:'AnySearch', anysearchD:'Works without a key · 12s timeout per platform, all platforms in parallel',
+    srp_title:'Search providers', srp_desc:'Manage the sources behind web_search: priority order, enable/disable, default provider and keys.',
+    srp_banner_t:'One search tool', srp_banner_d:'The agent sees a single web_search tool and picks a provider by itself; when omitted it uses the default set here.',
+    srp_add:'Add provider', srp_default:'Default', srp_make_default:'Set as default', srp_enabled:'Enabled', srp_key_set:'Saved (type a new value to replace)', srp_key_clear:'Clear', srp_key_ph:'Paste API key…',
+    srp_up:'Move up', srp_down:'Move down', srp_del:'Remove', srp_common:'Common options', srp_avail:'{n} of {total} providers enabled', srp_only_one:'Keep at least one provider enabled',
+    srp_n_engines:'Multi-engine', srp_all_added:'All three providers are added', srp_cancel:'Cancel', srp_pick_title:'Pick a provider to add',
+    srp_d_anysearch:'AnySearch aggregated API · 22+ verticals · works without a key (IP rate-limited)',
+    srp_d_deepseek:'DeepSeek search · ranked results with rich summaries · needs an API key',
+    srp_d_engines:'Concurrent scraping of Bing / Baidu / 360 / DuckDuckGo / Sogou',
+    srp_nokey:'No key needed — engines are scraped concurrently.',
     ab_app:'About Parable', ab_apph:'Version information and project links',
     ab_srv:'Local service', ab_srvh:'Open this UI in your browser, or stop the local service',
     ab_upd:'Updates', ab_updh:'Check GitHub for a newer release',
@@ -4462,6 +4528,7 @@ const DEF = {
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
+  searchProviders:[{kind:'anysearch',name:'AnySearch',enabled:true},{kind:'deepseek',name:'DeepSeek',enabled:true},{kind:'engines',name:'多引擎抓取',enabled:true}],
   // 精装修新增：Agent 行为 / 通知 / 会话管理 / 代码块 / 网络与隐私 / 输入
   compactionEnabled:true, compactionPct:85, maxSteps:100, askAutoResolve:false, keepAwake:false, ctxWarnPct:80,
   notify:true, notifySound:false, autoArchiveDays:0,
@@ -4743,7 +4810,7 @@ function settingsPatch() {
         sf: S.sf, anim: S.anim, animOff: S.animOff, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
         bgColor: S.bgColor,
-        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, followupMode: S.followupMode,
+        prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, searchProviders: S.searchProviders, followupMode: S.followupMode,
         compactionEnabled: S.compactionEnabled, compactionPct: S.compactionPct, maxSteps: S.maxSteps,
         askAutoResolve: S.askAutoResolve, keepAwake: S.keepAwake, ctxWarnPct: S.ctxWarnPct,
         notify: S.notify, notifySound: S.notifySound, autoArchiveDays: S.autoArchiveDays,
@@ -9096,6 +9163,37 @@ function fillToolCard(e, display, ok, title, animate) {
       ' ' + esc(x.content) + '</div>'
     ).join('');
     body.append(d);
+  } else if (display.kind === 'search') {
+    // 统一搜索工具的结构化结果：每条 = [来源图标] 来源 · 日期 / 粗体标题 / 灰色摘要，
+    // 纵向单列卡片（参考用户给的「搜索结果」面板样式）。
+    const items = display.items || [];
+    const prov = { anysearch: 'AnySearch', deepseek: 'DeepSeek', engines: (S.lang === 'zh' ? '多引擎' : 'Engines') }[display.provider] || '';
+    diff.textContent = (prov ? prov + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
+    const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (err) { return ''; } };
+    const safeHttp = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+    const wrap = document.createElement('div');
+    wrap.className = 'srlist';
+    if (!items.length) {
+      wrap.innerHTML = '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
+    } else {
+      wrap.innerHTML = items.map(it => {
+        const u = safeHttp(it.url);
+        const src = String(it.source || hostOf(it.url) || prov || 'web');
+        const date = String(it.date || '');
+        const initial = (src.trim().slice(0, 1) || 'W').toUpperCase();
+        const title = String(it.title || it.url || '');
+        return '<div class="sritem">' +
+          '<div class="srhead"><span class="srfav">' + esc(initial) + '</span>' +
+            '<span class="srsrc">' + esc(src) + '</span>' +
+            (date ? '<span class="srdate">' + esc(date) + '</span>' : '') +
+          '</div>' +
+          (u ? '<a class="srtitle" href="' + esc(u) + '">' + esc(title) + '</a>'
+             : '<div class="srtitle">' + esc(title) + '</div>') +
+          (it.snippet ? '<div class="srsnip">' + esc(String(it.snippet)) + '</div>' : '') +
+        '</div>';
+      }).join('');
+    }
+    body.append(wrap);
   } else {
     const d = document.createElement('div');
     d.className = 'df';
@@ -16256,6 +16354,177 @@ function renderMcpPage(host) {
   mcpLoad();
 }
 
+/* ==================================================================
+   搜索供应商管理页（参考 RikkaHub 的「搜索服务」卡片列表）
+   ------------------------------------------------------------------
+   三家供应商（anysearch / deepseek / engines）共用同一个 web_search 工具，
+   这里管理：优先级顺序、启用开关、默认供应商、各自密钥。列表结构与顺序
+   存进 S.searchProviders（随 settingsPatch 落到 config.toml 的
+   search_providers），默认供应商仍用 S.spref 表达（anysearch / deepseek /
+   multi=engines）。
+   ================================================================== */
+const SRP_KINDS = ['anysearch', 'deepseek', 'engines'];
+let SRP_PICK = false;
+function srpName(kind) {
+  if (kind === 'anysearch') return 'AnySearch';
+  if (kind === 'deepseek') return 'DeepSeek';
+  if (kind === 'engines') return t('srp_n_engines');
+  return kind;
+}
+function srpDefaultKind() {
+  return ({ anysearch: 'anysearch', deepseek: 'deepseek', multi: 'engines' })[S.spref] || '';
+}
+function srpIco(kind) {
+  const g = kind === 'anysearch' ? 'linear-gradient(140deg,#2f7bff,#6d5cff)'
+    : kind === 'deepseek' ? 'linear-gradient(140deg,#4d6bfe,#2aa7ff)'
+    : 'linear-gradient(140deg,#ff8a3d,#ff5c5c)';
+  return '<span class="srp-ico" style="background:' + g + '">' + esc(srpName(kind).slice(0, 1).toUpperCase()) + '</span>';
+}
+function renderSearchPage(host) {
+  const z = S.lang === 'zh';
+  let list = Array.isArray(S.searchProviders) && S.searchProviders.length ? S.searchProviders : DEF.searchProviders;
+  // 只保留已知 kind；补齐缺省字段
+  list = list.filter(p => p && SRP_KINDS.includes(p.kind))
+    .map(p => ({ kind: p.kind, name: p.name || srpName(p.kind), enabled: p.enabled !== false }));
+  S.searchProviders = list;
+  const def = srpDefaultKind();
+  const enabledN = list.filter(p => p.enabled).length;
+  const firstEnabled = list.findIndex(p => p.enabled);
+  const missing = SRP_KINDS.filter(k => !list.some(p => p.kind === k));
+
+  const card = (p, idx) => {
+    const isDef = def ? p.kind === def : idx === firstEnabled;
+    const keyField = p.kind === 'anysearch' ? 'anysearchKey' : p.kind === 'deepseek' ? 'searchKey' : '';
+    let cfg = '';
+    if (keyField) {
+      const has = !!String(S[keyField] || '').trim();
+      cfg = '<div class="srp-keyrow"><span class="srp-kl">' + esc(t(keyField === 'anysearchKey' ? 'ask' : 'dsk')) + '</span>' +
+        '<input class="tx srp-key" type="password" data-srp-key="' + keyField + '" placeholder="' +
+          esc(has ? t('srp_key_set') : t('srp_key_ph')) + '" value="' + esc(S[keyField] || '') + '" autocomplete="off" spellcheck="false">' +
+        (has ? '<button class="btn ghost" data-srp-clear="' + keyField + '">' + esc(t('srp_key_clear')) + '</button>' : '') +
+        '</div>' +
+        (p.kind === 'anysearch' ? '<div class="srp-kh">' + esc(t('askh')) + '</div>' : '');
+    } else {
+      cfg = '<div class="srp-kh">' + esc(t('srp_nokey')) + '</div>';
+    }
+    return '<div class="srp-card' + (p.enabled ? '' : ' off') + '" data-srp-kind="' + p.kind + '">' +
+      '<div class="srp-top">' +
+        srpIco(p.kind) +
+        '<div class="srp-ttl"><b>' + esc(srpName(p.kind)) + '</b>' +
+          '<span class="srp-chips"><span class="srp-chip">provider: ' + p.kind + '</span>' +
+          (isDef ? '<span class="srp-chip srp-def">' + esc(t('srp_default')) + '</span>' : '') +
+          (p.enabled ? '' : '<span class="srp-chip srp-off">' + esc(t('srp_enabled')) + ' ✕</span>') + '</span></div>' +
+        '<div class="srp-acts">' +
+          '<button class="srp-ib" data-srp-up="' + idx + '" title="' + esc(t('srp_up')) + '"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button class="srp-ib" data-srp-down="' + idx + '" title="' + esc(t('srp_down')) + '"' + (idx === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button class="tg' + (p.enabled ? ' on' : '') + '" data-srp-tg="' + idx + '" title="' + esc(t('srp_enabled')) + '" aria-label="' + esc(t('srp_enabled')) + '"></button>' +
+          '<button class="srp-ib srp-del" data-srp-del="' + idx + '" title="' + esc(t('srp_del')) + '"' + (list.length <= 1 ? ' disabled' : '') + '>' + ic('trash') + '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="srp-desc">' + esc(t('srp_d_' + p.kind)) + '</div>' +
+      '<div class="srp-cfg">' + cfg + '</div>' +
+      '<div class="srp-foot">' +
+        (isDef
+          ? '<span class="srp-isdef">✓ ' + esc(t('srp_default')) + '</span>'
+          : '<button class="btn srp-defbtn" data-srp-def="' + p.kind + '"' + (p.enabled ? '' : ' disabled') + '>' + esc(t('srp_make_default')) + '</button>') +
+      '</div>' +
+    '</div>';
+  };
+
+  const picker = SRP_PICK ? ('<div class="srp-pick"><b>' + esc(t('srp_pick_title')) + '</b>' +
+    (missing.length ? missing.map(k =>
+      '<button class="srp-pickbtn" data-srp-addkind="' + k + '">' + srpIco(k) + '<span>' + esc(srpName(k)) + '</span></button>'
+    ).join('') : '<span class="srp-kh">' + esc(t('srp_all_added')) + '</span>') +
+    '<button class="btn ghost" data-srp-pick-cancel="1">' + esc(t('srp_cancel')) + '</button></div>') : '';
+
+  host.innerHTML = '<div class="srppg" style="' + SP_PAD + '">' +
+    spHead(t('srp_title'), t('srp_desc'),
+      '<button class="mp-add" data-srp-add="1"' + (missing.length ? '' : ' disabled') + '>' + ic('plus') + '<span>' + esc(t('srp_add')) + '</span></button>') +
+    '<div class="mcp-ban">' + ic('wand') + '<div><b>' + esc(t('srp_banner_t')) + '</b><span>' + esc(t('srp_banner_d')) + '</span></div></div>' +
+    picker +
+    '<div class="srp-list">' + list.map(card).join('') + '</div>' +
+    '<div class="srp-common"><b>' + esc(t('srp_common')) + '</b><span>' + esc(t('srp_avail').replace('{n}', enabledN).replace('{total}', list.length)) + '</span></div>' +
+  '</div>';
+
+  const redraw = () => { apply(); renderSearchPage(host); };
+
+  host.onclick = e => {
+    if (!host.querySelector('.srppg')) return;
+    const g = k => e.target.closest('[' + k + ']');
+    const ib = e.target.closest('.srp-ib, .srp-defbtn, .mp-add');
+    if (ib && ib.disabled) return;
+
+    if (g('data-srp-add')) { SRP_PICK = !SRP_PICK; renderSearchPage(host); return; }
+    if (g('data-srp-pick-cancel')) { SRP_PICK = false; renderSearchPage(host); return; }
+    const ak = g('data-srp-addkind');
+    if (ak) {
+      const kind = ak.dataset.srpAddkind;
+      if (SRP_KINDS.includes(kind) && !list.some(p => p.kind === kind)) {
+        list.push({ kind, name: srpName(kind), enabled: true });
+        SRP_PICK = false;
+        redraw();
+      }
+      return;
+    }
+    const up = g('data-srp-up');
+    if (up) {
+      const i = +up.dataset.srpUp;
+      if (i > 0) { const t0 = list[i - 1]; list[i - 1] = list[i]; list[i] = t0; redraw(); }
+      return;
+    }
+    const dn = g('data-srp-down');
+    if (dn) {
+      const i = +dn.dataset.srpDown;
+      if (i < list.length - 1) { const t0 = list[i + 1]; list[i + 1] = list[i]; list[i] = t0; redraw(); }
+      return;
+    }
+    const tg = g('data-srp-tg');
+    if (tg) {
+      const i = +tg.dataset.srpTg;
+      const p = list[i];
+      if (!p) return;
+      if (p.enabled && list.filter(x => x.enabled).length <= 1) { toast(t('srp_only_one')); return; }
+      p.enabled = !p.enabled;
+      // 禁用的是当前默认供应商：默认位回到「自动」（第一个启用的）
+      if (!p.enabled && srpDefaultKind() === p.kind) S.spref = 'auto';
+      redraw();
+      return;
+    }
+    const dl = g('data-srp-del');
+    if (dl) {
+      const i = +dl.dataset.srpDel;
+      if (list.length <= 1 || !list[i]) return;
+      const kind = list[i].kind;
+      const restEnabled = list.filter((x, j) => j !== i && x.enabled).length;
+      if (!restEnabled) { toast(t('srp_only_one')); return; }
+      list.splice(i, 1);
+      if (srpDefaultKind() === kind) S.spref = 'auto';
+      SRP_PICK = false;
+      redraw();
+      return;
+    }
+    const df = g('data-srp-def');
+    if (df) {
+      const kind = df.dataset.srpDef;
+      S.spref = kind === 'engines' ? 'multi' : kind;
+      redraw();
+      return;
+    }
+    const cl = g('data-srp-clear');
+    if (cl) {
+      const f = cl.dataset.srpClear;
+      if (f === 'searchKey' || f === 'anysearchKey') { S[f] = ''; redraw(); }
+      return;
+    }
+  };
+  host.oninput = e => {
+    const f = e.target && e.target.dataset && e.target.dataset.srpKey;
+    if (!f) return;
+    S[f] = e.target.value;
+    apply();
+  };
+}
+
 function panel() {
   if (pvs) pvs.stop = true;
   const p = $('#sp');
@@ -16276,6 +16545,8 @@ function panel() {
   // 通用 SC 行渲染表达不了。
   if (tab === 'sp') { $('#card').classList.add('wide'); renderPromptPage(p); return; }
   if (tab === 'inj') { renderInjPage(p); return; }
+  // 搜索供应商管理页自绘：卡片列表（排序 / 增删 / 启用 / 默认 / 密钥）。
+  if (tab === 's') { $('#card').classList.add('wide'); renderSearchPage(p); return; }
   // 右侧：大标题 + 说明，然后是设置项
   const z = S.lang === 'zh';
   const HD = {
@@ -23212,6 +23483,7 @@ async function boot() {
       searchKey: c.search_key ?? S.searchKey,
       anysearchKey: c.anysearch_key ?? S.anysearchKey,
       spref: c.search_pref ?? S.spref,
+      searchProviders: (Array.isArray(c.search_providers) && c.search_providers.length) ? c.search_providers : S.searchProviders,
       followupMode: c.followup_mode ?? S.followupMode,
       model: c.model ?? local.model ?? S.model,
       perm: c.permission_mode ?? S.perm,
@@ -23251,8 +23523,8 @@ async function boot() {
   // S.side=true 时仍然生效。
   if (mqNarrow.matches || !S.side) document.body.classList.add('sc');
 
-  // 历史配置里的 anysearch 已不可用（那个接口返回的是裁判文书，不是网络搜索），迁到 multi
-  if (S.spref === 'anysearch') { S.spref = 'multi'; apply(); }
+  // （旧版把 anysearch 偏好强制迁成 multi 的逻辑已移除：AnySearch 现在是统一搜索
+  //  工具的一等供应商，设置页里也可以重新选它当默认。）
   if (S.followupMode !== 'queue' && S.followupMode !== 'steer') S.followupMode = 'queue';
 
   apply(false);
