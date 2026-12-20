@@ -3085,6 +3085,33 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .srp-pickbtn .srp-ico{width:24px;height:24px;border-radius:7px;font-size:12px}
 .srp-common{display:flex;align-items:center;justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--fg2)}
 .srp-common b{color:var(--fg)}
+
+/* ---- 交付文件卡片（present 工具，display.kind === 'presented'，参照 DSH 交付文件卡片） ---- */
+.pfgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;min-width:0}
+.pfgrid.pf-single{grid-template-columns:minmax(0,1fr)}
+.pf-more{display:flex;justify-content:center;padding:0 12px 10px}
+.pf-more button{display:inline-flex;align-items:center;gap:4px;padding:2px 12px;border:0;border-radius:8px;background:transparent;color:var(--fg2);cursor:pointer;font-size:12px;line-height:18px}
+.pf-more button:hover{background:var(--hov);color:var(--fg)}
+.pf-more button svg{width:13px;height:13px;transition:transform .15s}
+.pf-more button.pf-open svg{transform:rotate(180deg)}
+.pfcard{position:relative;display:flex;align-items:center;gap:10px;min-width:0;height:60px;padding:8px 10px;border:1px solid var(--line);border-radius:14px;background:var(--bubble);color:var(--fg);transition:background-color .12s ease}
+.pfcard:hover{background:var(--hov)}
+.pfcard .atic{width:40px;height:40px;border-radius:10px;background:var(--c,#7c87a8);display:grid;place-items:center;flex:none}
+.pfcard .atic svg{width:20px;height:20px;stroke:#fff;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.pf-hit{position:absolute;inset:0;z-index:1;width:100%;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}
+.pf-hit:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent)}
+.pf-body{position:relative;z-index:2;flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;pointer-events:none}
+.pf-det{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pf-name{font-size:13px;font-weight:600;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+.pf-sub{font-size:11px;line-height:16px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-sub .pf-hint{display:none}
+.pfcard:hover .pf-sub:not(.pf-busy) .pf-txt{display:none}
+.pfcard:hover .pf-sub:not(.pf-busy) .pf-hint{display:inline}
+.pf-acts{display:inline-flex;align-items:center;gap:4px;flex:none;pointer-events:auto}
+.pf-act{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.pf-act:hover{background:var(--hov)}
+.pf-act svg{width:15px;height:15px}
+@media (max-width:640px){.pfgrid{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -3636,6 +3663,9 @@ const L = {
     copy:'复制', copied:'已复制', save:'保存', saved:'已保存', rd:'已读取', rdn:'{n} 行', ed:'已编辑',
     tnav_jump:'跳到第 {n} 轮', tnav_run:'正在工作中…', tnav_empty:'（本轮还没有正文）', tnav_noq:'（只有附件）',
     fetched:'已获取', searched:'已搜索',
+    pf_title:'交付文件', pf_delivering:'正在交付', pf_delivered:'已交付', pf_failed:'交付失败',
+    pf_files:'{n} 个文件', pf_preview:'在侧边栏预览', pf_open:'用默认应用打开', pf_reveal:'在文件夹中显示',
+    pf_open_hint:'用默认应用打开', pf_all:'全部 {n} 个文件', pf_collapse:'收起', pf_file:'文件',
     dnd:'已拒绝，未修改文件', wt:'等待权限…', wp:'Parable 想要执行这个操作',
     fail:'失败',
     a1:'允许一次', aa:'始终允许', dy:'拒绝',
@@ -4081,6 +4111,9 @@ const L = {
     copy:'Copy', copied:'Copied', save:'Save', saved:'Saved', rd:'Read', rdn:'{n} lines', ed:'Edited',
     tnav_jump:'Jump to turn {n}', tnav_run:'Working…', tnav_empty:'(no reply text yet)', tnav_noq:'(attachments only)',
     fetched:'Fetched', searched:'Searched',
+    pf_title:'Present files', pf_delivering:'Delivering', pf_delivered:'Delivered', pf_failed:'Delivery failed',
+    pf_files:'{n} files', pf_preview:'Preview in sidebar', pf_open:'Open with default app', pf_reveal:'Show in folder',
+    pf_open_hint:'Open with default app', pf_all:'All {n} files', pf_collapse:'Collapse', pf_file:'File',
     dnd:'Denied, file unchanged', wt:'Waiting for permission…', wp:'Parable wants to run this',
     fail:'failed',
     a1:'Allow once', aa:'Always allow', dy:'Deny',
@@ -5931,7 +5964,7 @@ const AG_COLORS = [
   ['purple', '#885CF5'], ['orange', '#ED712E'], ['pink', '#EB4699'], ['cyan', '#54B9A6']
 ];
 const AG_TOOLS = ['read_file', 'write_file', 'edit_file', 'list_dir', 'glob', 'grep', 'bash',
-  'web_search', 'web_fetch', 'todo_write', 'read_skill', 'ask_user', 'spawn_agent'];
+  'web_search', 'web_fetch', 'todo_write', 'read_skill', 'ask_user', 'spawn_agent', 'present'];
 const agColor = k => (AG_COLORS.find(c => c[0] === k) || AG_COLORS[1])[1];
 /* ZCode 瓦片脸：rx=7 圆角机身 + 两只药丸眼（idle 表情的静态版）。
    子代理的头像就是它——智能体库行、启动弹窗、颜色选择器共用这一张脸。 */
@@ -8589,7 +8622,7 @@ function attachChangeBar(a0, sid, gen0, turnId) {
 const TOOL_ICON = {
   read_file:'file', write_file:'edit', edit_file:'edit', list_dir:'folder',
   glob:'search', grep:'search', bash:'terminal', todo_write:'plan',
-  ask_user:'ask', web_fetch:'globe', web_search:'search',
+  ask_user:'ask', web_fetch:'globe', web_search:'search', present:'file',
   browser_screenshot:'globe', browser_axtree:'search', browser_click:'globe',
   browser_type:'edit', browser_key:'terminal', browser_scroll:'globe',
   browser_navigate:'globe',
@@ -8673,7 +8706,7 @@ async function putInBackground(card) {
 function showArgsBody(e, mode) {
   const toolName = e.dataset.tool || '';
   const raw = e.dataset.args;
-  if (!raw || toolName.startsWith('doc_') || e.querySelector('.rawargs, .ecmd')) return;
+  if (!raw || toolName.startsWith('doc_') || toolName === 'present' || e.querySelector('.rawargs, .ecmd')) return;
   // bash/shell：命令本体行（ZCode 同款「详情读原始 input」），不走 JSON 噪音。
   // mode 决定动效档位：live=打字+走光 / ghost=切回重放 / static=落库重建。
   if (toolName === 'bash' || toolName === 'shell') {
@@ -8925,6 +8958,25 @@ function hideRetryLine() {
   if (curRetryEl) { curRetryEl.remove(); curRetryEl = null; }
 }
 
+/* ---------------- 交付文件卡片（present 工具，参照 DSH 交付文件卡片） ----------------
+   布局对齐 DSH：2 列网格（单文件 1 列，窄屏 1 列），每个卡片 = 40px 文件类型色块 +
+   文件名 + 说明（缺省回退为大写扩展名）；悬停时说明换成「在侧边栏预览」。
+   点击卡片 = 在右侧文件面板预览；二进制/文档类预览不出内容，改为交给系统默认
+   应用打开。右侧两个小按钮分别 = 用默认应用打开、在文件夹中显示。
+   超过 4 个先只画前 4 个，底部「全部 N 个文件」展开 / 收起。 */
+const PF_MAX = 4;
+const PF_BINARY_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'exe', 'dll', 'bin', 'iso', 'mp3', 'mp4', 'wav', 'flac', 'avi', 'mkv', 'mov', 'webm', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'ttf', 'otf', 'woff', 'woff2', 'db', 'sqlite', 'class', 'pyc', 'so', 'dylib']);
+function pfExt(name) {
+  const s = String(name || '').toLowerCase();
+  return s.includes('.') ? s.split('.').pop() : '';
+}
+function pfCanPreview(name) { return !PF_BINARY_EXTS.has(pfExt(name)); }
+async function pfOpenNative(abs) {
+  if (!abs) return;
+  try { await api('/files/open', { method: 'POST', body: { path: abs } }); }
+  catch (e) { toast(e.message); }
+}
+
 function fillToolCard(e, display, ok, title, animate) {
   if (!e) return;
   stopCmdAnim(e); // 结果到达：命令打字动画还在跑的话立即收掉
@@ -8986,7 +9038,7 @@ function fillToolCard(e, display, ok, title, animate) {
   // bash 的命令本体由下面的 `$ 命令` 行承担（ZCode 同款），这里绝不能
   // 再贴一遍 `bash({...})` 的 JSON —— 那正是「调用记录里一坨参数」的来源。
   const argsLoud = display.kind !== 'shell' && display.kind !== 'diff' &&
-    toolName !== 'bash' && toolName !== 'shell' &&
+    toolName !== 'bash' && toolName !== 'shell' && toolName !== 'present' &&
     !toolName.startsWith('doc_') && e.dataset.args;
   if (argsLoud) {
     let pretty = e.dataset.args;
@@ -8998,8 +9050,9 @@ function fillToolCard(e, display, ok, title, animate) {
     body.append(raw);
   }
 
-  // 工具输出里的 emoji 也去掉（只影响显示）
-  display = stripEmojiDeep(display);
+  // 工具输出里的 emoji 也去掉（只影响显示）；交付文件卡片的 path/name 是真实
+  // 文件路径的一部分，剥掉 emoji 会让预览/打开指向不存在的文件，跳过。
+  if (display.kind !== 'presented') display = stripEmojiDeep(display);
 
   if (display.kind === 'read') {
     diff.textContent = t('rdn').replace('{n}', display.total || 0);
@@ -9194,6 +9247,67 @@ function fillToolCard(e, display, ok, title, animate) {
       }).join('');
     }
     body.append(wrap);
+  } else if (display.kind === 'presented') {
+    // present 工具的交付文件：文件卡片网格（布局与交互对齐 DSH 交付文件卡片）。
+    const files = Array.isArray(display.files) ? display.files : [];
+    diff.textContent = t('pf_files').replace('{n}', String(files.length));
+    const wrap = document.createElement('div');
+    wrap.className = 'pfwrap';
+    const paint = () => {
+      const expanded = !!e._pfAll;
+      const shown = files.length > PF_MAX && !expanded ? files.slice(0, PF_MAX) : files;
+      wrap.innerHTML = '';
+      const grid = document.createElement('div');
+      grid.className = 'pfgrid' + (files.length === 1 ? ' pf-single' : '');
+      shown.forEach(f => {
+        const rel = String(f.rel || f.name || '');
+        const abs = r2AbsPath(String(f.path || rel));
+        const name = String(f.name || rel.slice(rel.lastIndexOf('/') + 1) || rel);
+        const canPrev = pfCanPreview(name);
+        const ext = pfExt(name).toUpperCase();
+        const sub = String(f.description || '').trim() || ext || t('pf_file');
+        const hint = canPrev ? t('pf_preview') : t('pf_open_hint');
+        const card = document.createElement('div');
+        card.className = 'pfcard';
+        card.innerHTML =
+          '<button type="button" class="pf-hit" title="' + esc(abs) + '" aria-label="' + esc(hint + ' ' + name) + '"></button>' +
+          attIcon(name) +
+          '<div class="pf-body"><div class="pf-det">' +
+            '<div class="pf-name">' + esc(name) + '</div>' +
+            '<div class="pf-sub"><span class="pf-txt">' + esc(sub) + '</span>' +
+              '<span class="pf-hint">' + esc(hint) + '</span></div>' +
+          '</div>' +
+          '<div class="pf-acts">' +
+            '<button type="button" class="pf-act" data-act="open" title="' + esc(t('pf_open')) + '">' + ic('ext') + '</button>' +
+            '<button type="button" class="pf-act" data-act="reveal" title="' + esc(t('pf_reveal')) + '">' + ic('folder') + '</button>' +
+          '</div></div>';
+        const hit = card.querySelector('.pf-hit');
+        hit.onclick = () => {
+          if (canPrev && rel) { try { openInFilesPane(rel); return; } catch (err) { /* 回退到默认应用 */ } }
+          pfOpenNative(abs);
+        };
+        card.querySelector('[data-act="open"]').onclick = ev => { ev.stopPropagation(); pfOpenNative(abs); };
+        card.querySelector('[data-act="reveal"]').onclick = ev => { ev.stopPropagation(); revealFile(abs); };
+        grid.append(card);
+      });
+      wrap.append(grid);
+      if (files.length > PF_MAX) {
+        const more = document.createElement('div');
+        more.className = 'pf-more';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', String(expanded));
+        btn.classList.toggle('pf-open', expanded);
+        btn.innerHTML = '<span>' + esc(expanded ? t('pf_collapse') : t('pf_all').replace('{n}', String(files.length))) + '</span>' + ic('chev');
+        btn.onclick = () => { e._pfAll = !expanded; paint(); };
+        more.append(btn);
+        wrap.append(more);
+      }
+    };
+    paint();
+    body.append(wrap);
+    // 交付卡片直接展示：不需要用户再点开折叠行才能看到交付了什么。
+    e.classList.remove('collapsed');
   } else {
     const d = document.createElement('div');
     d.className = 'df';
@@ -14227,6 +14341,7 @@ function toolDesc(name, args) {
   if (name === 'web_fetch') return '打开网页链接';
   if (name === 'todo_write') return '更新任务清单';
   if (name === 'ask_user') return '询问用户问题';
+  if (name === 'present') return t('pf_title');
   if (name === 'spawn_agent') return '派发子智能体';
   if (name === 'agent_wait') return '等待子智能体';
   if (name === 'agent_list') return '查看智能体列表';
@@ -14261,6 +14376,12 @@ function toolTitle(name, args) {
 
 function runLabel(state, tool) {
   const zh = S.lang === 'zh';
+  if (tool === 'present') {
+    if (state === 'run') return zh ? '正在交付' : 'Delivering';
+    if (state === 'err') return zh ? '交付失败' : 'Delivery failed';
+    if (state === 'stop') return zh ? '已中断' : 'Stopped';
+    return zh ? '已交付' : 'Delivered';
+  }
   const cmd = tool === 'bash' || tool === 'shell';
   if (state === 'run') return zh ? (cmd ? '正在运行命令' : '正在运行') : 'Running';
   if (state === 'err') return zh ? (cmd ? '命令失败' : '运行失败') : 'Failed';

@@ -485,6 +485,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/pending", get(pending_permissions))
         .route("/attachments", post(upload_attachment))
         .route("/files/reveal", post(reveal_file))
+        .route("/files/open", post(open_file))
         // 设置 → 关于：用系统浏览器打开本机页面 / 停止服务进程
         .route("/service/open", post(service_open))
         .route("/open-external", post(open_external))

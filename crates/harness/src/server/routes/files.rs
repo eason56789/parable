@@ -53,6 +53,29 @@ pub(crate) struct RevealReq {
     path: String,
 }
 
+/// C-18：只允许定位/打开工作区（含历史会话用过的工作区）或 ~/.parable/uploads
+/// 下的文件，避免借资源管理器或系统默认应用暴露/启动本机任意路径的文件。
+async fn within_allowed_roots(state: &SharedState, p: &std::path::Path) -> bool {
+    let uploads = crate::config::Config::uploads_dir();
+    let mut allowed_roots: Vec<std::path::PathBuf> = vec![uploads];
+    for s in state.store.list("").await {
+        if !s.workspace.is_empty() {
+            allowed_roots.push(std::path::PathBuf::from(s.workspace));
+        }
+    }
+    // 当前配置的工作区即使还没开过任何会话，也要允许：文件树右键
+    // 「在文件夹中显示」在首会话之前就可用，否则会以「不在工作区」被拒。
+    {
+        let cfg = state.config.read().await;
+        if !cfg.workspace.is_empty() {
+            allowed_roots.push(std::path::PathBuf::from(&cfg.workspace));
+        }
+    }
+    allowed_roots
+        .iter()
+        .any(|root| crate::permission::inside_workspace(root, p))
+}
+
 pub(crate) async fn reveal_file(
     State(state): State<SharedState>,
     Json(r): Json<RevealReq>,
@@ -64,27 +87,7 @@ pub(crate) async fn reveal_file(
     if !p.exists() {
         return bad_request("file not found");
     }
-    // C-18：只允许定位工作区或 ~/.parable/uploads 下的文件，避免借资源管理器
-    // 暴露本机任意路径的文件名/位置。
-    let uploads = crate::config::Config::uploads_dir();
-    let mut allowed_roots: Vec<std::path::PathBuf> = vec![uploads];
-    for s in state.store.list("").await {
-        if !s.workspace.is_empty() {
-            allowed_roots.push(std::path::PathBuf::from(s.workspace));
-        }
-    }
-    // 当前配置的工作区即使还没开过任何会话，也要允许定位：文件树右键
-    // 「在文件夹中显示」在首会话之前就可用，否则会以「不在工作区」被拒。
-    {
-        let cfg = state.config.read().await;
-        if !cfg.workspace.is_empty() {
-            allowed_roots.push(std::path::PathBuf::from(&cfg.workspace));
-        }
-    }
-    let within = allowed_roots
-        .iter()
-        .any(|root| crate::permission::inside_workspace(root, &p));
-    if !within {
+    if !within_allowed_roots(&state, &p).await {
         return bad_request("路径不在工作区或上传目录内，已拒绝定位");
     }
     #[cfg(windows)]
@@ -100,6 +103,52 @@ pub(crate) async fn reveal_file(
     let spawned = std::process::Command::new("xdg-open")
         .arg(p.parent().unwrap_or(std::path::Path::new("/")))
         .spawn();
+    match spawned {
+        Ok(_) => Json(json!({"ok": true})).into_response(),
+        Err(e) => server_error(crate::error::HarnessError::Io(e)),
+    }
+}
+
+/// 「用默认应用打开」等价于执行这些后缀的文件：这个入口不替用户按运行键，
+/// 要跑请从资源管理器里自己打开。
+const OPEN_BLOCKED_EXTS: &[&str] = &[
+    "exe", "bat", "cmd", "com", "msi", "msp", "scr", "pif", "cpl", "hta", "lnk", "reg", "ps1",
+    "vbs", "vbe", "js", "jse", "wsf", "wsh", "jar",
+];
+
+/// POST /api/files/open —— 用系统默认应用打开工作区（或上传目录）里的文件。
+/// 文件卡片上的「打开」按钮走这里；打开的是文件本身，不会复制内容。
+/// 与 /files/reveal 共用同一份允许根目录校验。
+pub(crate) async fn open_file(
+    State(state): State<SharedState>,
+    Json(r): Json<RevealReq>,
+) -> Response {
+    let raw = r.path.trim();
+    if raw.is_empty() {
+        return bad_request("path is required");
+    }
+    let p = std::path::PathBuf::from(raw);
+    if !p.exists() {
+        return bad_request("file not found");
+    }
+    if !within_allowed_roots(&state, &p).await {
+        return bad_request("路径不在工作区或上传目录内，已拒绝打开");
+    }
+    if p.is_file() {
+        let ext = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if OPEN_BLOCKED_EXTS.contains(&ext.as_str()) {
+            return bad_request("可执行/脚本类文件不能从这里打开，请在文件夹中显示后手动打开");
+        }
+    }
+    #[cfg(windows)]
+    let spawned = std::process::Command::new("explorer").arg(&p).spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(&p).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&p).spawn();
     match spawned {
         Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(crate::error::HarnessError::Io(e)),
