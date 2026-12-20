@@ -3108,6 +3108,12 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .pfcard:hover .pf-sub:not(.pf-busy) .pf-txt{display:none}
 .pfcard:hover .pf-sub:not(.pf-busy) .pf-hint{display:inline}
 .pf-acts{display:inline-flex;align-items:center;gap:4px;flex:none;pointer-events:auto}
+/* 悬停/聚焦才亮出两个动作按钮：不悬停时把横向空间全留给文件名和说明，
+   窄栏里不至于被挤成「项目总…」。触屏没有 hover，保持常显。 */
+@media (hover:hover){
+ .pf-acts{display:none}
+ .pfcard:hover .pf-acts,.pfcard:focus-within .pf-acts{display:inline-flex}
+}
 .pf-act{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .pf-act:hover{background:var(--hov)}
 .pf-act svg{width:15px;height:15px}
@@ -7865,16 +7871,16 @@ function foldTurnProcess(a) {
   const kids = [...ab.children];
   const isProc = n => n.classList.contains('th') || n.classList.contains('ec') ||
     n.classList.contains('tgrp') || n.classList.contains('chgbar');
-  // 需要用户动手的卡片（问答卡 / 等待授权）不能折进去：折了就没有入口了。
+  // 交付文件卡（present）永不折进过程里：它是这一轮的成果展示，不是过程注脚。
+  // 收尾折叠（foldTurnProcess）与工具组折叠（compactToolRuns）都认它为边界。
   const keepOut = n => n.classList.contains('ec') &&
-    (n.dataset.tool === 'ask_user' || n.dataset.st === 'wait' ||
-      !!n.querySelector(':scope > .pm > *'));
-  // 从尾部量出「必须留在外面」的那一小段：先是交互卡，再是最后一段正文。
+    (n.dataset.tool === 'ask_user' || n.dataset.tool === 'present' ||
+      n.dataset.st === 'wait' || !!n.querySelector(':scope > .pm > *'));
+  // 从尾部量出「必须留在外面」的那一小段：先是交互卡 / 交付文件卡，再是最后一段正文。
   // 其余（思考块、工具卡、工具组、中间叙述）全部进壳 —— 这才是「已工作 X」
   // 该有的样子：一轮十六步，收尾后只剩结论 + 一行可展开的过程。
   let cut = kids.length;
-  while (cut > 0 && keepOut(kids[cut - 1])) cut--;
-  while (cut > 0 && !isProc(kids[cut - 1])) cut--;
+  while (cut > 0 && (keepOut(kids[cut - 1]) || !isProc(kids[cut - 1]))) cut--;
   // 整轮收在工具/思考上（没有正文）时允许全折，但要确认气泡还有「已工作」
   // 那行头，否则会折成一行空壳。
   if (cut <= 0 && !a.querySelector('.wktop')) cut = Math.min(1, kids.length - 1);
@@ -8088,6 +8094,7 @@ function tgBoundary(el) {
   if (!c.contains('ec')) return true;     // 正文 / steerline / 错误行 / 压缩提示等
   // 需要用户交互的卡片永不折叠：问答卡、正在等待授权的卡
   if (el.dataset.tool === 'ask_user') return true;
+  if (el.dataset.tool === 'present') return true;  // 交付文件卡：本轮成果，不进工具组
   if (el.dataset.st === 'wait') return true;
   if (el.querySelector(':scope > .pm > *')) return true;
   return false;
