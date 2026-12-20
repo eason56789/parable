@@ -640,11 +640,14 @@ fn build_snapshot(recs: &[UsageRecord], range: &str, now: u64, prices: &Prices) 
     let (current_streak, longest_streak) = streaks(&active_days, &today);
     let longest_session_ms = session_ms.values().copied().max().unwrap_or(0);
 
+    // DSH 统计页口径：promptTokens = 未缓存输入 + 缓存读 + 缓存写（互不重叠），
+    // 命中率 = Math.min(1, cacheRead / promptTokens)；没有 prompt 输入时为 0
+    //（前端拿分桶自行判空显示 —）。
     let cache_denom = total_input + total_cache_read + total_cache_write;
     let cache_hit_rate = if cache_denom == 0 {
         0.0
     } else {
-        total_cache_read as f64 / cache_denom as f64
+        (total_cache_read as f64 / cache_denom as f64).min(1.0)
     };
 
     // ---- heatmap: last 53 weeks ending on the current week

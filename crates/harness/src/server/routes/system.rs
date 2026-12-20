@@ -254,18 +254,17 @@ pub(crate) async fn telemetry(
     let tool_ms = live.tool_ms.max(u.map(|x| x.tool_ms).unwrap_or(0));
     let ttft_ms = live.ttft_ms.max(u.map(|x| x.ttft_ms).unwrap_or(0));
 
-    // cache：只有累计读到过读/写字段才算支持；口径统一为
-    // input_tokens = 未缓存输入，因此 hitRate = read/(prompt+read+write)。
+    // cache：口径与 DSH 一致 —— input_tokens = 未缓存输入，
+    // 分母 promptTokens = prompt + read + write，hitRate = min(1, read / promptTokens)；
+    // 没有任何 prompt 输入时才没有读数（null → 前端显示 —）。供应商从不报缓存时
+    // 就是 0%（DSH 的整段日志投影把未上报的 cacheRead 记 0，同样显示 0%），
+    // `supported` 仅保留给需要区分「供应商报过缓存」的展示用。
     let cache_supported = cache_read > 0 || cache_write > 0;
-    let cache_hit_rate = if cache_supported {
-        let denom = prompt
-            .saturating_add(cache_read)
-            .saturating_add(cache_write);
-        if denom > 0 {
-            Some(cache_read as f64 / denom as f64)
-        } else {
-            None
-        }
+    let cache_denom = prompt
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
+    let cache_hit_rate = if cache_denom > 0 {
+        Some((cache_read as f64 / cache_denom as f64).min(1.0))
     } else {
         None
     };

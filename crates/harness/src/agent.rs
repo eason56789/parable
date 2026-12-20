@@ -3470,6 +3470,11 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         ttft_ms: u64,
     ) {
         let st = self.stats.lock().await.get(session_id).cloned().unwrap_or_default();
+        // 缓存命中率与 DSH 一致：读的是「整段会话的持久日志」，不是当前这一轮。
+        // st.tokens 是本会话已结算的累计，这里临时补上本轮进行中的 usage（不写回），
+        // 这样轮内轮外、以及轮末 publish_status_final，始终是同一个整会话口径。
+        let mut cum = st.tokens.clone();
+        cum.add(usage);
         // 实时 TPS 用本轮「累计输出 token / 累计输出窗口」；窗口还没积累到
         // 120ms（刚出第一个 chunk）时沿用上一次平滑值，避免数字瞬间飙高。
         let live_tps = if out_tokens > 0 && out_span_ms >= 120 {
@@ -3489,12 +3494,14 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 "modelMs": model_ms,
                 "toolMs": tool_ms,
                 "ttftMs": ttft_ms,
+                // 只发原始分桶，命中率由前端按 DSH 的 formatCacheHitPercent 统一格式化
+                //（promptTokens = uncached + cacheRead + cacheWrite）。
                 "tokens": {
-                    "total": usage.total(),
-                    "cacheHit": (usage.cache_hit_rate() * 100.0).round(),
-                    "uncached": usage.input_tokens,
-                    "cacheRead": usage.cache_read_input_tokens,
-                    "output": usage.output_tokens,
+                    "total": cum.total(),
+                    "uncached": cum.input_tokens,
+                    "cacheRead": cum.cache_read_input_tokens,
+                    "cacheWrite": cum.cache_creation_input_tokens,
+                    "output": cum.output_tokens,
                 },
                 "context": {
                     "used": ctx_sys + ctx_tools + ctx_msgs,
@@ -3521,9 +3528,9 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 "ttftMs": st.ttft_ms,
                 "tokens": {
                     "total": st.tokens.total(),
-                    "cacheHit": (st.tokens.cache_hit_rate() * 100.0).round(),
                     "uncached": st.tokens.input_tokens,
                     "cacheRead": st.tokens.cache_read_input_tokens,
+                    "cacheWrite": st.tokens.cache_creation_input_tokens,
                     "output": st.tokens.output_tokens,
                 },
                 "context": {

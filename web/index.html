@@ -3252,6 +3252,7 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
               <div class="spr"><span data-i="tk_cache">缓存命中</span><span id="p-cache-hit">0%</span></div>
               <div class="spr"><span data-i="tk_uncached">未缓存输入</span><span id="p-uncached">0 tok</span></div>
               <div class="spr"><span data-i="tk_cache_read">缓存读取</span><span id="p-cache-read">0 tok</span></div>
+              <div class="spr"><span data-i="tk_cache_write">缓存写入</span><span id="p-cache-write">0 tok</span></div>
               <div class="spr"><span data-i="tk_output">输出</span><span id="p-output">0 tok</span></div>
             </div>
           </button>
@@ -3986,7 +3987,7 @@ const L = {
     cf_del_chat:'确定删除这个对话？此操作不可恢复。', cf_del_task:'确定删除这个任务？',
     compacted:'已压缩 {n} 条早期消息以适应上下文窗口',
     st_title:'会话统计', st_model_ms:'模型用时', st_tool_ms:'工具调用用时', st_ttft:'首 token 平均 (TTFT)', st_tps:'输出速度 (TPS)',
-    tk_title:'Token 用量', tk_cache:'缓存命中', tk_uncached:'未缓存输入', tk_cache_read:'缓存读取', tk_output:'输出',
+    tk_title:'Token 用量', tk_cache:'缓存命中', tk_uncached:'未缓存输入', tk_cache_read:'缓存读取', tk_cache_write:'缓存写入', tk_output:'输出',
     cx_title:'上下文已用', cx_sys:'系统提示词', cx_tools:'工具定义', cx_msgs:'对话消息',
     cache_hit:'缓存命中', u_turns:'轮', u_steps:'步', u_ms:'毫秒',
     att_uploading:'上传中…', att_fail:'附件上传失败：', att_reveal:'点击打开文件所在位置',
@@ -4438,7 +4439,7 @@ const L = {
     cf_del_chat:'Delete this conversation? This cannot be undone.', cf_del_task:'Delete this task?',
     compacted:'Compacted {n} earlier messages to fit the context window',
     st_title:'Session stats', st_model_ms:'Model time', st_tool_ms:'Tool time', st_ttft:'Avg. first token (TTFT)', st_tps:'Output speed (TPS)',
-    tk_title:'Token usage', tk_cache:'Cache hit', tk_uncached:'Uncached input', tk_cache_read:'Cache read', tk_output:'Output',
+    tk_title:'Token usage', tk_cache:'Cache hit', tk_uncached:'Uncached input', tk_cache_read:'Cache read', tk_cache_write:'Cache write', tk_output:'Output',
     cx_title:'Context used', cx_sys:'System prompt', cx_tools:'Tool definitions', cx_msgs:'Messages',
     cache_hit:'cache hit', u_turns:'turns', u_steps:'steps', u_ms:'ms',
     att_uploading:'Uploading…', att_fail:'Attachment upload failed: ', att_reveal:'Open file location',
@@ -7604,9 +7605,13 @@ function costPopoverHtml(stats) {
   h += '</div>';
   const sub = (z ? '模型 ' : 'Model ') + model;
   h += '<div class="cp-sub">' + esc(ds ? sub + (z ? ' · 按「' + dp.tierLabel + '」价格计算' : ' · billed at ' + dp.tierLabel + ' rates') : sub) + '</div>';
+  // 本轮缓存命中率：与 DSH 的单轮用量弹窗（TurnUsagePanel）一致，默认 1 位小数，
+  // 分母是本轮 prompt 侧计费输入 = 未缓存 + 缓存读 + 缓存写；部分命中不会被舍入成 100%。
+  const turnHit = fmtCacheHitPct(hit, miss + hit + cw, 1);
   h += '<div class="cp-metrics">' +
     '<div class="cp-metric"><span>' + esc(z ? '输出速度' : 'Output speed') + '</span><b>' + esc(tpsTx) + '</b></div>' +
     '<div class="cp-metric"><span>' + esc(z ? '首字时长' : 'First token') + '</span><b>' + esc(ttftTx) + '</b></div>' +
+    '<div class="cp-metric"><span>' + esc(z ? '缓存命中' : 'Cache hit') + '</span><b>' + esc(turnHit === null ? '—' : turnHit + '%') + '</b></div>' +
     '</div>';
   let groups = '';
   if (ds) {
@@ -10754,6 +10759,76 @@ function fmtMs(ms) {
   return parts.join(' ');
 }
 
+/* ---- 缓存命中率：与 DeepSeek Harness 的 token-format.ts 逐行一致 ----
+   口径：promptTokens = 未缓存输入 + 缓存读 + 缓存写（三桶互不重叠），
+   命中率 = cacheRead / promptTokens。
+   - 普通比例按 decimalPlaces（0 位或 1 位）后入取整（正数 ties 进位，整数二分避免浮点误差）；
+   - 部分命中若四舍五入会变成 100%，自动加小数位，最多显示 99.9…X%，绝不把没全命中的显示成 100%；
+   - 正好全命中显示 100；promptTokens 为 0 时返回 null（调用方显示 —）。
+   dshRoundedPercentUnits / dshDisplayPercentUnits / fmtCacheHitPct 是
+   roundedPercentUnits / displayPercentUnits / formatCacheHitPercent 的直接移植。 */
+function dshRoundedPercentUnits(cacheRead, denominator, decimalPlaces) {
+  const unitsPerPercent = decimalPlaces === 0 ? 1 : 10;
+  const scale = unitsPerPercent * 100;
+  const doubledScale = scale * 2;
+  const denominatorQuotient = Math.floor(denominator / doubledScale);
+  const denominatorRemainder = denominator % doubledScale;
+  let lower = 0;
+  let upper = scale;
+  while (lower < upper) {
+    const candidate = Math.floor((lower + upper + 1) / 2);
+    const factor = candidate * 2 - 1;
+    const threshold = factor * denominatorQuotient + Math.ceil(factor * denominatorRemainder / doubledScale);
+    if (cacheRead >= threshold) lower = candidate;
+    else upper = candidate - 1;
+  }
+  return lower;
+}
+function dshDisplayPercentUnits(units, decimalPlaces) {
+  if (decimalPlaces === 0) return String(units);
+  const whole = Math.floor(units / 10);
+  const tenths = units % 10;
+  return tenths === 0 ? String(whole) : whole + '.' + tenths;
+}
+function fmtCacheHitPct(cacheReadTokens, promptTokens, decimalPlaces) {
+  const dp = decimalPlaces === 1 ? 1 : 0;
+  let read = Math.max(0, Math.round(Number(cacheReadTokens) || 0));
+  let prompt = Math.round(Number(promptTokens) || 0);
+  if (prompt <= 0) return null;
+  if (read > prompt) read = prompt;
+  const missed = prompt - read;
+  if (missed === 0) return '100';
+  const roundedUnits = dshRoundedPercentUnits(read, prompt, dp);
+  const fullHitUnits = dp === 0 ? 100 : 1000;
+  if (roundedUnits < fullHitUnits) return dshDisplayPercentUnits(roundedUnits, dp);
+  let distinguishingPlaces = 1;
+  let scaledDoubleGap = missed * 200;
+  const denominatorTens = Math.floor(prompt / 10);
+  while (scaledDoubleGap <= denominatorTens) {
+    scaledDoubleGap *= 10;
+    distinguishingPlaces += 1;
+  }
+  const denominatorOnes = prompt % 10;
+  let roundedLoss = 5;
+  for (let loss = 1; loss < 5; loss += 1) {
+    const factor = loss * 2 + 1;
+    const threshold = factor * denominatorTens + Math.floor(factor * denominatorOnes / 10);
+    if (scaledDoubleGap <= threshold) {
+      roundedLoss = loss;
+      break;
+    }
+  }
+  return '99.' + '9'.repeat(distinguishingPlaces - 1) + (10 - roundedLoss);
+}
+/** 从状态栏/侧聊的 tokens 分桶对象（uncached / cacheRead / cacheWrite）直接算显示文本。 */
+function tokenBucketsHitText(tk, decimalPlaces) {
+  const read = Number(tk.cacheRead) || 0;
+  const unc = Number(tk.uncached) || 0;
+  const write = Number(tk.cacheWrite) || 0;
+  const s = fmtCacheHitPct(read, unc + read + write, decimalPlaces);
+  return s === null ? '—' : s + '%';
+}
+
 function applyStatus(ev) {
   const turns = ev.turns || 0, steps = ev.steps || 0;
   const tpsNum = (ev.tps == null || ev.tps === '') ? NaN : Number(ev.tps);
@@ -10768,11 +10843,14 @@ function applyStatus(ev) {
 
   const tk = ev.tokens || {};
   const total = tk.total || 0;
-  $('#sb-token-tx').textContent = kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + (tk.cacheHit || 0) + '%';
+  // 后端 status 事件的 tokens 是整段会话的累计分桶（与 DSH 的整段日志投影一致）。
+  const hitTx = tokenBucketsHitText(tk, 0);
+  $('#sb-token-tx').textContent = kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + hitTx;
   $('#p-token-top').textContent = total.toLocaleString() + ' tok';
-  $('#p-cache-hit').textContent = (tk.cacheHit || 0) + '%';
+  $('#p-cache-hit').textContent = hitTx;
   $('#p-uncached').textContent = (tk.uncached || 0).toLocaleString() + ' tok';
   $('#p-cache-read').textContent = (tk.cacheRead || 0).toLocaleString() + ' tok';
+  const pcw = $('#p-cache-write'); if (pcw) pcw.textContent = (tk.cacheWrite || 0).toLocaleString() + ' tok';
   $('#p-output').textContent = (tk.output || 0).toLocaleString() + ' tok';
 
   const cx = ev.context || {};
@@ -18994,9 +19072,13 @@ function ugComposition(sum) {
       '<div class="ug-empty">' + t('ug_comp_none') + '</div></div>';
   }
   const total = parts.reduce((a, p) => a + p[1], 0) || 1;
-  const hit = Math.round((sum.cacheHitRate || 0) * 100);
+  // 与 DSH 统计页一致（stats-usage.ts / stats-format.ts）：命中率 = min(1, read / (未缓存输入 + 缓存读 + 缓存写))，
+  // 固定保留两位小数；没有 prompt 输入时显示 —。
+  const cRead = sum.cacheReadTokens || 0, cIn = sum.inputTokens || 0, cWrite = sum.cacheCreationTokens || 0;
+  const cDenom = cIn + cRead + cWrite;
+  const hit = cDenom > 0 ? (Math.min(1, cRead / cDenom) * 100).toFixed(2) + '%' : '—';
   return '<div class="card"><div class="ch"><h3>' + t('ug_comp') + '</h3>' +
-    '<em>' + t('ug_cache_hit') + ' ' + hit + '%</em></div>' +
+    '<em>' + t('ug_cache_hit') + ' ' + hit + '</em></div>' +
     '<div class="cbar">' + parts.map(p =>
       '<i style="width:' + Math.max(1, p[1] / total * 100) + '%;background:' + p[2] + '"></i>').join('') + '</div>' +
     '<div class="cleg">' + parts.map(p =>
@@ -23106,7 +23188,7 @@ function spSideStats(tab) {
   const tpsTx = Number.isFinite(tpsNum) && tpsNum > 0 ? tpsNum.toFixed(1) + ' tok/s' : '—';
   set('spc-stats-tx', turns + ' ' + t('u_turns') + ' ' + steps + ' ' + t('u_steps') + ' · ' + tpsTx);
   const tk = s.tokens || {};
-  set('spc-token-tx', kfmt(tk.total || 0) + ' tok · ' + t('cache_hit') + ' ' + (tk.cacheHit || 0) + '%');
+  set('spc-token-tx', kfmt(tk.total || 0) + ' tok · ' + t('cache_hit') + ' ' + tokenBucketsHitText(tk, 0));
   const cx = s.context || {};
   set('spc-ctx-tx', (cx.limit ? Math.round((cx.used || 0) / cx.limit * 100) : 0) + '%');
 }
@@ -24680,14 +24762,19 @@ async function r2SyncStatusBar(sid) {
   set('p-tool-ms', fmtMs(tn.toolMs || 0));
   set('p-ttft', fmtMs(tn.ttftMs || 0));
   const total = tk.total || 0;
-  const hit = ca.supported && ca.hitRate != null ? Math.round(ca.hitRate * 100) : '—';
-  set('sb-token-tx', kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + hit + (hit === '—' ? '' : '%'));
+  // 与 applyStatus 同一套算法：promptTokens = 未缓存输入 + 缓存读 + 缓存写，
+  // 命中率用 DSH 的 formatCacheHitPercent（0 位小数、部分命中不四舍五入成 100%）。
+  const cRead = ca.read || 0, cWrite = ca.write || 0, cUnc = tk.prompt || 0;
+  const hitStr = fmtCacheHitPct(cRead, cUnc + cRead + cWrite, 0);
+  const hit = hitStr === null ? '—' : hitStr + '%';
+  set('sb-token-tx', kfmt(total) + ' tok · ' + t('cache_hit') + ' ' + hit);
   set('p-token-top', total.toLocaleString() + ' tok');
-  set('p-cache-hit', hit === '—' ? '—' : hit + '%');
-  set('p-cache-read', (ca.read || 0).toLocaleString() + ' tok');
+  set('p-cache-hit', hit);
+  set('p-cache-read', cRead.toLocaleString() + ' tok');
+  const pcw2 = $('#p-cache-write'); if (pcw2) pcw2.textContent = cWrite.toLocaleString() + ' tok';
   // 后端 prompt 已是「未缓存输入」，不能再减一次 cache read（否则 98% 命中
   // 会被显示成 2% 未缓存甚至负数）。
-  set('p-uncached', (tk.prompt || 0).toLocaleString() + ' tok');
+  set('p-uncached', cUnc.toLocaleString() + ' tok');
   set('p-output', (tk.completion || 0).toLocaleString() + ' tok');
   const used = cx.used || 0, limit = cx.limit || 0;
   if (limit) {
