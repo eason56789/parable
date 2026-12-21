@@ -12,6 +12,9 @@ pub(crate) async fn health(State(state): State<SharedState>) -> Response {
 pub(crate) async fn status(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     Json(json!({
+        // 前端 loadServerStatus / loadAppVer 读 r.version 填 About 页的版本号；
+        // 之前这里漏了这个字段，关于页只能显示成 "v…"。
+        "version": env!("CARGO_PKG_VERSION"),
         "uptimeMs": crate::event::now_ms().saturating_sub(state.started_at),
         "model": cfg.model,
         "permissionMode": cfg.permission_mode,
