@@ -3118,6 +3118,43 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .pf-act:hover{background:var(--hov)}
 .pf-act svg{width:15px;height:15px}
 @media (max-width:640px){.pfgrid{grid-template-columns:minmax(0,1fr)}}
+
+/* ---- 语音输入：composer 麦克风按钮 ---- */
+#micbtn.rec{color:var(--danger-bg);animation:micPulse 1.2s ease-in-out infinite}
+#micbtn.busy{opacity:.55;animation:micSpin 1s linear infinite}
+@keyframes micPulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--danger-bg) 35%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@keyframes micSpin{to{transform:rotate(360deg)}}
+.mrec{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:999px;background:color-mix(in srgb,var(--danger-bg) 92%,#000);color:#fff;font:12px/1.5 var(--sans);box-shadow:0 6px 20px rgba(0,0,0,.3)}
+
+/* ---- 语音输入设置页 ---- */
+.vwrap{display:flex;flex-direction:column;gap:16px}
+.veng{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:900px){.veng{grid-template-columns:1fr}}
+.vcard{background:var(--bubble);border:1px solid var(--line);border-radius:14px;padding:15px 16px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:border-color .2s,background-color .2s}
+.vcard:hover{background:var(--hov)}
+.vcard.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.vcard .vct{font-weight:600;font-size:14px;color:var(--fg)}
+.vcard .vcd{font-size:12px;color:var(--fg2);line-height:1.6}
+.vsegrow{display:flex;flex-wrap:wrap;gap:8px}
+.vseg{padding:6px 13px;border-radius:999px;border:1px solid var(--line);background:var(--input);color:var(--fg2);font-size:12.5px;cursor:pointer}
+.vseg.on{border-color:var(--accent);color:var(--fg);background:color-mix(in srgb,var(--accent) 14%,var(--input))}
+.vprog{height:8px;border-radius:999px;background:var(--line);overflow:hidden}
+.vprog-i{height:100%;border-radius:999px;background:var(--accent);transition:width .3s ease}
+.vchip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--fg2);width:fit-content}
+.vchip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.vchip.err{color:var(--danger-text);border-color:color-mix(in srgb,var(--danger-text) 45%,transparent);background:color-mix(in srgb,var(--danger-text) 10%,transparent)}
+.vrow{display:flex;flex-wrap:wrap;gap:10px}
+.vin{flex:1;min-width:180px;font-size:13px;padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:var(--input);color:var(--fg)}
+.vin::placeholder{color:var(--fg2)}
+.vnote{font-size:12px;color:var(--fg2);line-height:1.6}
+.vnote.err{color:var(--danger-text)}
+.vnote code{font:12px/1.5 var(--mono)}
+.vlink{color:var(--accent);text-decoration:none;font-size:12.5px}
+.vlink:hover{text-decoration:underline}
+.vsec{font-size:13px;font-weight:600;color:var(--fg);margin-top:4px}
+.vfoot{display:flex;gap:10px;align-items:center;margin-top:6px}
+#voice-install-btn{display:inline-flex;align-items:center;gap:6px;width:fit-content}
+#voice-install-btn svg{width:15px;height:15px;flex:none}
 </style>
 </head>
 <body>
@@ -3215,6 +3252,7 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
           <textarea id="ta" rows="1" autofocus></textarea>
           <div class="tools">
             <button class="ib" id="attbtn" data-ic="clip" title="添加附件"></button>
+            <button class="ib" id="micbtn" data-ic="mic" title="语音输入"></button>
             <span style="position:relative"><button class="ms" id="tb2"><span data-ic="tune" style="display:grid"></span><span id="pml"></span></button><div class="pop" id="tp"></div></span><span id="planflag"></span><span class="fl"></span>
             <span style="position:relative"><button class="ms" id="mb"><span id="ml"></span><span data-ic="chev" style="display:grid"></span></button><div class="pop" id="mm"></div></span>
             <button class="send" id="sd" disabled></button>
@@ -3494,6 +3532,7 @@ const IC = {
   help:'<circle cx="10" cy="10" r="7"/><path d="M7.9 8a2.1 2.1 0 114 .9c-.4.7-1.1 1-1.5 1.6-.2.3-.3.6-.3.9"/><circle cx="10" cy="14.1" r=".7" fill="currentColor" stroke="none"/>',
   dl:'<path d="M10 3.5v9M6.5 9l3.5 3.5L13.5 9"/><path d="M4 15.5h12"/>',
   clip:'<path d="M13.4 7.6l-5 5a2 2 0 002.8 2.8l5-5a3.6 3.6 0 00-5-5l-5 5a5.2 5.2 0 007.3 7.3l4-4"/>',
+  mic:'<rect x="7.2" y="3" width="5.6" height="8" rx="2.8"/><path d="M5.5 10.2a4.5 4.5 0 009 0"/><path d="M10 14.7v2.8M7 17.5h6"/>',
   clock:'<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2 2"/>',
   plug:'<path d="M7.5 3v3.5M12.5 3v3.5"/><path d="M5 6.5h10V10a5 5 0 01-10 0z"/><path d="M10 15v2.5"/>',
   db:'<ellipse cx="10" cy="6" rx="6" ry="2.5"/><path d="M4 6v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6"/><path d="M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/>',
@@ -3681,7 +3720,7 @@ const L = {
     permT:'权限模式', permH:'控制 Parable 能对你的文件执行哪些操作',
     lvlT:'思考强度', modelT:'模型', pk_manage:'管理模型', pk_api:'API', pk_vision:'视觉', pk_think:'思考',
     l0:'关闭', l1:'低', l2:'中', l3:'高',
-    s_pers:'个性化', s_g:'通用', s_s:'网络搜索', s_a:'外观', s_bg:'个性化背景', s_m:'模型设置', s_p:'权限与思考', s_n:'动画', s_base:'基础设置',
+    s_pers:'个性化', s_g:'通用', s_s:'网络搜索', s_v:'语音输入', s_a:'外观', s_bg:'个性化背景', s_m:'模型设置', s_p:'权限与思考', s_n:'动画', s_base:'基础设置',
     bgOn:'启用底图', bgOnH:'关闭后保留设置，界面回到纯色背景', bg_choose:'选择图片', bg_rechoose:'更换图片',
     bg_none:'尚未选择图片', bg_clear:'移除', bg_notimage:'请选择图片文件（PNG / JPG / WebP）',
     bg_fail:'图片读取失败，请换一张试试', bg_big:'图片较大，已压缩存储',
@@ -4129,7 +4168,7 @@ const L = {
     permT:'Permission mode', permH:'Control what Parable can do to your files',
     lvlT:'Thinking effort', modelT:'Model', pk_manage:'Manage models', pk_api:'API', pk_vision:'Vision', pk_think:'Think',
     l0:'Off', l1:'Low', l2:'Medium', l3:'High',
-    s_pers:'Personalization', s_g:'General', s_s:'Web search', s_a:'Appearance', s_bg:'Wallpaper', s_m:'Model settings', s_p:'Permissions', s_n:'Animation', s_base:'Basics',
+    s_pers:'Personalization', s_g:'General', s_s:'Web search', s_v:'Voice input', s_a:'Appearance', s_bg:'Wallpaper', s_m:'Model settings', s_p:'Permissions', s_n:'Animation', s_base:'Basics',
     bgOn:'Enable wallpaper', bgOnH:'Turning it off keeps your settings and returns to a solid background',
     bg_choose:'Choose image', bg_rechoose:'Replace image', bg_none:'No image selected', bg_clear:'Remove',
     bg_notimage:'Please choose an image file (PNG / JPG / WebP)', bg_fail:'Could not read that image — try another one',
@@ -4578,7 +4617,10 @@ const DEF = {
   desktopAllow:false,
   // 关闭主窗口时的行为（仅桌面壳）：ask=每次询问 / background=后台运行 / quit=直接关闭
   closeAction:'ask',
-  sessionRetentionDays:0, hooks:[], profiles:[], activeProfile:''
+  sessionRetentionDays:0, hooks:[], profiles:[], activeProfile:'',
+  // 语音输入：引擎（local 离线 / deepseek 官方 ASR / cloud OpenAI 兼容）、语言、
+  // 云端预设与连接参数、API Key、识别后是否自动发送。key 只在内存里，不落本地缓存。
+  voice:{ engine:'local', language:'zh', preset:'openai', base_url:'', model:'', key:'', auto_send:false }
 };
 // 本地缓存不落敏感字段：搜索/模型 API Key 只由服务端 /config 下发到内存，
 // localStorage 里即便残留旧版本写入的密钥也在读入时剥掉（A-04）。
@@ -4591,12 +4633,19 @@ function sanitizeSettings(src) {
       out.profiles = src[k].map(p => { const q = { ...(p || {}) }; delete q.key; return q; });
       continue;
     }
+    if (k === 'voice' && src[k] && typeof src[k] === 'object') {
+      // 语音 key 同 searchKey：只留内存，localStorage 缓存里剥掉。
+      const v = { ...src[k] }; delete v.key; out.voice = v;
+      continue;
+    }
     out[k] = src[k];
   }
   return out;
 }
 let S = { ...DEF };
 try { S = { ...DEF, ...sanitizeSettings(JSON.parse(localStorage.getItem('cd-s') || '{}')) }; } catch (e) {}
+// 浅拷贝 voice：避免后续直接改 S.voice 字段时污染 DEF.voice 默认对象。
+S.voice = Object.assign({}, DEF.voice, S.voice || {});
 
 const PK = ['ask', 'ws', 'full'];
 if (!PK.includes(S.perm)) S.perm = 'ask';
@@ -4667,6 +4716,22 @@ async function api(path, opts) {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/* ---- 语音输入状态缓存（GET /api/voice/status） ------------------------------
+   800ms 内的重复读取并发去重；force=true 强制向服务端刷新。 */
+let VS = null, vStatusP = null, vStatusAt = 0;
+let vPoll = null;
+function clearVPoll() { if (vPoll) { clearInterval(vPoll); vPoll = null; } }
+async function vStatus(force) {
+  const now = Date.now();
+  if (!force && VS && vStatusP && now - vStatusAt < 800) return VS;
+  if (!vStatusP || force) {
+    vStatusAt = now;
+    vStatusP = api('/voice/status').then(d => { VS = d || VS; return VS; })
+      .catch(e => { vStatusP = null; throw e; });
+  }
+  return vStatusP;
 }
 
 let saveTimer = null;
@@ -4844,6 +4909,7 @@ function flushSettings() {
 
 /** PATCH /api/config 的请求体。抽出来给 apply 的防抖与 flushSettings 共用。 */
 function settingsPatch() {
+  const V = S.voice || DEF.voice;
   return {
         lang: S.lang, name: S.name, theme: S.theme, font: S.font, size: S.size,
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
@@ -4856,7 +4922,8 @@ function settingsPatch() {
         notify: S.notify, notifySound: S.notifySound, autoArchiveDays: S.autoArchiveDays,
         codeLineNumbers: S.codeLineNumbers, codeWrap: S.codeWrap,
         httpProxy: S.httpProxy, httpNoProxy: S.httpNoProxy, modelIoLog: S.modelIoLog, enterMode: S.enterMode, browserHeadless: S.browserHeadless, linkTarget: S.linkTarget, desktopAllow: S.desktopAllow,
-        sessionRetentionDays: S.sessionRetentionDays, hooks: S.hooks, profiles: S.profiles, activeProfile: S.activeProfile
+        sessionRetentionDays: S.sessionRetentionDays, hooks: S.hooks, profiles: S.profiles, activeProfile: S.activeProfile,
+        voice: { engine: V.engine, language: V.language, preset: V.preset, base_url: V.base_url, model: V.model, key: V.key, auto_send: !!V.auto_send }
   };
 }
 
@@ -12884,6 +12951,157 @@ const fileIn = $('#fileIn');
 $('#attbtn').onclick = () => fileIn.click();
 fileIn.onchange = () => { addFiles(fileIn.files); fileIn.value = ''; };
 
+/* ------------------------------------------------------------------ voice */
+let vRec = null;
+function vBtn() { return $('#micbtn'); }
+function ensureMrec() {
+  let m = document.querySelector('.mrec');
+  if (!m) { m = document.createElement('div'); m.className = 'mrec'; document.body.appendChild(m); }
+  return m;
+}
+function fmtClock(secs) {
+  const mm = Math.floor(secs / 60), ss = Math.floor(secs % 60);
+  return String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
+}
+function vOpenSettings() { openSet('v'); }
+
+async function vStart() {
+  const btn = vBtn();
+  if (!btn) return;
+  let st;
+  try { st = await vStatus(true); }
+  catch (e) { toast('语音服务不可用：' + (e.message || e)); return; }
+  const eng = (st && st.engine) || 'local';
+  if (eng === 'local' && !(st.local && st.local.ready)) {
+    toast('本地语音模型尚未安装，请在 设置 → 语音输入 下载安装'); vOpenSettings(); return;
+  }
+  if (eng === 'deepseek' && !(st.deepseek && st.deepseek.has_key)) {
+    toast('尚未配置 DeepSeek API Key，已打开 设置 → 语音输入'); vOpenSettings(); return;
+  }
+  if (eng === 'cloud' && !st.cloud_ready) {
+    toast('云端语音引擎尚未配置完整，已打开 设置 → 语音输入'); vOpenSettings(); return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+  } catch (err) {
+    const n = err && err.name;
+    if (n === 'NotAllowedError' || n === 'SecurityError') toast('麦克风权限被拒绝：请到 Windows 设置 → 隐私和安全性 → 麦克风 → 打开「允许桌面应用访问麦克风」，然后重试');
+    else if (n === 'NotFoundError' || n === 'OverconstrainedError') toast('未检测到麦克风设备');
+    else if (n === 'NotReadableError') toast('麦克风被其他程序占用，请关闭后重试');
+    else toast('无法开始录音：' + (err && err.message || err));
+    return;
+  }
+  let ac;
+  try { ac = new AudioContext({ sampleRate: 16000 }); } catch (e) { ac = new AudioContext(); }
+  try { await ac.resume(); } catch (e) {}
+  const src = ac.createMediaStreamSource(stream);
+  const sp = ac.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  sp.onaudioprocess = e => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  src.connect(sp); sp.connect(ac.destination);
+  const maxSecs = eng === 'deepseek' ? 115 : (eng === 'cloud' && st.preset === 'zhipu') ? 28 : 300;
+  vRec = { stream, ac, sp, src, chunks, startTs: Date.now(), maxSecs, engine: eng, st };
+  btn.classList.add('rec');
+  const mrec = ensureMrec();
+  vRec.timerInt = setInterval(() => {
+    if (!vRec) return;
+    const secs = (Date.now() - vRec.startTs) / 1000;
+    const txt = '● 录音中 ' + fmtClock(secs);
+    btn.title = txt; mrec.textContent = txt;
+    if (secs >= vRec.maxSecs) vStop();
+  }, 200);
+}
+
+function buildWav(chunks, srcRate) {
+  let total = 0; chunks.forEach(c => total += c.length);
+  if (total === 0) return null;
+  let f = new Float32Array(total);
+  let off = 0; chunks.forEach(c => { f.set(c, off); off += c.length; });
+  const target = 16000;
+  if (srcRate && srcRate !== target) {
+    const ratio = target / srcRate;
+    const out = new Float32Array(Math.floor(f.length * ratio));
+    for (let i = 0; i < out.length; i++) {
+      const x = i / ratio, i0 = Math.floor(x), i1 = Math.min(f.length - 1, i0 + 1), frac = x - i0;
+      out[i] = f[i0] * (1 - frac) + f[i1] * frac;
+    }
+    f = out;
+  }
+  if (f.length < 4800) return null;
+  const n = f.length;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const dv = new DataView(buf);
+  dv.setUint32(0, 0x46464952, true); dv.setUint32(4, 36 + n * 2, true); dv.setUint32(8, 0x45564157, true);
+  dv.setUint32(12, 0x20746d66, true); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, target, true); dv.setUint32(28, target * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  dv.setUint32(36, 0x61746164, true); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, f[i]));
+    dv.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+  }
+  return buf;
+}
+
+function vInsertText(text) {
+  const taEl = $('#ta');
+  const start = taEl.selectionStart, end = taEl.selectionEnd;
+  const hasSel = document.activeElement === taEl && start != null && end != null;
+  if (hasSel) {
+    taEl.value = taEl.value.slice(0, start) + text + taEl.value.slice(end);
+    taEl.selectionStart = taEl.selectionEnd = start + text.length;
+  } else {
+    const v = taEl.value;
+    const sep = v && !/\s$/.test(v) ? ' ' : '';
+    taEl.value = v + sep + text;
+    taEl.selectionStart = taEl.selectionEnd = taEl.value.length;
+  }
+  taEl.dispatchEvent(new Event('input', { bubbles: true }));
+  taEl.focus();
+  try { fit(); } catch (e) {}
+}
+
+async function vStop() {
+  if (!vRec) return;
+  const rec = vRec; vRec = null;
+  const btn = vBtn();
+  clearInterval(rec.timerInt);
+  try { rec.src.disconnect(); rec.sp.disconnect(); } catch (e) {}
+  rec.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+  try { rec.ac.close(); } catch (e) {}
+  const mrec = document.querySelector('.mrec'); if (mrec) mrec.remove();
+  btn && btn.classList.remove('rec');
+  const dur = (Date.now() - rec.startTs) / 1000;
+  if (dur < 0.3) { toast('录音太短'); if (btn) btn.title = '语音输入'; return; }
+  btn && btn.classList.add('busy'); if (btn) btn.title = '识别中…';
+  try {
+    const wav = buildWav(rec.chunks, rec.ac.sampleRate);
+    if (!wav) { toast('录音太短'); return; }
+    const r = await fetch('/api/voice/transcribe', {
+      method: 'POST',
+      headers: { 'X-Parable-Token': TOKEN, 'Content-Type': 'audio/wav' },
+      body: wav
+    });
+    let j = null;
+    const tx = await r.text();
+    try { j = tx ? JSON.parse(tx) : null; } catch (e) { j = { raw: tx }; }
+    if (!r.ok) { toast('转写失败：' + (j && j.error || ('HTTP ' + r.status))); return; }
+    const text = (j && j.text || '').trim();
+    if (!text) { toast('没有识别到语音内容'); return; }
+    vInsertText(text);
+    const ms = j.ms;
+    toast('已转写（' + (j.engine || rec.engine) + ' · ' + (ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms') + '）');
+    if (S.voice && S.voice.auto_send) setTimeout(() => { try { send(); } catch (e) {} }, 60);
+  } catch (e) {
+    toast('转写失败：' + (e.message || e));
+  } finally {
+    if (btn) { btn.classList.remove('busy'); btn.title = '语音输入'; }
+  }
+}
+
+const micBtnEl = $('#micbtn');
+if (micBtnEl) micBtnEl.onclick = () => { if (vRec) vStop(); else vStart(); };
+
 /**
  * 选择 / 拖入文件后先上传到 POST /api/attachments?name=<encodeURIComponent>，
  * 成功后把返回的 {path, kind, name, size} 存进 ATTS；发送时 chat 请求带
@@ -15714,12 +15932,12 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
   // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
   // 「怎么想」（思考强度）不是一回事，挤在 Agent 能力里会互相干扰。
-  { k: 's_base', tabs: ['g', 's', 'net', 'ws', 'phone'] },
+  { k: 's_base', tabs: ['g', 's', 'v', 'net', 'ws', 'phone'] },
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
@@ -15732,6 +15950,7 @@ const SC = {
   // sp / inj 是自绘页（见 panel 里的提前 return），留空表只为形状一致
   sp: [],
   inj: [],
+  v: [],
   g:[
     { k:'name', t:'tx', l:'name', h:'nameh' },
     { k:'lang', t:'seg', l:'lang', o:[['zh','中文'],['en','English']] },
@@ -15843,7 +16062,7 @@ try { const st = localStorage.getItem('cd-settab'); if (st && SC[st]) tab = st; 
 
 function nav() {
   const z = S.lang === 'zh';
-  const btn = k => '<button data-t="' + k + '" class="' + (k === tab ? 'on' : '') + '" data-label="' + t('s_' + k) + '">' +
+  const btn = k => '<button data-t="' + k + '" data-tab="' + k + '" class="' + (k === tab ? 'on' : '') + '" data-label="' + t('s_' + k) + '">' +
     t('s_' + k) + '</button>';
   $('#snav').innerHTML =
     '<div id="sback" data-tauri-drag-region>'+
@@ -15871,6 +16090,7 @@ const TAB_KW = {
   inj:'注入 提示词注入 模式注入 优先级 位置 injection priority position mode',
   g:'名字 语言 偏好 思考 思考强度 工具 工具调用 关闭 后台 托盘 退出 记住 name prompt lang tool think close background tray quit',
   s:'搜索 密钥 key deepseek anysearch 供应商 搜索接口 pref',
+  v:'voice 语音 麦克风 转写 asr whisper sherpa sensevoice deepseek 录音 离线 云端',
   a:'主题 深色 浅色 字体 字号 宽度 强调色 配色 侧栏 theme font size width accent',
   m:'模型 供应商 api key base url provider anthropic deepseek ollama 智谱 model',
   p:'权限 文件 工具 命令 规则 允许 禁止 permission mode 接管 电脑 desktop takeover 鼠标 键盘',
@@ -16731,8 +16951,186 @@ function renderSearchPage(host) {
   };
 }
 
+/* ==================================================================
+   语音输入设置页（renderVoicePage）
+   ------------------------------------------------------------------
+   引擎三选一：local 本地离线 / deepseek 官方 ASR / cloud OpenAI 兼容云端。
+   本地卡展示安装状态与进度；云端卡展示预设、Base URL / 模型 / Key。
+   状态来自 GET /api/voice/status（VS 缓存），保存走 PATCH /api/config。
+   ================================================================== */
+async function renderVoicePage(host) {
+  clearVPoll();
+  let st = null;
+  try { st = await vStatus(true); } catch (e) { st = VS || null; }
+  if (!S.voice || typeof S.voice !== 'object') S.voice = { ...DEF.voice };
+  const V = S.voice;
+  const z = S.lang === 'zh';
+  const eng = V.engine || 'local';
+  const local = (st && st.local) || {};
+  const inst = local.install || {};
+  const ds = (st && st.deepseek) || {};
+  const presets = Array.isArray(st && st.presets) ? st.presets : [];
+  const curPreset = presets.find(p => p.id === V.preset) || null;
+  const mb = b => (Number(b || 0) / 1048576).toFixed(0);
+
+  const ENG = [
+    { id: 'local', t: z ? '本地离线' : 'Local (offline)', d: z ? 'sherpa-onnx + SenseVoice Small · 免费 / 离线 / 1–2 秒出稿' : 'sherpa-onnx + SenseVoice Small · free, offline, 1–2s' },
+    { id: 'deepseek', t: 'DeepSeek ASR', d: z ? '0.78 元/小时（限时 5 折 0.39 元/小时）· ≤120 秒' : '¥0.78/h (50% off ¥0.39/h) · ≤120s' },
+    { id: 'cloud', t: z ? 'OpenAI 兼容云端' : 'OpenAI-compatible cloud', d: z ? 'OpenAI / Groq / 硅基流动 / 智谱 / Mistral / 自定义' : 'OpenAI / Groq / SiliconFlow / Zhipu / Mistral / custom' }
+  ];
+  const engHtml = '<div class="veng">' + ENG.map(e =>
+    '<div class="vcard' + (eng === e.id ? ' on' : '') + '" data-engine="' + e.id + '" data-v-engine="' + e.id + '">' +
+    '<div class="vct">' + esc(e.t) + '</div><div class="vcd">' + esc(e.d) + '</div></div>').join('') + '</div>';
+
+  let localHtml = '';
+  if (eng === 'local') {
+    let status;
+    if (local.ready) {
+      status = '<span class="vchip ok">✓ ' + (z ? '已就绪' : 'Ready') + '</span>' +
+        (local.dir ? '<div class="vnote"><code>' + esc(local.dir) + '</code></div>' : '');
+    } else if (inst.active) {
+      status = '<div class="vprog"><div class="vprog-i" style="width:' + Math.min(100, inst.percent || 0) + '%"></div></div>' +
+        '<div class="vnote">' + esc(inst.stage || '') + (inst.file ? ' · ' + esc(inst.file) : '') + '</div>' +
+        '<div class="vnote">' + (z ? '已下载' : 'Downloaded') + ' ' + mb(inst.downloaded) + '/' + mb(inst.total) + ' MB (' + Math.min(100, inst.percent || 0) + '%)</div>';
+    } else if (inst.error) {
+      status = '<span class="vchip err">✕ ' + esc(inst.error) + '</span>' +
+        '<button class="btn" id="voice-install-btn" data-v-install="retry">' + (z ? '重试' : 'Retry') + '</button>';
+    } else {
+      status = '<button class="btn" id="voice-install-btn" data-v-install="1">' + ic('dl') + '<span>' + (z ? '下载并安装（约 254 MB）' : 'Download & install (~254 MB)') + '</span></button>';
+    }
+    localHtml = '<div class="vcard on" style="cursor:default"><div class="vct">' + esc(local.engine_name || 'sherpa-onnx + SenseVoice Small') + '</div>' +
+      '<div class="vnote">' + esc(local.model_name || 'SenseVoice Small（int8）') + (local.model_bytes ? ' · ' + mb(local.model_bytes) + ' MB' : '') + '</div>' +
+      status +
+      '<div class="vnote">' + esc(z ? '首次安装会下载 sherpa-onnx v2.0.4 引擎包（约 27 MB）与 SenseVoice Small int8 模型（约 228 MB），来源 GitHub / gh-proxy 与 hf-mirror；安装后完全离线可用。' : 'First install downloads sherpa-onnx v2.0.4 (~27 MB) and SenseVoice Small int8 (~228 MB) from GitHub / gh-proxy and hf-mirror; fully offline after that.') + '</div></div>';
+  }
+
+  const LANGS = [['auto', z ? '自动' : 'Auto'], ['zh', '中文'], ['en', 'English'], ['yue', '粤语'], ['ja', '日本語'], ['ko', '한국어']];
+  const langHtml = '<div class="vsec">' + (z ? '识别语言' : 'Language') + '</div><div class="vsegrow">' + LANGS.map(([k, n]) =>
+    '<button class="vseg' + (V.language === k ? ' on' : '') + '" data-v-lang="' + k + '">' + esc(n) + '</button>').join('') + '</div>';
+
+  let dsHtml = '';
+  if (eng === 'deepseek') {
+    const url = ds.url || 'https://api.deepseek.com/v1/tools/asr';
+    let keyRow;
+    if (ds.has_own_key) {
+      keyRow = '<input class="vin" type="password" data-v-key placeholder="' + esc(z ? '已保存（输入以覆盖）' : 'Saved (type to replace)') + '" value="' + esc(V.key || '') + '" autocomplete="off" spellcheck="false">';
+    } else if (ds.has_key) {
+      keyRow = '<div class="vnote">✓ ' + esc(z ? '已复用「供应商」里 DeepSeek 的 API Key，无需再填' : 'Reusing the DeepSeek API Key from Providers — no entry needed') + '</div>';
+    } else {
+      keyRow = '<input class="vin" type="password" data-v-key placeholder="' + esc(z ? 'DeepSeek API Key' : 'DeepSeek API key') + '" value="' + esc(V.key || '') + '" autocomplete="off" spellcheck="false">' +
+        '<div class="vnote">' + esc(z ? '在 platform.deepseek.com 创建 API Key：' : 'Create an API key at platform.deepseek.com:') +
+        ' <a class="vlink" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys ↗</a></div>';
+    }
+    dsHtml = '<div class="vcard on" style="cursor:default"><div class="vct">DeepSeek ASR</div>' +
+      '<div class="vnote"><code>' + esc(url) + '</code></div>' +
+      '<div class="vnote">' + esc(z ? '≤120 秒 / ≤8 MiB · 自动识别 21 语种 · 0.78 元/小时（限时 5 折 0.39 元/小时）' : '≤120s / ≤8 MiB · auto-detects 21 languages · ¥0.78/h (50% off ¥0.39/h)') + '</div>' +
+      '<div class="vrow">' + keyRow + '</div></div>';
+  }
+
+  let cloudHtml = '';
+  if (eng === 'cloud') {
+    const presetChips = presets.map(p =>
+      '<button class="vseg' + (V.preset === p.id ? ' on' : '') + '" data-v-preset="' + esc(p.id) + '">' + esc(p.name) + '</button>').join('');
+    const basePh = (curPreset && curPreset.base_url) || '';
+    const modelPh = (curPreset && curPreset.model) || '';
+    const note = (st && st.preset_note) || '';
+    const customWarn = V.preset === 'custom' && !V.base_url;
+    let keyRow;
+    if (st && st.has_key) {
+      keyRow = '<div class="vnote">✓ ' + esc(z ? 'API Key 已保存' : 'API key saved') + '</div>';
+    } else {
+      keyRow = '<input class="vin" type="password" data-v-key placeholder="' + esc(z ? 'API Key' : 'API key') + '" value="' + esc(V.key || '') + '" autocomplete="off" spellcheck="false">';
+    }
+    const keyUrl = curPreset && curPreset.key_url;
+    cloudHtml = '<div class="vcard on" style="cursor:default"><div class="vct">' + esc(z ? 'OpenAI 兼容云端' : 'OpenAI-compatible cloud') + '</div>' +
+      '<div class="vsegrow">' + presetChips + '</div>' +
+      (note ? '<div class="vnote">' + esc(note) + '</div>' : '') +
+      '<div class="vrow"><input class="vin" data-v-baseurl placeholder="' + esc(basePh || (z ? 'Base URL（以 /v1 结尾）' : 'Base URL (ending /v1)')) + '" value="' + esc(V.base_url || '') + '" autocomplete="off" spellcheck="false">' +
+      '<input class="vin" data-v-model placeholder="' + esc(modelPh || (z ? '模型名称' : 'Model')) + '" value="' + esc(V.model || '') + '" autocomplete="off" spellcheck="false"></div>' +
+      (customWarn ? '<div class="vnote err">' + esc(z ? '请填写 Base URL（以 /v1 结尾，后端会自动拼 /audio/transcriptions）' : 'Please fill the Base URL (ending /v1; the backend appends /audio/transcriptions)') + '</div>' : '') +
+      '<div class="vrow">' + keyRow + (keyUrl ? ' <a class="vlink" href="' + esc(keyUrl) + '" target="_blank" rel="noopener">' + (z ? '获取 Key ↗' : 'Get key ↗') + '</a>' : '') + '</div></div>';
+  }
+
+  const autoHtml = '<div class="vcard" style="cursor:default"><div class="vrow" style="align-items:center"><div style="flex:1">' +
+    '<div class="vct">' + (z ? '识别后自动发送' : 'Auto-send after transcription') + '</div>' +
+    '<div class="vnote">' + (z ? '转写文字插入输入框后直接发送，不再手动点发送' : 'Inserted text is sent right away instead of waiting for the send button') + '</div></div>' +
+    '<button class="tg' + (V.auto_send ? ' on' : '') + '" id="voice-autosend" data-v-autosend="1" aria-label="auto send"></button></div></div>';
+
+  const footHtml = '<div class="vfoot"><button class="btn" id="voice-save-btn" data-v-save="1">' + (z ? '保存设置' : 'Save') + '</button>' +
+    '<button class="btn" data-v-reset="1">' + (z ? '恢复默认' : 'Reset to defaults') + '</button></div>';
+
+  host.innerHTML = '<div class="srppg" style="' + SP_PAD + '"><div class="vwrap">' +
+    spHead(t('s_v'), z ? '选择语音识别引擎、语言与云端接入参数。' : 'Pick a speech engine, language and cloud connection.') +
+    engHtml + localHtml + langHtml + dsHtml + cloudHtml + autoHtml + footHtml +
+  '</div></div>';
+
+  const redraw = () => { renderVoicePage(host); };
+  const voicePatch = () => ({
+    engine: V.engine, language: V.language, preset: V.preset,
+    base_url: V.base_url || '', model: V.model || '', key: V.key || '', auto_send: !!V.auto_send
+  });
+  async function persist() {
+    try { await api('/config', { method: 'PATCH', body: { voice: voicePatch() } }); }
+    catch (e) { toast(e.message); }
+  }
+  async function voiceInstall() {
+    try { await api('/voice/install', { method: 'POST', body: {} }); }
+    catch (e) { toast(e.message); return; }
+    clearVPoll();
+    vPoll = setInterval(async () => {
+      let l;
+      try { VS = await vStatus(true); l = VS && VS.local; } catch (e) { return; }
+      const i = (l && l.install) || {};
+      redraw();
+      if (l && l.ready) { clearVPoll(); toast(z ? '本地语音引擎已就绪' : 'Local engine ready'); redraw(); }
+      else if (i.error) { clearVPoll(); }
+    }, 1000);
+  }
+
+  host.onclick = e => {
+    if (!host.querySelector('.srppg')) return;
+    const g = k => e.target.closest('[' + k + ']');
+    const en = g('data-v-engine');
+    if (en) { V.engine = en.dataset.vEngine; persist().then(redraw); return; }
+    const lg = g('data-v-lang');
+    if (lg) { V.language = lg.dataset.vLang; persist().then(redraw); return; }
+    const pr = g('data-v-preset');
+    if (pr) {
+      const id = pr.dataset.vPreset;
+      const p = presets.find(x => x.id === id);
+      const old = presets.find(x => x.id === V.preset);
+      V.preset = id;
+      if (p) {
+        const needFill = val => !val || (old && (val === old.base_url || val === old.model));
+        if (needFill(V.base_url)) V.base_url = p.base_url || '';
+        if (needFill(V.model)) V.model = p.model || '';
+      }
+      persist().then(redraw); return;
+    }
+    const au = g('data-v-autosend');
+    if (au) { V.auto_send = !V.auto_send; persist().then(redraw); return; }
+    const ib = g('data-v-install');
+    if (ib) { voiceInstall(); return; }
+    const sv = g('data-v-save');
+    if (sv) { persist().then(() => { toast(z ? '已保存' : 'Saved'); vStatus(true).then(redraw); }); return; }
+    const rs = g('data-v-reset');
+    if (rs) {
+      Object.assign(S.voice, DEF.voice);
+      persist().then(() => { toast(z ? '已恢复默认' : 'Defaults restored'); vStatus(true).then(redraw); });
+    }
+  };
+  host.oninput = e => {
+    const el = e.target;
+    if (!el || !el.dataset) return;
+    if (el.dataset.vKey) V.key = el.value;
+    else if (el.dataset.vBaseurl) V.base_url = el.value;
+    else if (el.dataset.vModel) V.model = el.value;
+  };
+}
+
 function panel() {
   if (pvs) pvs.stop = true;
+  clearVPoll();
   const p = $('#sp');
   p.innerHTML = '';
   let i = 0;
@@ -16753,6 +17151,8 @@ function panel() {
   if (tab === 'inj') { renderInjPage(p); return; }
   // 搜索供应商管理页自绘：卡片列表（排序 / 增删 / 启用 / 默认 / 密钥）。
   if (tab === 's') { $('#card').classList.add('wide'); renderSearchPage(p); return; }
+  // 语音输入页自绘：引擎选择 / 本地模型安装进度 / 语言 / DeepSeek / 云端预设 / 自动发送。
+  if (tab === 'v') { $('#card').classList.add('wide'); renderVoicePage(p); return; }
   // 右侧：大标题 + 说明，然后是设置项
   const z = S.lang === 'zh';
   const HD = {
@@ -17303,8 +17703,8 @@ function panel() {
   markHits();
 }
 
-function openSet() {
-  tab = 'g';
+function openSet(t) {
+  tab = t || 'g';
   nav();
   panel();
   $('#modal').classList.add('open');
@@ -17320,6 +17720,7 @@ function openSet() {
   document.querySelectorAll('.pop.open').forEach(p => p.classList.remove('open'));
 }
 const closeSet = () => {
+  clearVPoll();
   $('#modal').classList.remove('open');
   document.body.classList.remove('setopen');
   const dock = $('#dock');
@@ -23723,7 +24124,8 @@ async function boot() {
       sessionRetentionDays: c.session_retention_days ?? S.sessionRetentionDays,
       hooks: c.hooks ?? S.hooks,
       profiles: c.profiles ?? S.profiles,
-      activeProfile: c.active_profile ?? S.activeProfile
+      activeProfile: c.active_profile ?? S.activeProfile,
+      voice: c.voice ? Object.assign({}, DEF.voice, c.voice) : S.voice
     });
     // 独立浏览器窗口已删除：旧配置里的 linkTarget=window 一律按侧栏处理。
     if (S.linkTarget === 'window') S.linkTarget = 'side';
