@@ -4,6 +4,15 @@
 use crate::server::*;
 
 
+/// 语音输入 key 回显打码：与 providers 同款 `mask_key`；`hasKey` 由掩码是否非空推导。
+/// 抽成纯函数便于在不构造 `SharedState` 的前提下直接测 handler 侧语义。
+fn mask_voice_entry(vc: &mut Value) {
+    let masked = vc.get("key").and_then(|x| x.as_str()).map(mask_key).unwrap_or_default();
+    let has = !masked.is_empty();
+    vc["key"] = json!(masked);
+    vc["hasKey"] = json!(has);
+}
+
 pub(crate) async fn get_config(State(state): State<SharedState>) -> Response {
     let cfg = state.config.read().await;
     // 历史遗留值在回显侧也归一（让 UI 立即看到正确 context）
@@ -35,10 +44,7 @@ pub(crate) async fn get_config(State(state): State<SharedState>) -> Response {
     // 语音输入：云端 / DeepSeek 的 API Key 回显打码（写回侧同 providers 规则：
     // 带 `…`/`•` 掩码标记的值不覆盖真值）。
     if let Some(vc) = v.get_mut("voice") {
-        let masked = vc.get("key").and_then(|x| x.as_str()).map(mask_key).unwrap_or_default();
-        let has = !masked.is_empty();
-        vc["key"] = json!(masked);
-        vc["hasKey"] = json!(has);
+        mask_voice_entry(vc);
     }
     // P3：MCP 服务器的 env / headers value 常含令牌（npx 的 API key、http 传
     // 输的鉴权头），回显同样打码。写回侧由 merge_config 的 mask 标记规则兜底
@@ -794,4 +800,121 @@ pub(crate) async fn get_builtin_prompt(headers: HeaderMap, State(state): State<S
         "customized": !state.config.read().await.builtin_template.trim().is_empty(),
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::voice::{find_preset, LOCAL_MODEL_ID};
+    use serde_json::json;
+
+    #[test]
+    fn merge_voice_engine_whitelist() {
+        let mut c = Config::default();
+        merge_config(&mut c, &json!({"voice": {"engine": "cloud"}}));
+        assert_eq!(c.voice.engine, "cloud");
+        merge_config(&mut c, &json!({"voice": {"engine": "deepseek"}}));
+        assert_eq!(c.voice.engine, "deepseek");
+        merge_config(&mut c, &json!({"voice": {"engine": "local"}}));
+        assert_eq!(c.voice.engine, "local");
+        // 非法值被忽略，保留上一个合法值。
+        merge_config(&mut c, &json!({"voice": {"engine": "whisper.cpp"}}));
+        assert_eq!(c.voice.engine, "local");
+    }
+
+    #[test]
+    fn merge_voice_language_whitelist() {
+        let mut c = Config::default();
+        for ok in ["auto", "zh", "en", "yue", "ja", "ko"] {
+            merge_config(&mut c, &json!({"voice": {"language": ok}}));
+            assert_eq!(c.voice.language, ok);
+        }
+        merge_config(&mut c, &json!({"voice": {"language": "fr"}}));
+        assert_eq!(c.voice.language, "ko");
+    }
+
+    #[test]
+    fn merge_voice_preset_whitelist() {
+        let mut c = Config::default();
+        merge_config(&mut c, &json!({"voice": {"preset": "groq"}}));
+        assert_eq!(c.voice.preset, "groq");
+        assert!(find_preset("groq").is_some());
+        merge_config(&mut c, &json!({"voice": {"preset": "nope"}}));
+        assert_eq!(c.voice.preset, "groq");
+    }
+
+    #[test]
+    fn merge_voice_base_url_and_model_trim() {
+        let mut c = Config::default();
+        merge_config(
+            &mut c,
+            &json!({"voice": {"base_url": "  https://x.example/v1/  ", "model": "  my-model  "}}),
+        );
+        // 只 trim 两端空白；末尾斜杠不在 merge 层规范化（cloud_base_url 里去尾斜杠）。
+        assert_eq!(c.voice.base_url, "https://x.example/v1/");
+        assert_eq!(c.voice.model, "my-model");
+    }
+
+    #[test]
+    fn merge_voice_masked_key_does_not_overwrite_but_plain_key_does() {
+        let mut c = Config::default();
+        c.voice.key = "real-secret-key".into();
+        // 含 … 的掩码回显不覆盖真值。
+        merge_config(&mut c, &json!({"voice": {"key": "real…key"}}));
+        assert_eq!(c.voice.key, "real-secret-key");
+        // 含 • 的掩码回显同样不覆盖。
+        merge_config(&mut c, &json!({"voice": {"key": "••••"}}));
+        assert_eq!(c.voice.key, "real-secret-key");
+        // 明文 key 覆盖。
+        merge_config(&mut c, &json!({"voice": {"key": "brand-new-key"}}));
+        assert_eq!(c.voice.key, "brand-new-key");
+    }
+
+    #[test]
+    fn merge_voice_camel_and_snake_case_fields() {
+        let mut c = Config::default();
+        merge_config(
+            &mut c,
+            &json!({"voice": {"baseUrl": "https://camel.example/v1", "autoSend": true, "localModel": LOCAL_MODEL_ID}}),
+        );
+        assert_eq!(c.voice.base_url, "https://camel.example/v1");
+        assert!(c.voice.auto_send);
+        assert_eq!(c.voice.local_model, LOCAL_MODEL_ID);
+        // snake_case 同样生效。
+        merge_config(
+            &mut c,
+            &json!({"voice": {"base_url": "https://snake.example/v1", "auto_send": false}}),
+        );
+        assert_eq!(c.voice.base_url, "https://snake.example/v1");
+        assert!(!c.voice.auto_send);
+    }
+
+    #[test]
+    fn merge_voice_local_model_only_accepts_known_id() {
+        let mut c = Config::default();
+        merge_config(&mut c, &json!({"voice": {"localModel": "other-model"}}));
+        assert_eq!(c.voice.local_model, LOCAL_MODEL_ID);
+        merge_config(&mut c, &json!({"voice": {"localModel": LOCAL_MODEL_ID}}));
+        assert_eq!(c.voice.local_model, LOCAL_MODEL_ID);
+    }
+
+    #[test]
+    fn mask_voice_entry_masks_nonempty_key_and_flags_has_key() {
+        let mut vc = json!({"key": "sk-abcdefghijklmnop", "engine": "cloud"});
+        mask_voice_entry(&mut vc);
+        let key = vc["key"].as_str().unwrap();
+        assert!(key.contains('…'), "long key must be masked with …: {key}");
+        assert_eq!(vc["hasKey"], json!(true));
+
+        let mut short = json!({"key": "abc"});
+        mask_voice_entry(&mut short);
+        assert_eq!(short["key"], "•••");
+        assert_eq!(short["hasKey"], json!(true));
+
+        let mut empty = json!({"key": ""});
+        mask_voice_entry(&mut empty);
+        assert_eq!(empty["key"], json!(""));
+        assert_eq!(empty["hasKey"], json!(false));
+    }
 }

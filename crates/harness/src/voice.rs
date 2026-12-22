@@ -100,6 +100,8 @@ pub const LOCAL_ENGINE_NAME: &str = "sherpa-onnx + SenseVoice Small";
 pub const LOCAL_MODEL_ID: &str = "sense-voice";
 pub const LOCAL_MODEL_NAME: &str = "SenseVoice Small（int8）";
 pub const DEFAULT_LOCAL_MODEL: &str = LOCAL_MODEL_ID;
+/// 本地模型落盘目录名（`voice/model/<LOCAL_MODEL_DIR>/`）。
+pub const LOCAL_MODEL_DIR: &str = LOCAL_MODEL_ID;
 
 const SHERPA_VERSION: &str = "v2.0.4";
 const SHERPA_ASSET: &str = "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release.tar.bz2";
@@ -513,6 +515,7 @@ pub fn cloud_key(cfg: &Config) -> String {
 
 // ---------- 转写 ----------
 
+#[derive(Debug)]
 pub struct TranscribeOut {
     pub text: String,
     pub engine: &'static str,
@@ -868,5 +871,100 @@ mod tests {
                 assert!(!p.model.is_empty(), "{}", p.id);
             }
         }
+    }
+
+    #[test]
+    fn status_json_shape_is_path_independent() {
+        let cfg = Config::default();
+        let v = status_json(&cfg);
+        // 与磁盘路径无关的字段：默认 engine、DeepSeek 端点与限额。
+        assert_eq!(v["engine"], "local");
+        assert_eq!(v["deepseek"]["url"], DEEPSEEK_ASR_URL);
+        assert_eq!(v["deepseek"]["max_secs"], DEEPSEEK_MAX_SECS);
+        assert_eq!(v["deepseek"]["url"], "https://api.deepseek.com/v1/tools/asr");
+        assert_eq!(v["deepseek"]["max_secs"], 120);
+        // 预设表：6 条，id 齐全。
+        let presets = v["presets"].as_array().expect("presets array");
+        assert_eq!(presets.len(), 6);
+        let ids: Vec<&str> = presets
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        for want in ["siliconflow", "zhipu", "openai", "groq", "mistral", "custom"] {
+            assert!(ids.contains(&want), "missing preset {want}");
+        }
+        // 模型字节数 = model.int8.onnx 239_233_841 + tokens.txt 315_894。
+        assert_eq!(v["local"]["model_id"], LOCAL_MODEL_ID);
+        assert_eq!(v["local"]["model_bytes"], 239_549_735);
+    }
+
+    #[test]
+    fn cloud_base_url_trims_trailing_slash_and_custom_falls_back_empty() {
+        let mut v = VoiceConfig::default();
+        v.preset = "groq".into();
+        // 预设兜底：地址与模型都来自预设。
+        assert_eq!(cloud_base_url(&v).as_deref(), Some("https://api.groq.com/openai/v1"));
+        assert_eq!(cloud_model(&v), "whisper-large-v3-turbo");
+        // 显式填写优先；末尾斜杠被规范化掉。
+        v.base_url = "https://my.proxy/v1/".into();
+        v.model = "my-model".into();
+        assert_eq!(cloud_base_url(&v).as_deref(), Some("https://my.proxy/v1"));
+        assert_eq!(cloud_model(&v), "my-model");
+        // custom 预设没有默认值：留空 → None / ""。
+        v.preset = "custom".into();
+        v.base_url.clear();
+        v.model.clear();
+        assert_eq!(cloud_base_url(&v), None);
+        assert_eq!(cloud_model(&v), "");
+    }
+
+    #[test]
+    fn deepseek_key_prefers_voice_then_provider_then_empty() {
+        let mut cfg = Config::default();
+        // 默认 deepseek provider 的 key 为空 → 取不到。
+        assert!(deepseek_key(&cfg).is_empty());
+        // providers 里 id=deepseek 的 key 兜底。
+        cfg.providers
+            .iter_mut()
+            .find(|p| p.id == "deepseek")
+            .unwrap()
+            .key = "prov-key-123".into();
+        assert_eq!(deepseek_key(&cfg), "prov-key-123");
+        // 语音专用 key 优先于 provider key。
+        cfg.voice.key = "voice-key-abc".into();
+        assert_eq!(deepseek_key(&cfg), "voice-key-abc");
+    }
+
+    #[tokio::test]
+    async fn transcribe_rejects_non_wav_body() {
+        let cfg = Config::default();
+        let err = transcribe(&cfg, b"not a wav".to_vec()).await.unwrap_err();
+        assert!(err.contains("WAV") || err.contains("格式"), "err: {err}");
+    }
+
+    #[tokio::test]
+    async fn transcribe_valid_wav_header_without_local_engine_fails() {
+        let cfg = Config::default();
+        // 拼一个最小合法 WAV 头（RIFF....WAVE），测试环境不下载本地引擎。
+        let mut wav = vec![0u8; 44];
+        wav[0..4].copy_from_slice(b"RIFF");
+        wav[8..12].copy_from_slice(b"WAVE");
+        let err = transcribe(&cfg, wav).await.unwrap_err();
+        assert!(err.contains("本地语音引擎") || err.contains("模型"), "err: {err}");
+    }
+
+    #[test]
+    fn clean_text_strips_more_tags_and_collapses_whitespace() {
+        assert_eq!(clean_text("<|withitn|>你好"), "你好");
+        assert_eq!(clean_text("<|NEUTRAL|> <|Speech|> 世界"), "世界");
+        assert_eq!(clean_text("<|woitn|>嗯。"), "嗯。");
+        // 换行 / 制表 / 连续空白折叠成单个空格。
+        assert_eq!(clean_text("a\n\t  b"), "a b");
+    }
+
+    #[test]
+    fn parse_sherpa_output_joins_json_lines_and_cleans_tags() {
+        let out = "{\"text\":\"<|zh|>你好\"}\n{\"text\":\"<|withitn|>世界\"}\n";
+        assert_eq!(parse_sherpa_output(out), "你好 世界");
     }
 }
