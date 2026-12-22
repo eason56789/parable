@@ -47,24 +47,6 @@ pub struct SearchItem {
     pub snippet: String,
 }
 
-/// 一条「交付文件」声明（`present` 工具的结果）：界面把它渲染成文件卡片，
-/// 点击可预览 / 用默认应用打开 / 在文件夹中显示。
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct PresentedFile {
-    /// 规范化后的绝对路径（前端定位文件用）。
-    pub path: String,
-    /// 相对工作区的路径（`/` 分隔；前端侧栏预览按相对路径打开）。
-    pub rel: String,
-    /// 文件名（basename）。
-    pub name: String,
-    /// 模型给用户的一句话说明（可为空；空时界面回退到扩展名）。
-    #[serde(default)]
-    pub description: String,
-    /// 文件大小（字节）。
-    #[serde(default)]
-    pub size: u64,
-}
-
 #[derive(Debug, Clone)]
 pub enum DisplayKind {
     Plain(String),
@@ -72,11 +54,9 @@ pub enum DisplayKind {
     Search {
         query: String,
         provider: String,
+        /// 搜索档位：`quick`（简单事实题轻量单搜）/ `deep`（复杂调研）。
+        depth: String,
         items: Vec<SearchItem>,
-    },
-    /// `present` 工具的交付文件：界面渲染成文件卡片（参考 DSH 的交付文件卡片）。
-    Presented {
-        files: Vec<PresentedFile>,
     },
     FileRead {
         path: String,
@@ -133,11 +113,8 @@ impl DisplayKind {
             DisplayKind::Todo(items) => json!({
                 "kind":"todo","todos": items
             }),
-            DisplayKind::Search { query, provider, items } => json!({
-                "kind":"search","query": query,"provider": provider,"items": items
-            }),
-            DisplayKind::Presented { files } => json!({
-                "kind":"presented","files": files
+            DisplayKind::Search { query, provider, depth, items } => json!({
+                "kind":"search","query": query,"provider": provider,"depth": depth,"items": items
             }),
             DisplayKind::Image { media_type, data } => json!({
                 "kind":"image","media_type": media_type,"data": data
@@ -275,7 +252,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill" | "mcp_list" | "present"
+                    | "read_skill" | "mcp_list"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -443,7 +420,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill" | "mcp_list" | "present"
+                    | "read_skill" | "mcp_list"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -769,7 +746,6 @@ const GATED_INFO_TOOLS: &[&str] = &[
     "read_skill",
     "todo_write",
     "ask_user",
-    "present",
 ];
 
 /// Process-wide memo for the tool schema list. Keyed by everything the
@@ -1078,24 +1054,6 @@ impl Registry {
                 }), &["question"]),
             },
             ToolSpec {
-                name: "present".into(),
-                description: "Declare existing files as final deliverables for the user. \
-The app shows them as file cards with preview / open / reveal actions, so call it once the files are final. \
-Use it when the user needs a separate file, especially Office documents, spreadsheets, slide decks, images, PDFs, archives or reports — prefer your final response when plain text suffices. \
-Do not call it just to list edited source files. \
-The user opens the current files; their contents are not copied.".into(),
-                input_schema: obj(json!({
-                    "files": {
-                        "type": "array",
-                        "description": "Usually the 1-2 most important deliverables; at most 4 per call (hard limit 8).",
-                        "items": obj(json!({
-                            "path": str_prop("Path of an existing regular file inside the workspace. Relative paths use the workspace root."),
-                            "description": str_prop("Brief description for the user, shown on the file card."),
-                        }), &["path"]),
-                    },
-                }), &["files"]),
-            },
-            ToolSpec {
                 name: "settings_get".into(),
                 description: "Read the app's live settings (theme, font size, permission mode, thinking level, notification prefs, compaction thresholds, work hours…). Returns the current values plus the list of keys you can change. Read-only.".into(),
                 input_schema: obj(json!({
@@ -1129,8 +1087,12 @@ The user opens the current files; their contents are not copied.".into(),
                         "Search the web. One tool, several providers — pass `provider` to pick one:\n\
                          - \"anysearch\": AnySearch aggregated API across 22+ verticals (general, finance, code, legal, academic …), structured title/URL/snippet, anonymous OK.\n\
                          - \"deepseek\": DeepSeek search engine, ranked results with rich summaries; supports site:/-site:/quoted phrases. Requires the DeepSeek API key (configured: {}).\n\
-                         - \"engines\": concurrent scraping of Bing, Baidu, 360, DuckDuckGo and Sogou, one block per engine.\n\
+                         - \"engines\": scraping of Bing/Baidu/360/DuckDuckGo/Sogou, one block per engine (quick mode only queries Bing + DuckDuckGo).\n\
                          Omit `provider` (or pass \"auto\") to let the user's configured default decide (currently: {pref}). Providers enabled by the user: {list}.\n\
+                         \n\
+                         `depth` picks how big this search should be (default \"quick\"):\n\
+                         - \"quick\": ONE lightweight search for a simple factual question (a date, a definition, a single fact — e.g. \"what happened in 1729\"). Returns only a few results (3 by default) with short snippets, single provider, no page content. Call it once, then answer directly from the results — do NOT escalate to more searches, more providers or deep unless the snippets really don't contain the answer.\n\
+                         - \"deep\": for complex research that needs breadth (multi-fact investigations, comparisons, surveys). More results (8 by default), full multi-engine coverage, optional page content (`need_content`). In deep research, issue several `web_search` calls IN THE SAME REPLY (parallel tool calls: different sub-queries/angles and/or different providers) — they run concurrently; do not run them serially one reply at a time.\n\
                          Returns numbered results laid out as source · date / title / URL / snippet. Use this whenever a question needs current or factual information from the internet — prefer it over guessing.",
                         if self.search_key.trim().is_empty() { "no" } else { "yes" },
                     )
@@ -1138,14 +1100,15 @@ The user opens the current files; their contents are not copied.".into(),
                 input_schema: obj(json!({
                     "query": str_prop("Search keywords (1-256 chars). DeepSeek also supports site:, -site:, and quoted phrases"),
                     "provider": str_prop("Which search provider to use: \"auto\" (default, follow the user's setting), \"anysearch\", \"deepseek\", or \"engines\""),
-                    "count": int_prop("Number of results, 1-10 for anysearch (default 8) / 1-50 for deepseek"),
-                    "need_content": json!({"type":"boolean","description":"Also return page content per result (heavier, default false)"}),
+                    "depth": str_prop("Search depth: \"quick\" (default) = one lightweight search (3-5 results) and answer simple factual questions directly from it; \"deep\" = more results + full engine coverage for complex research (call web_search several times in parallel in one reply instead of one at a time)"),
+                    "count": int_prop("Number of results: quick 1-4 for anysearch / 1-5 for deepseek (default 3); deep 1-10 for anysearch / 1-50 for deepseek (default 8)"),
+                    "need_content": json!({"type":"boolean","description":"deep only: also return page content per result (heavier, default false; forced off in quick)"}),
                     "ori_question": str_prop("DeepSeek only: the user's original question (optional, aids ranking)"),
                     "tag": str_prop("AnySearch only: optional vertical tag, a {domain}.{sub_domain} pair like \"finance.quote\", \"code.snippet\", \"academic.paper\""),
                     "zone": str_prop("AnySearch only: \"cn\" or \"intl\""),
                     "language": str_prop("AnySearch only: language code like \"zh-CN\" or \"en\""),
                     "params": json!({"type":"object","description":"AnySearch tag-specific capability parameters","additionalProperties": true}),
-                    "max_bytes": int_prop("Engines only: max characters per platform (default 3500)"),
+                    "max_bytes": int_prop("Engines only: max characters per platform (deep default 3500, quick default 1200)"),
                 }), &["query"]),
             },
             ToolSpec {
@@ -1755,7 +1718,6 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "background_kill" => self.background_kill(args, ctx).await,
             "todo_write" => self.todo_write(args, ctx).await,
             "ask_user" => self.ask_user(args, ctx).await,
-            "present" => self.present(args, ctx).await,
             "list_models" => self.list_models_tool(args, ctx).await,
             "settings_get" => self.settings_get(args, ctx).await,
             "settings_set" => self.settings_set(args, ctx).await,
@@ -2632,88 +2594,6 @@ you cannot switch models yourself.",
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
-        })
-    }
-
-    /// `present`：把已存在的文件声明为最终交付物。只做校验，不搬移、不复制
-    /// 内容；界面拿到 `DisplayKind::Presented` 后渲染成文件卡片（参照 DSH 的
-    /// 交付文件卡片：网格 + 点击预览 + 打开 / 在文件夹中显示）。
-    ///
-    /// 校验口径对齐 DSH：1..=8 个文件（建议 1-2 个、最多 4 个每调用），每个
-    /// 路径必须是工作区内已存在的普通文件——不存在就报错让模型先建文件再来，
-    /// 而不是静默展示一张点开 404 的卡片。
-    async fn present(&self, a: &Value, _ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
-        const MAX_FILES: usize = 8;
-        let arr = a["files"].as_array().ok_or_else(|| {
-            HarnessError::Tool(
-                "`files` is required and must be an array of {path, description?}".into(),
-            )
-        })?;
-        if arr.is_empty() || arr.len() > MAX_FILES {
-            return Err(HarnessError::Tool(format!(
-                "present accepts 1 to {MAX_FILES} files per call"
-            )));
-        }
-        let ws_clean = self.workspace.to_string_lossy().replace('\\', "/");
-        let ws_clean = ws_clean.trim_end_matches('/');
-        let mut files: Vec<PresentedFile> = Vec::with_capacity(arr.len());
-        for item in arr {
-            let raw = item["path"].as_str().unwrap_or("").trim();
-            if raw.is_empty() {
-                return Err(HarnessError::Tool(
-                    "present requires a non-empty file path".into(),
-                ));
-            }
-            let path = fs::resolve_within(&self.workspace, raw)?;
-            let meta = match std::fs::metadata(&path) {
-                Ok(m) => m,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(HarnessError::Tool(format!(
-                        "Cannot present {raw}: file not found. Check the path, create the file if needed, and retry."
-                    )));
-                }
-                Err(e) => return Err(HarnessError::Io(e)),
-            };
-            if !meta.is_file() {
-                return Err(HarnessError::Tool(format!(
-                    "Cannot present {raw}: not a regular file"
-                )));
-            }
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let p_clean = path.to_string_lossy().replace('\\', "/");
-            let rel = p_clean
-                .strip_prefix(&format!("{ws_clean}/"))
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| name.clone());
-            let description = item["description"]
-                .as_str()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            files.push(PresentedFile {
-                path: path.to_string_lossy().into_owned(),
-                rel,
-                name,
-                description,
-                size: meta.len(),
-            });
-        }
-        let n = files.len();
-        Ok(ToolOutcome {
-            ok: true,
-            title: if n == 1 {
-                "Presented 1 file".into()
-            } else {
-                format!("Presented {n} files")
-            },
-            for_model: files
-                .iter()
-                .map(|f| format!("Presented {}", f.rel))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            display: DisplayKind::Presented { files },
         })
     }
 
@@ -4500,7 +4380,6 @@ mod tests {
             "background_kill",
             "git_commit",
             "git_worktree",
-            "present",
         ] {
             assert!(names.contains(&want), "{want} must be declared");
         }
@@ -4650,84 +4529,16 @@ mod tests {
         assert!(out.ok);
     }
 
-    /// present 的落库形态必须是结构化的文件卡片数据（前端按 kind=presented 渲染），
-    /// 且只接受工作区内真实存在的普通文件；坏路径 / 目录 / 越界 / 超量都要明确报错。
-    #[tokio::test]
-    async fn present_emits_file_cards_and_validates_paths() {
-        let _home = crate::testutil::TestHome::new("present-tool");
-        let ws = std::env::temp_dir().join("parable-present-test-ws");
-        let _ = std::fs::remove_dir_all(&ws);
-        std::fs::create_dir_all(ws.join("out")).unwrap();
-        std::fs::write(ws.join("out").join("report.pdf"), b"pdf-bytes").unwrap();
-        std::fs::write(ws.join("notes.md"), b"# hi").unwrap();
-
-        let ctx = gate_test_ctx(true); // plan 模式白名单内也应放行
-        let reg = Registry::new(ws.clone());
-        let out = reg
-            .execute(
-                "present",
-                &serde_json::json!({"files":[
-                    {"path":"out/report.pdf","description":"月度报告"},
-                    {"path":"notes.md"}
-                ]}),
-                &ctx,
-            )
-            .await
-            .expect("present must succeed for real workspace files");
-        assert!(out.ok);
-        assert_eq!(out.title, "Presented 2 files");
-        assert!(out.for_model.contains("Presented out/report.pdf"));
-        let payload = out.display.to_payload();
-        assert_eq!(payload["kind"], "presented");
-        let files = payload["files"].as_array().unwrap();
-        assert_eq!(files.len(), 2);
-        assert_eq!(files[0]["name"], "report.pdf");
-        assert_eq!(files[0]["rel"], "out/report.pdf");
-        assert_eq!(files[0]["description"], "月度报告");
-        assert_eq!(files[0]["size"], 9);
-        assert_eq!(files[1]["rel"], "notes.md");
-        assert_eq!(files[1]["description"], "");
-
-        // 不存在的文件 → 工具错误，而不是静默给一张 404 卡片
-        let err = reg
-            .execute("present", &serde_json::json!({"files":[{"path":"nope.md"}]}), &ctx)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("file not found"), "got {err}");
-        // 目录不是普通文件
-        let err = reg
-            .execute("present", &serde_json::json!({"files":[{"path":"out"}]}), &ctx)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("not a regular file"), "got {err}");
-        // 空列表 / 超量 / 空路径
-        assert!(reg
-            .execute("present", &serde_json::json!({"files":[]}), &ctx)
-            .await
-            .is_err());
-        let many: Vec<_> = (0..9).map(|_| serde_json::json!({"path":"notes.md"})).collect();
-        assert!(reg
-            .execute("present", &serde_json::json!({"files": many}), &ctx)
-            .await
-            .is_err());
-        assert!(reg
-            .execute("present", &serde_json::json!({"files":[{"path":"  "}]}), &ctx)
-            .await
-            .is_err());
-        // 越界路径拒绝
-        let outside = ws.parent().unwrap().join("parable-present-outside.txt");
-        std::fs::write(&outside, b"x").unwrap();
-        let err = reg
-            .execute(
-                "present",
-                &serde_json::json!({"files":[{"path": outside.to_string_lossy()}]}),
-                &ctx,
-            )
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("outside the workspace"), "got {err}");
-        std::fs::remove_file(&outside).ok();
-        std::fs::remove_dir_all(&ws).ok();
+    /// `present` 工具已移除：交付文件改由最终回复正文里的 Markdown 文件链接承载，
+    /// specs 里不得再出现这个工具名。
+    #[test]
+    fn present_tool_is_removed() {
+        let reg = Registry::new(std::path::PathBuf::from("."));
+        let names: Vec<&str> = reg.build_specs().iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            !names.contains(&"present"),
+            "the present tool must no longer be declared"
+        );
     }
 
     /// permissions.toml 的 deny 规则必须重新覆盖名单内的工具（此前失效）。

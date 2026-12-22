@@ -3050,6 +3050,15 @@ body.kbopen{height:var(--vvh,100%)}
 a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .srsnip{font-size:13px;line-height:1.65;color:var(--fg2);white-space:pre-wrap;word-break:break-word}
 .srp-empty{color:var(--fg2);font-size:13px;padding:8px 2px}
+/* 搜索档位徽标：quick = 简单事实题的单次轻量搜；deep = 复杂调研 */
+.srdepthrow{display:flex}
+.srdepth{display:inline-flex;align-items:center;font-size:11px;font-weight:600;line-height:18px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--fg2);background:var(--bubble)}
+.srdepth.quick{color:#2f9e6e;border-color:rgba(47,158,110,.45)}
+.srdepth.deep{color:#6d5cff;border-color:rgba(109,92,255,.45)}
+.srlist.sr-quick{gap:8px}
+.srlist.sr-quick .sritem{padding:10px 12px}
+.srlist.sr-quick .srtitle{font-size:14px}
+.srlist.sr-quick .srsnip{font-size:12.5px}
 
 /* ---- 设置 → 搜索供应商管理页（RikkaHub 风格卡片列表） ---- */
 .srppg .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
@@ -3118,7 +3127,6 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .pf-act:hover{background:var(--hov)}
 .pf-act svg{width:15px;height:15px}
 @media (max-width:640px){.pfgrid{grid-template-columns:minmax(0,1fr)}}
-
 /* ---- 语音输入：composer 麦克风按钮 ---- */
 #micbtn.rec{color:var(--danger-bg);animation:micPulse 1.2s ease-in-out infinite}
 #micbtn.busy{opacity:.55;animation:micSpin 1s linear infinite}
@@ -3155,6 +3163,12 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .vfoot{display:flex;gap:10px;align-items:center;margin-top:6px}
 #voice-install-btn{display:inline-flex;align-items:center;gap:6px;width:fit-content}
 #voice-install-btn svg{width:15px;height:15px;flex:none}
+
+/* 正文（Markdown 段落 .ab）里由本地文件链接渲染出的卡片组：只调留白，
+   .pfcard 本体样式一律复用上方既有规则，不另写。 */
+.ab .pfwrap{margin:.35em 0 .75em}
+.ab .pfwrap .pfgrid{padding:2px 0}
+.ab .pfwrap .pf-more{padding:0 0 4px}
 </style>
 </head>
 <body>
@@ -6038,7 +6052,7 @@ const AG_COLORS = [
   ['purple', '#885CF5'], ['orange', '#ED712E'], ['pink', '#EB4699'], ['cyan', '#54B9A6']
 ];
 const AG_TOOLS = ['read_file', 'write_file', 'edit_file', 'list_dir', 'glob', 'grep', 'bash',
-  'web_search', 'web_fetch', 'todo_write', 'read_skill', 'ask_user', 'spawn_agent', 'present'];
+  'web_search', 'web_fetch', 'todo_write', 'read_skill', 'ask_user', 'spawn_agent'];
 const agColor = k => (AG_COLORS.find(c => c[0] === k) || AG_COLORS[1])[1];
 /* ZCode 瓦片脸：rx=7 圆角机身 + 两只药丸眼（idle 表情的静态版）。
    子代理的头像就是它——智能体库行、启动弹窗、颜色选择器共用这一张脸。 */
@@ -6705,6 +6719,20 @@ async function inline(cur, text, sig, inst, sp0) {
     a.rel = 'noopener';
     return a;
   };
+  const mkPffile = (label, href, f) => {
+    const a = document.createElement('a');
+    a.className = 'pffile';
+    a.href = href;
+    a.dataset.pffile = '1';
+    a.dataset.rel = f.rel;
+    a.dataset.abs = f.abs;
+    a.dataset.name = f.name;
+    a.dataset.label = label;
+    if (f.title) a.dataset.title = f.title;
+    a.textContent = label;
+    return a;
+  };
+  const inCode = () => !!(inl && inl.tagName === 'CODE');
   const mk = ch => {
     if (!an) {
       const l = cur.lastChild;
@@ -6720,6 +6748,11 @@ async function inline(cur, text, sig, inst, sp0) {
     // 链接：[文字](url)，三步收集；未闭合的在这里也当正文吐出。
     if (linkLabel !== null) {
       const ch = text[i];
+      if (inCode()) {
+        for (const c of '[' + linkLabel + ch) cur.append(mk(c));
+        linkLabel = null; linkUrl = null;
+        continue;
+      }
       if (ch === ']') { linkUrl = ''; continue; }
       if (ch === '[' || ch === '\n') {
         for (const c of '[' + linkLabel + ch) cur.append(mk(c));
@@ -6730,15 +6763,28 @@ async function inline(cur, text, sig, inst, sp0) {
     }
     if (linkUrl !== null) {
       const ch = text[i];
+      if (inCode()) {
+        for (const c of '[' + (linkLabel || '') + ']' + linkUrl + ch) cur.append(mk(c));
+        linkLabel = null; linkUrl = null;
+        continue;
+      }
       if (linkUrl === '' && ch === '(') { continue; }
       if (ch === ')') {
-        const href = (linkUrl || '').trim();
-        if (/^https?:\/\//i.test(href)) {
+        const rawTgt = (linkUrl || '').trim();
+        const { href, title } = parseMdLinkTarget(rawTgt);
+        const label = linkLabel || href;
+        const loc = pfLocalLink(href);
+        if (loc) {
+          loc.title = title; loc.label = label;
           if (inl) { cur = host; inl = null; }
-          host.append(mkA(linkLabel || href, href));
+          host.append(mkPffile(label, href, loc));
+          cur = host;
+        } else if (/^https?:\/\//i.test(href)) {
+          if (inl) { cur = host; inl = null; }
+          host.append(mkA(label, href));
           cur = host;
         } else {
-          for (const c of '[' + (linkLabel || '') + '](' + href + ')') cur.append(mk(c));
+          for (const c of '[' + label + '](' + rawTgt + ')') cur.append(mk(c));
         }
         linkLabel = null; linkUrl = null;
         continue;
@@ -6750,7 +6796,7 @@ async function inline(cur, text, sig, inst, sp0) {
       }
       linkUrl += ch; continue;
     }
-    if (text[i] === '[') { linkLabel = ''; continue; }
+    if (text[i] === '[' && !inCode()) { linkLabel = ''; continue; }
     const tg = text.startsWith('**', i) ? 'strong' : text[i] === '`' ? 'code' : null;
     // Tolerate an unclosed marker: models often write `**标题` with no closing
     // `**`. Treat it as bold and let the newline (or end of text) close it,
@@ -6816,6 +6862,22 @@ function iwrite(st, text, sig) {
     // 点击由 document 上的委托统一处理（协议白名单 + linkTarget 路由）
     return a;
   };
+  // 本地文件链接：正文里的可点链接形态，点击由委托统一走预览/默认应用；
+  // 对应的交付卡片由 renderBlock 混合兜底扫描 a.pffile 后补挂。
+  const mkPffile = (label, href, f) => {
+    const a = document.createElement('a');
+    a.className = 'pffile';
+    a.href = href;
+    a.dataset.pffile = '1';
+    a.dataset.rel = f.rel;
+    a.dataset.abs = f.abs;
+    a.dataset.name = f.name;
+    a.dataset.label = label;
+    if (f.title) a.dataset.title = f.title;
+    a.textContent = label;
+    return a;
+  };
+  const inCode = () => !!(st.inl && st.inl.tagName === 'CODE');
   const appendNode = node => {
     if (st.inl) { st.cur = st.ih; st.inl = null; }
     st.ih.append(node);
@@ -6845,6 +6907,12 @@ function iwrite(st, text, sig) {
     // 把半截 `[标题](https://…` 当正文显示。
     if (st.linkState === 'label') {
       const ch = s[i];
+      // 行内代码里的 [...] 不是链接：原样吐出，不进链接状态机。
+      if (inCode()) {
+        for (const c of '[' + st.linkLabel + ch) st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
       if (ch === ']') { st.linkState = 'url'; st.linkUrl = ''; continue; }
       if (ch === '[' || ch === '\n') {
         // 不是合法链接：已收集的内容当普通文字吐回去（含当前字符）。
@@ -6857,6 +6925,11 @@ function iwrite(st, text, sig) {
     }
     if (st.linkState === 'url') {
       const ch = s[i];
+      if (inCode()) {
+        for (const c of '[' + st.linkLabel + ']' + st.linkUrl + ch) st.cur.append(mk(c));
+        st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
+        continue;
+      }
       // `]` 之后必须紧跟 `(` 才是 Markdown 链接；否则 `[xxx]` 只是普通方括号，
       // 原样吐回去（含刚吃掉的 `]`，且不补 `(`）。
       if (st.linkUrl === '') {
@@ -6867,10 +6940,15 @@ function iwrite(st, text, sig) {
       }
       if (ch === ')') {
         // url 以占位的 '(' 开头（见上），去掉它才是真正的地址。
-        const href = st.linkUrl.replace(/^\(/, '').trim();
+        const rawTgt = st.linkUrl.replace(/^\(/, '').trim();
+        const { href, title } = parseMdLinkTarget(rawTgt);
         const label = st.linkLabel || href;
-        if (/^https?:\/\//i.test(href)) appendNode(mkA(label, href));
-        else for (const c of '[' + label + '](' + href + ')') st.cur.append(mk(c));
+        const loc = pfLocalLink(href);
+        if (loc) {
+          loc.title = title; loc.label = label;
+          appendNode(mkPffile(label, href, loc));
+        } else if (/^https?:\/\//i.test(href)) appendNode(mkA(label, href));
+        else for (const c of '[' + label + '](' + rawTgt + ')') st.cur.append(mk(c));
         st.linkState = null; st.linkLabel = ''; st.linkUrl = '';
         continue;
       }
@@ -6883,7 +6961,7 @@ function iwrite(st, text, sig) {
       st.linkUrl += ch;
       continue;
     }
-    if (s[i] === '[') { st.linkState = 'label'; st.linkLabel = ''; continue; }
+    if (s[i] === '[' && !inCode()) { st.linkState = 'label'; st.linkLabel = ''; continue; }
     const isBold = s.startsWith('**', i);
     const isCode = s[i] === '`';
     // A marker may straddle two chunks. Only a lone trailing `*` / `` ` `` is
@@ -7062,6 +7140,9 @@ function swrite(st, text, sig) {
   const k = classifyBlock(st.buf);
   if (k === 'code') { streamCode(st); return; }
   if (k === 'p' && st.el && st.kind === 'p' && st.inline) {
+    // 含本地文件链接的段禁用增量写入：链接会被逐字拆开、触发不出卡片，
+    // 改由每个 delta 走整块 rebuild（与图片段同策略）。
+    if (pfHasLocalMdLink(st.buf)) { st.dirty = true; scheduleRebuild(st); return; }
     // 散文：只追加新字符，逐字动画才不会被整块重渲打断。
     const delta = st.buf.slice(st.rendered.length);
     if (delta) iwrite(st.inline, delta, sig);
@@ -7181,7 +7262,8 @@ function rebuildBlock(st) {
   // 普通字符逐字打出来，而下一个 delta 又只能追加在图片之后——顺序和语法都
   // 会错。改由每个 delta 走一次 rebuildBlock，图片由 renderRichInline 负责。
   const hasImg = /!\[[^\]\n]*\]\(/.test(st.buf);
-  st.inline = (!hasImg && st.kind === 'p' && wrapper.children.length === 1 && wrapper.firstElementChild.tagName === 'P')
+  const hasLink = pfHasLocalMdLink(st.buf);
+  st.inline = (!hasImg && !hasLink && st.kind === 'p' && wrapper.children.length === 1 && wrapper.firstElementChild.tagName === 'P')
     ? mkInline(wrapper.firstElementChild) : null;
 }
 
@@ -7330,6 +7412,34 @@ function renderCode(host, text) {
  * by line type instead of being classified from the first line alone.
  */
 function renderBlock(host, text, ink, noanim = true) {
+  const t0 = text.replace(/^\n+|\n+$/g, '');
+  if (!t0.trim()) return;
+  // 整段就是一组本地文件链接：直接渲染成交付卡片网格，不输出 ul/li/原始 markdown。
+  const pure = pfBlockCards(t0);
+  if (pure) { host.append(pfCardGrid(pure)); return; }
+  const before = host.childElementCount;
+  renderBlockInner(host, t0, ink, noanim);
+  // 混合正文兜底：扫描本块新增子节点里的 a.pffile，去重后补挂交付卡片网格。
+  // 纯卡片块不产生 a.pffile，这里不会重复挂网。
+  const added = [...host.children].slice(before);
+  const seen = new Set(); const files = [];
+  added.forEach(n => n.querySelectorAll('a.pffile').forEach(a => {
+    // 标题行紧跟混合正文时 renderBlockInner 会递归调 renderBlock：内层已挂过
+    // 卡片网的锚点带 pfc 标记，外层不得再收一遍重复挂网。
+    if (a.dataset.pfc) return;
+    const key = a.dataset.abs || a.dataset.rel || a.dataset.name;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    a.dataset.pfc = '1';
+    const f = { rel: a.dataset.rel || '', abs: a.dataset.abs || '', name: a.dataset.name || '',
+      previewable: pfCanPreview(a.dataset.name), label: a.dataset.label || '', title: a.dataset.title || '' };
+    f.desc = pfDesc(f, f.label, f.title);
+    files.push(f);
+  }));
+  if (files.length) host.append(pfCardGrid(files));
+}
+
+function renderBlockInner(host, text, ink, noanim = true) {
   const t0 = text.replace(/^\n+|\n+$/g, '');
   if (!t0.trim()) return;
   if (/^```/.test(t0)) {
@@ -7943,10 +8053,10 @@ function foldTurnProcess(a) {
   const kids = [...ab.children];
   const isProc = n => n.classList.contains('th') || n.classList.contains('ec') ||
     n.classList.contains('tgrp') || n.classList.contains('chgbar');
-  // 交付文件卡（present）永不折进过程里：它是这一轮的成果展示，不是过程注脚。
+  // 交互卡（ask_user / 等待授权 / 带提问体的卡）永不折进过程里。
   // 收尾折叠（foldTurnProcess）与工具组折叠（compactToolRuns）都认它为边界。
   const keepOut = n => n.classList.contains('ec') &&
-    (n.dataset.tool === 'ask_user' || n.dataset.tool === 'present' ||
+    (n.dataset.tool === 'ask_user' ||
       n.dataset.st === 'wait' || !!n.querySelector(':scope > .pm > *'));
   // 从尾部量出「必须留在外面」的那一小段：先是交互卡 / 交付文件卡，再是最后一段正文。
   // 其余（思考块、工具卡、工具组、中间叙述）全部进壳 —— 这才是「已工作 X」
@@ -8166,7 +8276,6 @@ function tgBoundary(el) {
   if (!c.contains('ec')) return true;     // 正文 / steerline / 错误行 / 压缩提示等
   // 需要用户交互的卡片永不折叠：问答卡、正在等待授权的卡
   if (el.dataset.tool === 'ask_user') return true;
-  if (el.dataset.tool === 'present') return true;  // 交付文件卡：本轮成果，不进工具组
   if (el.dataset.st === 'wait') return true;
   if (el.querySelector(':scope > .pm > *')) return true;
   return false;
@@ -8701,7 +8810,7 @@ function attachChangeBar(a0, sid, gen0, turnId) {
 const TOOL_ICON = {
   read_file:'file', write_file:'edit', edit_file:'edit', list_dir:'folder',
   glob:'search', grep:'search', bash:'terminal', todo_write:'plan',
-  ask_user:'ask', web_fetch:'globe', web_search:'search', present:'file',
+  ask_user:'ask', web_fetch:'globe', web_search:'search',
   browser_screenshot:'globe', browser_axtree:'search', browser_click:'globe',
   browser_type:'edit', browser_key:'terminal', browser_scroll:'globe',
   browser_navigate:'globe',
@@ -8785,7 +8894,7 @@ async function putInBackground(card) {
 function showArgsBody(e, mode) {
   const toolName = e.dataset.tool || '';
   const raw = e.dataset.args;
-  if (!raw || toolName.startsWith('doc_') || toolName === 'present' || e.querySelector('.rawargs, .ecmd')) return;
+  if (!raw || toolName.startsWith('doc_') || e.querySelector('.rawargs, .ecmd')) return;
   // bash/shell：命令本体行（ZCode 同款「详情读原始 input」），不走 JSON 噪音。
   // mode 决定动效档位：live=打字+走光 / ghost=切回重放 / static=落库重建。
   if (toolName === 'bash' || toolName === 'shell') {
@@ -9056,6 +9165,184 @@ async function pfOpenNative(abs) {
   catch (e) { toast(e.message); }
 }
 
+/* ---- Markdown 正文里的本地文件链接 → 交付文件卡片 ----
+   助手在正文里写的本地文件路径链接（相对路径 / 盘符绝对路径 / file://），
+   由前端渲染成与 present 工具同款的交付卡片；样式与交互全部复用上方
+   .pfcard 体系，这里只补识别、拼装与兜底。 */
+
+/** 解析 Markdown 链接括号里的目标：`path "title"` / `path 'title'` /
+ *  `path (title)` / `<path with spaces>`，拆出 href 与 title。 */
+function parseMdLinkTarget(raw) {
+  let s = String(raw == null ? '' : raw).trim();
+  let title = '';
+  if (s.startsWith('<') && s.endsWith('>')) s = s.slice(1, -1).trim();
+  const tm = s.match(/^(\S+)\s+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\))\s*$/);
+  if (tm) {
+    title = tm[2] != null ? tm[2] : (tm[3] != null ? tm[3] : (tm[4] || ''));
+    return { href: tm[1], title };
+  }
+  return { href: s, title };
+}
+
+/** 规范化并判断 href 是否本地文件路径；返回 null 或
+ *  { rel, abs, name, previewable, label, title, desc }。 */
+function pfLocalLink(href) {
+  if (href == null) return null;
+  let s = String(href).trim();
+  if (!s) return null;
+  if (/^file:\/\//i.test(s)) s = s.slice(7);           // file:///C:/x → /C:/x
+  s = s.replace(/^\/(?=[A-Za-z]:)/, '');               // 盘符前多余斜杠 → C:/x
+  if (s.startsWith('<') && s.endsWith('>')) s = s.slice(1, -1).trim();
+  if (/^(https?:|mailto:|tel:|data:|javascript:|vbscript:|blob:)/i.test(s)) return null;
+  if (s.startsWith('#') || s.startsWith('//')) return null;
+  if (/^\/api\//i.test(s)) return null;
+  // 其它 scheme（scheme:…）拒绝；Windows 盘符（C:/…、C:\…）不是协议，保留。
+  const schemeM = s.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
+  if (schemeM && !/^[A-Za-z]:[\\/]?/.test(s)) return null;
+  try { s = decodeURIComponent(s); } catch (e) { /* 解码失败保留原文 */ }
+  s = s.replace(/\\/g, '/').replace(/[?#].*$/, '');
+  s = s.replace(/^\.\//, '');
+  const isAbs = /^[A-Za-z]:[\\/]/.test(s) || s.startsWith('/');
+  if (!isAbs) s = s.replace(/\/{2,}/g, '/');
+  const base = s.split('/').filter(Boolean).pop() || '';
+  if (!base || base === '.' || base === '..') return null;
+  if (!/\.[A-Za-z0-9]{1,10}$/.test(base)) return null;
+  let rel = '', abs = s;
+  if (isAbs) {
+    // 工作区内的绝对路径裁成相对路径；工作区外 rel 留空，abs 原样。
+    const root = String(R2.root || '').replace(/[\\/]+$/, '').replace(/\\/g, '/');
+    const rs = s.replace(/\\/g, '/');
+    if (root && (rs === root || rs.startsWith(root + '/'))) rel = rs.slice(root.length + 1);
+  } else {
+    rel = s.replace(/^[./]+/, '');
+    abs = r2AbsPath(rel);
+  }
+  return { rel, abs, name: base, previewable: pfCanPreview(base), label: '', title: '', desc: '' };
+}
+
+/** 卡片说明文案：Markdown title 优先；否则链接文字与文件名不同则用链接文字；
+ *  否则大写扩展名；否则 t('pf_file')。 */
+function pfDesc(f, label, title) {
+  if (title && String(title).trim()) return String(title).trim();
+  const lb = String(label || '').trim();
+  if (lb && lb !== f.name) return lb;
+  const ext = pfExt(f.name).toUpperCase();
+  return ext || t('pf_file');
+}
+
+/** 单张交付卡片（DOM 结构与交互对齐 fillToolCard 的 presented 分支）。 */
+function pfFileCardEl(f, desc) {
+  const canPrev = !!f.previewable;
+  const hint = canPrev ? t('pf_preview') : t('pf_open_hint');
+  const card = document.createElement('div');
+  card.className = 'pfcard';
+  card.innerHTML =
+    '<button type="button" class="pf-hit" title="' + esc(f.abs) + '" aria-label="' + esc(hint + ' ' + f.name) + '"></button>' +
+    attIcon(f.name) +
+    '<div class="pf-body"><div class="pf-det">' +
+      '<div class="pf-name">' + esc(f.name) + '</div>' +
+      '<div class="pf-sub"><span class="pf-txt">' + esc(desc || f.desc || '') + '</span>' +
+        '<span class="pf-hint">' + esc(hint) + '</span></div>' +
+    '</div>' +
+    '<div class="pf-acts">' +
+      '<button type="button" class="pf-act" data-act="open" title="' + esc(t('pf_open')) + '">' + ic('ext') + '</button>' +
+      '<button type="button" class="pf-act" data-act="reveal" title="' + esc(t('pf_reveal')) + '">' + ic('folder') + '</button>' +
+    '</div></div>';
+  const hit = card.querySelector('.pf-hit');
+  hit.onclick = () => {
+    if (canPrev && f.rel) { try { openInFilesPane(f.rel); return; } catch (err) { /* 回退默认应用 */ } }
+    pfOpenNative(f.abs);
+  };
+  card.querySelector('[data-act="open"]').onclick = ev => { ev.stopPropagation(); pfOpenNative(f.abs); };
+  card.querySelector('[data-act="reveal"]').onclick = ev => { ev.stopPropagation(); revealFile(f.abs); };
+  return card;
+}
+
+/** 一组交付卡片：超过 PF_MAX 个先画前 4 个 + 「全部 N 个文件」展开/收起。 */
+function pfCardGrid(files) {
+  const wrap = document.createElement('div');
+  wrap.className = 'pfwrap';
+  let expanded = false;
+  const paint = () => {
+    const shown = files.length > PF_MAX && !expanded ? files.slice(0, PF_MAX) : files;
+    wrap.innerHTML = '';
+    const grid = document.createElement('div');
+    grid.className = 'pfgrid' + (files.length === 1 ? ' pf-single' : '');
+    shown.forEach(f => grid.append(pfFileCardEl(f, f.desc || '')));
+    wrap.append(grid);
+    if (files.length > PF_MAX) {
+      const more = document.createElement('div');
+      more.className = 'pf-more';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', String(expanded));
+      btn.classList.toggle('pf-open', expanded);
+      btn.innerHTML = '<span>' + esc(expanded ? t('pf_collapse') : t('pf_all').replace('{n}', String(files.length))) + '</span>' + ic('chev');
+      btn.onclick = () => { expanded = !expanded; paint(); };
+      more.append(btn);
+      wrap.append(more);
+    }
+  };
+  paint();
+  return wrap;
+}
+
+/** 块级纯文件卡片判定：整段文本每行都是本地文件链接（列表项恰好 1 个，裸行
+ *  可用分隔符串多个）；全部满足返回文件列表，否则 null。图片 ![] 不算。 */
+function pfBlockCards(text) {
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const files = [];
+  for (const line of lines) {
+    const listM = line.match(/^([-*+]|\d+[.)])\s+/);
+    const body = listM ? line.slice(listM[0].length) : line;
+    const links = [];
+    let hasImg = false;
+    const re = /\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+    let m;
+    while ((m = re.exec(body))) {
+      if (body[m.index - 1] === '!') { hasImg = true; continue; }
+      links.push({ label: m[1], target: m[2], index: m.index, end: re.lastIndex });
+    }
+    if (hasImg || !links.length) return null;
+    if (listM && links.length !== 1) return null;
+    for (const lk of links) {
+      const { href, title } = parseMdLinkTarget(lk.target);
+      const f = pfLocalLink(href);
+      if (!f) return null;
+      f.label = lk.label; f.title = title;
+      f.desc = pfDesc(f, lk.label, title);
+      files.push(f);
+    }
+    let rest = '', prev = 0;
+    for (const lk of links) { rest += body.slice(prev, lk.index); prev = lk.end; }
+    rest += body.slice(prev);
+    if (listM) {
+      // 列表项：冒号/破折号后的简短说明允许保留，作为卡片 description；其余
+      // 链接外文字只能是空白/分隔符，否则判为混合正文，交给兜底扫描。
+      const dm = rest.match(/^\s*[:：—–-]\s*([^:：\n]{0,40})\s*$/);
+      if (dm) { const lf = files[files.length - 1]; if (dm[1].trim()) lf.desc = dm[1].trim(); }
+      else if (rest.trim() && !/^[\s·,，、;；|:：—–-]*$/.test(rest.trim())) return null;
+    } else if (!/^[\s·,，、;；|]*$/.test(rest.trim())) return null;
+  }
+  return files;
+}
+
+/** 文本里是否含有本地文件 Markdown 链接（排除图片）。流式增量判断用。 */
+function pfHasLocalMdLink(s) {
+  const re = /!?\[[^\]\n]*\]\([^)\n]*\)/g;
+  let m;
+  while ((m = re.exec(String(s || '')))) {
+    if (m[0].startsWith('!')) continue;
+    const tgt = m[0].match(/\]\(([^)]*)\)/);
+    if (tgt) {
+      const { href } = parseMdLinkTarget(tgt[1]);
+      if (pfLocalLink(href)) return true;
+    }
+  }
+  return false;
+}
+
 function fillToolCard(e, display, ok, title, animate) {
   if (!e) return;
   stopCmdAnim(e); // 结果到达：命令打字动画还在跑的话立即收掉
@@ -9117,7 +9404,7 @@ function fillToolCard(e, display, ok, title, animate) {
   // bash 的命令本体由下面的 `$ 命令` 行承担（ZCode 同款），这里绝不能
   // 再贴一遍 `bash({...})` 的 JSON —— 那正是「调用记录里一坨参数」的来源。
   const argsLoud = display.kind !== 'shell' && display.kind !== 'diff' &&
-    toolName !== 'bash' && toolName !== 'shell' && toolName !== 'present' &&
+    toolName !== 'bash' && toolName !== 'shell' &&
     !toolName.startsWith('doc_') && e.dataset.args;
   if (argsLoud) {
     let pretty = e.dataset.args;
@@ -9129,8 +9416,9 @@ function fillToolCard(e, display, ok, title, animate) {
     body.append(raw);
   }
 
-  // 工具输出里的 emoji 也去掉（只影响显示）；交付文件卡片的 path/name 是真实
-  // 文件路径的一部分，剥掉 emoji 会让预览/打开指向不存在的文件，跳过。
+  // 工具输出里的 emoji 也去掉（只影响显示）；旧会话 presented 交付卡的
+  // path/name 是真实文件路径的一部分，剥掉 emoji 会让预览/打开指向不存在的
+  // 文件，跳过（判断保留仅为兼容老数据）。
   if (display.kind !== 'presented') display = stripEmojiDeep(display);
 
   if (display.kind === 'read') {
@@ -9298,17 +9586,29 @@ function fillToolCard(e, display, ok, title, animate) {
   } else if (display.kind === 'search') {
     // 统一搜索工具的结构化结果：每条 = [来源图标] 来源 · 日期 / 粗体标题 / 灰色摘要，
     // 纵向单列卡片（参考用户给的「搜索结果」面板样式）。
+    // depth：quick = 简单事实题的单次轻量搜索（少量结果）；deep = 复杂调研。
     const items = display.items || [];
     const prov = { anysearch: 'AnySearch', deepseek: 'DeepSeek', engines: (S.lang === 'zh' ? '多引擎' : 'Engines') }[display.provider] || '';
-    diff.textContent = (prov ? prov + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
+    const depth = String(display.depth || '');
+    const depthTxt = depth === 'deep' ? (S.lang === 'zh' ? '深度' : 'Deep')
+      : depth === 'quick' ? (S.lang === 'zh' ? '快速' : 'Quick') : '';
+    diff.textContent = (prov ? prov + ' · ' : '') + (depthTxt ? depthTxt + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
     const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (err) { return ''; } };
     const safeHttp = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
     const wrap = document.createElement('div');
-    wrap.className = 'srlist';
+    wrap.className = 'srlist' + (depth === 'quick' || depth === 'deep' ? ' sr-' + depth : '');
+    if (depth) wrap.dataset.depth = depth;
+    const chip = depthTxt
+      ? '<div class="srdepthrow"><span class="srdepth ' + (depth === 'deep' ? 'deep' : 'quick') + '">' +
+        esc(depth === 'deep'
+          ? (S.lang === 'zh' ? '深度搜索 · 多源覆盖' : 'Deep search · multi-source')
+          : (S.lang === 'zh' ? '快速搜索 · 单次轻量' : 'Quick search · single shot')) +
+        '</span></div>'
+      : '';
     if (!items.length) {
-      wrap.innerHTML = '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
+      wrap.innerHTML = chip + '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
     } else {
-      wrap.innerHTML = items.map(it => {
+      wrap.innerHTML = chip + items.map(it => {
         const u = safeHttp(it.url);
         const src = String(it.source || hostOf(it.url) || prov || 'web');
         const date = String(it.date || '');
@@ -9327,7 +9627,9 @@ function fillToolCard(e, display, ok, title, animate) {
     }
     body.append(wrap);
   } else if (display.kind === 'presented') {
-    // present 工具的交付文件：文件卡片网格（布局与交互对齐 DSH 交付文件卡片）。
+    // 【旧会话兼容】老数据里 present 工具留下的 presented 卡片：新交付已不再走
+    // 工具卡片，改由正文 Markdown 本地文件链接渲染成卡片网格；此分支仅为回放
+    // 历史消息保留，不再由新流程产生。
     const files = Array.isArray(display.files) ? display.files : [];
     diff.textContent = t('pf_files').replace('{n}', String(files.length));
     const wrap = document.createElement('div');
@@ -10972,6 +11274,18 @@ document.addEventListener('click', e => {
     document.querySelectorAll('.sbtn').forEach(b => b.classList.remove('active'));
   }
 });
+
+/* 正文本地文件链接（a.pffile）点击拦截：在协议白名单委托之前的捕获阶段
+   接管——可预览且有 rel → 右侧文件面板预览；否则交系统默认应用打开。 */
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a.pffile');
+  if (!a) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const rel = a.dataset.rel || '', abs = a.dataset.abs || '', name = a.dataset.name || '';
+  if (pfCanPreview(name) && rel) { try { openInFilesPane(rel); return; } catch (err) { /* 回退默认应用 */ } }
+  pfOpenNative(abs);
+}, true);
 
 /* 外链统一路由。放在捕获阶段：正文渲染出的 markdown 链接、关于页的项目
    按钮、模型页的「获取 Key」都是普通 <a href>，各处的 target="_blank" 在
@@ -14644,7 +14958,6 @@ function toolDesc(name, args) {
   if (name === 'web_fetch') return '打开网页链接';
   if (name === 'todo_write') return '更新任务清单';
   if (name === 'ask_user') return '询问用户问题';
-  if (name === 'present') return t('pf_title');
   if (name === 'spawn_agent') return '派发子智能体';
   if (name === 'agent_wait') return '等待子智能体';
   if (name === 'agent_list') return '查看智能体列表';
@@ -14679,12 +14992,6 @@ function toolTitle(name, args) {
 
 function runLabel(state, tool) {
   const zh = S.lang === 'zh';
-  if (tool === 'present') {
-    if (state === 'run') return zh ? '正在交付' : 'Delivering';
-    if (state === 'err') return zh ? '交付失败' : 'Delivery failed';
-    if (state === 'stop') return zh ? '已中断' : 'Stopped';
-    return zh ? '已交付' : 'Delivered';
-  }
   const cmd = tool === 'bash' || tool === 'shell';
   if (state === 'run') return zh ? (cmd ? '正在运行命令' : '正在运行') : 'Running';
   if (state === 'err') return zh ? (cmd ? '命令失败' : '运行失败') : 'Failed';
