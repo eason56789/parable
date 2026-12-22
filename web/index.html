@@ -3050,6 +3050,15 @@ body.kbopen{height:var(--vvh,100%)}
 a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .srsnip{font-size:13px;line-height:1.65;color:var(--fg2);white-space:pre-wrap;word-break:break-word}
 .srp-empty{color:var(--fg2);font-size:13px;padding:8px 2px}
+/* 搜索档位徽标：quick = 简单事实题的单次轻量搜；deep = 复杂调研 */
+.srdepthrow{display:flex}
+.srdepth{display:inline-flex;align-items:center;font-size:11px;font-weight:600;line-height:18px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--fg2);background:var(--bubble)}
+.srdepth.quick{color:#2f9e6e;border-color:rgba(47,158,110,.45)}
+.srdepth.deep{color:#6d5cff;border-color:rgba(109,92,255,.45)}
+.srlist.sr-quick{gap:8px}
+.srlist.sr-quick .sritem{padding:10px 12px}
+.srlist.sr-quick .srtitle{font-size:14px}
+.srlist.sr-quick .srsnip{font-size:12.5px}
 
 /* ---- 设置 → 搜索供应商管理页（RikkaHub 风格卡片列表） ---- */
 .srppg .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
@@ -9231,17 +9240,29 @@ function fillToolCard(e, display, ok, title, animate) {
   } else if (display.kind === 'search') {
     // 统一搜索工具的结构化结果：每条 = [来源图标] 来源 · 日期 / 粗体标题 / 灰色摘要，
     // 纵向单列卡片（参考用户给的「搜索结果」面板样式）。
+    // depth：quick = 简单事实题的单次轻量搜索（少量结果）；deep = 复杂调研。
     const items = display.items || [];
     const prov = { anysearch: 'AnySearch', deepseek: 'DeepSeek', engines: (S.lang === 'zh' ? '多引擎' : 'Engines') }[display.provider] || '';
-    diff.textContent = (prov ? prov + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
+    const depth = String(display.depth || '');
+    const depthTxt = depth === 'deep' ? (S.lang === 'zh' ? '深度' : 'Deep')
+      : depth === 'quick' ? (S.lang === 'zh' ? '快速' : 'Quick') : '';
+    diff.textContent = (prov ? prov + ' · ' : '') + (depthTxt ? depthTxt + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
     const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (err) { return ''; } };
     const safeHttp = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
     const wrap = document.createElement('div');
-    wrap.className = 'srlist';
+    wrap.className = 'srlist' + (depth === 'quick' || depth === 'deep' ? ' sr-' + depth : '');
+    if (depth) wrap.dataset.depth = depth;
+    const chip = depthTxt
+      ? '<div class="srdepthrow"><span class="srdepth ' + (depth === 'deep' ? 'deep' : 'quick') + '">' +
+        esc(depth === 'deep'
+          ? (S.lang === 'zh' ? '深度搜索 · 多源覆盖' : 'Deep search · multi-source')
+          : (S.lang === 'zh' ? '快速搜索 · 单次轻量' : 'Quick search · single shot')) +
+        '</span></div>'
+      : '';
     if (!items.length) {
-      wrap.innerHTML = '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
+      wrap.innerHTML = chip + '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
     } else {
-      wrap.innerHTML = items.map(it => {
+      wrap.innerHTML = chip + items.map(it => {
         const u = safeHttp(it.url);
         const src = String(it.source || hostOf(it.url) || prov || 'web');
         const date = String(it.date || '');

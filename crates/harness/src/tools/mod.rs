@@ -72,6 +72,8 @@ pub enum DisplayKind {
     Search {
         query: String,
         provider: String,
+        /// 搜索档位：`quick`（简单事实题轻量单搜）/ `deep`（复杂调研）。
+        depth: String,
         items: Vec<SearchItem>,
     },
     /// `present` 工具的交付文件：界面渲染成文件卡片（参考 DSH 的交付文件卡片）。
@@ -133,8 +135,8 @@ impl DisplayKind {
             DisplayKind::Todo(items) => json!({
                 "kind":"todo","todos": items
             }),
-            DisplayKind::Search { query, provider, items } => json!({
-                "kind":"search","query": query,"provider": provider,"items": items
+            DisplayKind::Search { query, provider, depth, items } => json!({
+                "kind":"search","query": query,"provider": provider,"depth": depth,"items": items
             }),
             DisplayKind::Presented { files } => json!({
                 "kind":"presented","files": files
@@ -1129,8 +1131,12 @@ The user opens the current files; their contents are not copied.".into(),
                         "Search the web. One tool, several providers — pass `provider` to pick one:\n\
                          - \"anysearch\": AnySearch aggregated API across 22+ verticals (general, finance, code, legal, academic …), structured title/URL/snippet, anonymous OK.\n\
                          - \"deepseek\": DeepSeek search engine, ranked results with rich summaries; supports site:/-site:/quoted phrases. Requires the DeepSeek API key (configured: {}).\n\
-                         - \"engines\": concurrent scraping of Bing, Baidu, 360, DuckDuckGo and Sogou, one block per engine.\n\
+                         - \"engines\": scraping of Bing/Baidu/360/DuckDuckGo/Sogou, one block per engine (quick mode only queries Bing + DuckDuckGo).\n\
                          Omit `provider` (or pass \"auto\") to let the user's configured default decide (currently: {pref}). Providers enabled by the user: {list}.\n\
+                         \n\
+                         `depth` picks how big this search should be (default \"quick\"):\n\
+                         - \"quick\": ONE lightweight search for a simple factual question (a date, a definition, a single fact — e.g. \"what happened in 1729\"). Returns only a few results (3 by default) with short snippets, single provider, no page content. Call it once, then answer directly from the results — do NOT escalate to more searches, more providers or deep unless the snippets really don't contain the answer.\n\
+                         - \"deep\": for complex research that needs breadth (multi-fact investigations, comparisons, surveys). More results (8 by default), full multi-engine coverage, optional page content (`need_content`). In deep research, issue several `web_search` calls IN THE SAME REPLY (parallel tool calls: different sub-queries/angles and/or different providers) — they run concurrently; do not run them serially one reply at a time.\n\
                          Returns numbered results laid out as source · date / title / URL / snippet. Use this whenever a question needs current or factual information from the internet — prefer it over guessing.",
                         if self.search_key.trim().is_empty() { "no" } else { "yes" },
                     )
@@ -1138,14 +1144,15 @@ The user opens the current files; their contents are not copied.".into(),
                 input_schema: obj(json!({
                     "query": str_prop("Search keywords (1-256 chars). DeepSeek also supports site:, -site:, and quoted phrases"),
                     "provider": str_prop("Which search provider to use: \"auto\" (default, follow the user's setting), \"anysearch\", \"deepseek\", or \"engines\""),
-                    "count": int_prop("Number of results, 1-10 for anysearch (default 8) / 1-50 for deepseek"),
-                    "need_content": json!({"type":"boolean","description":"Also return page content per result (heavier, default false)"}),
+                    "depth": str_prop("Search depth: \"quick\" (default) = one lightweight search (3-5 results) and answer simple factual questions directly from it; \"deep\" = more results + full engine coverage for complex research (call web_search several times in parallel in one reply instead of one at a time)"),
+                    "count": int_prop("Number of results: quick 1-4 for anysearch / 1-5 for deepseek (default 3); deep 1-10 for anysearch / 1-50 for deepseek (default 8)"),
+                    "need_content": json!({"type":"boolean","description":"deep only: also return page content per result (heavier, default false; forced off in quick)"}),
                     "ori_question": str_prop("DeepSeek only: the user's original question (optional, aids ranking)"),
                     "tag": str_prop("AnySearch only: optional vertical tag, a {domain}.{sub_domain} pair like \"finance.quote\", \"code.snippet\", \"academic.paper\""),
                     "zone": str_prop("AnySearch only: \"cn\" or \"intl\""),
                     "language": str_prop("AnySearch only: language code like \"zh-CN\" or \"en\""),
                     "params": json!({"type":"object","description":"AnySearch tag-specific capability parameters","additionalProperties": true}),
-                    "max_bytes": int_prop("Engines only: max characters per platform (default 3500)"),
+                    "max_bytes": int_prop("Engines only: max characters per platform (deep default 3500, quick default 1200)"),
                 }), &["query"]),
             },
             ToolSpec {

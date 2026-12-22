@@ -666,6 +666,62 @@ async fn anysearch_with_fallback(
     }
 }
 
+/// 搜索档位：`quick` = 轻量单次搜索（少量结果，够简单事实题直接作答）；
+/// `deep` = 深度调研（更多结果 / 全引擎覆盖 / 可带正文）。
+/// 缺省是 `quick` —— 常识型问题不应该被当成长篇调研来跑。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchDepth {
+    Quick,
+    Deep,
+}
+
+impl SearchDepth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SearchDepth::Quick => "quick",
+            SearchDepth::Deep => "deep",
+        }
+    }
+
+    pub fn is_deep(self) -> bool {
+        matches!(self, SearchDepth::Deep)
+    }
+}
+
+/// 解析 `depth` 参数：缺省/空 = quick；只认 quick / deep，其它值明确报错
+/// 而不是悄悄当成 quick 或 deep 跑。
+pub fn parse_search_depth(a: &Value) -> Result<SearchDepth, HarnessError> {
+    let raw = a["depth"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+    match raw.as_str() {
+        "" | "quick" => Ok(SearchDepth::Quick),
+        "deep" => Ok(SearchDepth::Deep),
+        other => Err(HarnessError::Tool(format!(
+            "未知的 depth `{other}`；可选：quick（默认，简单事实题一次轻量搜索）/ deep（复杂调研，可同轮并行多次调用）"
+        ))),
+    }
+}
+
+/// quick 档（引擎抓取）只保留的两个源：Bing + DuckDuckGo，反爬少、返回快；
+/// 不再 5 个平台全抓，避免一次常识搜索扫出上万字上下文。
+const QUICK_ENGINES: [&str; 2] = ["必应 (Bing)", "DuckDuckGo"];
+
+/// 引擎档位的查询目标：(label, search url)。deep = 5 个平台全抓；
+/// quick = 只留 [`QUICK_ENGINES`] 里的 2 个。
+fn engine_targets(query: &str, deep: bool) -> Vec<(&'static str, String)> {
+    let all: Vec<(&'static str, String)> = vec![
+        ("必应 (Bing)", format!("https://www.bing.com/search?q={}", urlencode(query))),
+        ("百度 (Baidu)", format!("https://www.baidu.com/s?wd={}", urlencode(query))),
+        ("360搜索", format!("https://www.so.com/s?q={}", urlencode(query))),
+        ("DuckDuckGo", format!("https://html.duckduckgo.com/html/?q={}", urlencode(query))),
+        ("搜狗 (Sogou)", format!("https://www.sogou.com/web?query={}", urlencode(query))),
+    ];
+    if deep {
+        all
+    } else {
+        all.into_iter().filter(|(l, _)| QUICK_ENGINES.contains(l)).collect()
+    }
+}
+
 /// Multi-engine web search.
 ///
 /// Queries several public search endpoints in parallel, converts each results
@@ -677,12 +733,19 @@ async fn anysearch_with_fallback(
 /// 不再出现代理一断就 0/5 全灭、什么结果都没有的情况。 Engines that block the request (Baidu's
 /// anti-bot interstitial, for instance) are reported honestly as blocked rather
 /// than dropped or faked.
+///
+/// 档位：quick 只抓 [`QUICK_ENGINES`] 里的 2 个源、单源字符上限压到 1200，
+/// 不做 AnySearch 兜底；deep 才是 5 个源 full 抓取。
 pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
     let query = a["query"].as_str().unwrap_or("").trim().to_string();
     if query.is_empty() {
         return Err(HarnessError::Tool("`query` is required".into()));
     }
-    let per_engine = a["max_bytes"].as_u64().unwrap_or(3500) as usize;
+    let depth = parse_search_depth(a)?;
+    let deep = depth.is_deep();
+    let per_engine = a["max_bytes"]
+        .as_u64()
+        .unwrap_or(if deep { 3500 } else { 1200 }) as usize;
 
     ctx.authorize("web_search", &query, Risk::Network).await?;
 
@@ -696,13 +759,7 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
     let engines_on = pref != "anysearch";
     // (label, search url)
     let engines: Vec<(&str, String)> = if engines_on {
-        vec![
-            ("必应 (Bing)", format!("https://www.bing.com/search?q={}", urlencode(&query))),
-            ("百度 (Baidu)", format!("https://www.baidu.com/s?wd={}", urlencode(&query))),
-            ("360搜索", format!("https://www.so.com/s?q={}", urlencode(&query))),
-            ("DuckDuckGo", format!("https://html.duckduckgo.com/html/?q={}", urlencode(&query))),
-            ("搜狗 (Sogou)", format!("https://www.sogou.com/web?query={}", urlencode(&query))),
-        ]
+        engine_targets(&query, deep)
     } else {
         Vec::new()
     };
@@ -714,9 +771,10 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
 
     let total_platforms = engines.len() + usize::from(anysearch_on);
     let mut out = format!(
-        "=== {} === 关键词: {query} 搜索平台: {} 个\n",
+        "=== {} === 关键词: {query} 搜索平台: {} 个{}\n",
         if engines_on { "多平台搜索结果" } else { "AnySearch 搜索结果" },
-        total_platforms
+        total_platforms,
+        if deep { "" } else { "（quick 快速档）" }
     );
     let mut ok_count = 0usize;
 
@@ -768,7 +826,8 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
 
     // multi 偏好下所有抓取引擎都失败（典型：共享代理断开/被拦）时，用
     // AnySearch 聚合 API 兜底一次，避免整次搜索 0 结果返回。
-    if ok_count == 0 && engines_on && !anysearch_on {
+    // quick 档不兜底：轻量单搜就是要一次到齐，别偷偷扩成第二个供应商。
+    if deep && ok_count == 0 && engines_on && !anysearch_on {
         let key2 = anysearch_key(ctx);
         if let Some((n, text, err)) = anysearch_with_fallback(&key2, &query).await {
             out.push_str("\n【AnySearch · 兜底】\n");
@@ -835,10 +894,13 @@ fn render_search_text(provider: &str, query: &str, items: &[SearchItem]) -> Stri
     out
 }
 
-/// 统一搜索入口：`web_search(query, provider?)`。
+/// 统一搜索入口：`web_search(query, provider?, depth?)`。
 /// provider = auto(默认，跟随用户配置) | anysearch | deepseek | engines。
+/// depth = quick(默认，简单事实题轻量单搜) | deep(复杂调研)。
 /// 三家实现仍各自独立（便于单测与旧工具名兼容），这里只做路由与档位校验。
 pub async fn search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
+    // 先校验 depth：非法值直接报错，别把用户/模型的笔误悄悄当成 quick 跑。
+    parse_search_depth(a)?;
     let raw = a["provider"].as_str().unwrap_or("").trim().to_lowercase();
     let enabled: Vec<String> = if ctx.search_providers.is_empty() {
         vec!["anysearch".into(), "deepseek".into(), "engines".into()]
@@ -902,8 +964,11 @@ pub async fn deepseek_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Ha
     if query.is_empty() || query.chars().count() > 128 {
         return Err(HarnessError::Tool("`query` 必填，1-128 字符".into()));
     }
-    let count = a["count"].as_u64().unwrap_or(8).clamp(1, 50);
-    let need_content = a["need_content"].as_bool().unwrap_or(false);
+    let depth = parse_search_depth(a)?;
+    // quick：默认 3 条、最多 5 条、不带正文；deep：默认 8 条、最多 50 条。
+    let (def_count, max_count) = if depth.is_deep() { (8, 50) } else { (3, 5) };
+    let count = a["count"].as_u64().unwrap_or(def_count).clamp(1, max_count);
+    let need_content = depth.is_deep() && a["need_content"].as_bool().unwrap_or(false);
     let ori_question = a["ori_question"].as_str().unwrap_or("").trim().to_string();
 
     ctx.authorize("deepseek_search", &query, Risk::Network).await?;
@@ -973,8 +1038,13 @@ pub async fn deepseek_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Ha
     let out = render_search_text("DeepSeek", &query, &items);
     Ok(ToolOutcome {
         ok: n > 0,
-        title: format!("Searched “{query}” · DeepSeek · {n} 条"),
-        display: DisplayKind::Search { query: query.clone(), provider: "deepseek".into(), items },
+        title: format!("Searched “{query}” · DeepSeek · {n} 条 · {}", depth.as_str()),
+        display: DisplayKind::Search {
+            query: query.clone(),
+            provider: "deepseek".into(),
+            depth: depth.as_str().into(),
+            items,
+        },
         for_model: out,
     })
 }
@@ -1181,7 +1251,10 @@ pub async fn anysearch_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, H
     if query.is_empty() || query.chars().count() > 256 {
         return Err(HarnessError::Tool("`query` 必填，1-256 字符".into()));
     }
-    let count = a["count"].as_u64().unwrap_or(8).clamp(1, 10) as u32;
+    let depth = parse_search_depth(a)?;
+    // quick：默认 3 条、最多 4 条、不带正文；deep：默认 8 条、最多 10 条。
+    let (def_count, max_count) = if depth.is_deep() { (8, 10) } else { (3, 4) };
+    let count = a["count"].as_u64().unwrap_or(def_count).clamp(1, max_count) as u32;
     let tag = a["tag"].as_str().unwrap_or("").trim().to_string();
     let zone = a["zone"].as_str().unwrap_or("").trim().to_string();
     if !zone.is_empty() && zone != "cn" && zone != "intl" {
@@ -1189,7 +1262,7 @@ pub async fn anysearch_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, H
     }
     let language = a["language"].as_str().unwrap_or("").trim().to_string();
     let params = a.get("params");
-    let need_content = a["need_content"].as_bool().unwrap_or(false);
+    let need_content = depth.is_deep() && a["need_content"].as_bool().unwrap_or(false);
 
     ctx.authorize("anysearch_search", &query, Risk::Network).await?;
 
@@ -1208,8 +1281,13 @@ pub async fn anysearch_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, H
     let out = render_search_text("AnySearch", &query, &items);
     Ok(ToolOutcome {
         ok: n > 0,
-        title: format!("Searched “{query}” · AnySearch · {n} 条"),
-        display: DisplayKind::Search { query: query.clone(), provider: "anysearch".into(), items },
+        title: format!("Searched “{query}” · AnySearch · {n} 条 · {}", depth.as_str()),
+        display: DisplayKind::Search {
+            query: query.clone(),
+            provider: "anysearch".into(),
+            depth: depth.as_str().into(),
+            items,
+        },
         for_model: out,
     })
 }
@@ -1433,5 +1511,74 @@ mod tests {
         // 全是凭据行时给占位提示而不是空串
         let clean3 = sanitize_anysearch_msg("password=x");
         assert!(!clean3.trim().is_empty());
+    }
+
+    /// depth 缺省即 quick（简单事实题不默认跑大规模搜索）；quick/deep 都能识别，
+    /// 大小写和前后空白容忍；非法值必须明确报错，不能被悄悄当成 quick/deep。
+    #[test]
+    fn depth_defaults_to_quick_and_rejects_unknown() {
+        assert_eq!(parse_search_depth(&serde_json::json!({})).unwrap(), SearchDepth::Quick);
+        assert_eq!(parse_search_depth(&serde_json::json!({"depth": ""})).unwrap(), SearchDepth::Quick);
+        assert_eq!(parse_search_depth(&serde_json::json!({"depth": " Quick "})).unwrap(), SearchDepth::Quick);
+        assert_eq!(parse_search_depth(&serde_json::json!({"depth": "DEEP"})).unwrap(), SearchDepth::Deep);
+        let err = parse_search_depth(&serde_json::json!({"depth": "turbo"})).unwrap_err();
+        assert!(err.to_string().contains("quick"), "got {err}");
+        assert!(err.to_string().contains("deep"), "got {err}");
+        assert_eq!(SearchDepth::Quick.as_str(), "quick");
+        assert_eq!(SearchDepth::Deep.as_str(), "deep");
+    }
+
+    /// quick 档的引擎抓取只碰 Bing + DuckDuckGo 两个源，不再 5 平台全抓；
+    /// deep 档才是完整的 5 个源。
+    #[test]
+    fn quick_engines_are_limited_and_deep_is_full() {
+        let quick = engine_targets("1729", false);
+        assert_eq!(quick.len(), 2, "quick must only hit 2 engines: {quick:?}");
+        let labels: Vec<&str> = quick.iter().map(|(l, _)| *l).collect();
+        assert_eq!(labels, vec!["必应 (Bing)", "DuckDuckGo"]);
+        assert!(quick.iter().all(|(_, u)| u.contains("1729")), "query must be urlencoded into each engine url");
+        let deep = engine_targets("1729", true);
+        assert_eq!(deep.len(), 5, "deep keeps all 5 engines: {deep:?}");
+        assert!(deep.iter().any(|(l, _)| *l == "百度 (Baidu)"));
+        assert!(deep.iter().any(|(l, _)| *l == "搜狗 (Sogou)"));
+    }
+
+    /// web_search 的工具 schema 与描述必须把 depth 双档位讲清楚，且点明
+    /// 「deep 时同轮并行发多个 web_search」——这是模型选档位的唯一依据。
+    #[test]
+    fn web_search_schema_documents_depth_and_parallel_deep() {
+        let reg = crate::tools::Registry::new(std::path::PathBuf::from("."));
+        let specs = reg.specs();
+        let ws = specs
+            .iter()
+            .find(|s| s.name == "web_search")
+            .expect("web_search spec must exist");
+        assert!(
+            ws.input_schema.pointer("/properties/depth").is_some(),
+            "web_search schema must expose `depth`"
+        );
+        for needle in ["quick", "deep", "parallel", "SAME REPLY"] {
+            assert!(
+                ws.description.contains(needle),
+                "web_search description must mention `{needle}`"
+            );
+        }
+        let schema_txt = ws.input_schema.to_string();
+        assert!(schema_txt.contains("quick") && schema_txt.contains("deep"));
+    }
+
+    /// 结构化搜索结果必须带上 depth 字段（前端据此渲染「快速/深度」徽标）。
+    #[test]
+    fn search_display_payload_carries_depth() {
+        let d = DisplayKind::Search {
+            query: "q".into(),
+            provider: "anysearch".into(),
+            depth: "quick".into(),
+            items: vec![],
+        };
+        let p = d.to_payload();
+        assert_eq!(p["kind"], "search");
+        assert_eq!(p["depth"], "quick");
+        assert_eq!(p["provider"], "anysearch");
     }
 }
