@@ -120,9 +120,10 @@ UI 里：设置 → 模型设置 → 添加供应商 → 填 Base URL / API Key 
 | `web_search` / `deepseek_search` / `multi_search` | 网络 | 聚合搜索(需在设置里配 key) |
 | `todo_write` | 只读 | 计划面板,status 白名单校验 |
 | `ask_user` | 只读 | 向用户提问并等待;会话中断时立即唤醒 |
-| `present` | 只读 | 声明最终交付文件;界面渲染成文件卡片(预览 / 默认应用打开 / 在文件夹中显示),参照 DSH 交付文件卡片 |
 
 此外还有:`schedule_*`(定时任务)、`spawn_agent`/`agent_list`/`agent_interrupt`(子代理)、`computer_*`(浏览器观察/操作)、`plugin_*`(插件管理)——全部经过同一个权限网关。
+
+交付文件不再由工具声明:助手直接在回复正文用 Markdown 链接写工作区文件(如 `[报告.pdf](out/报告.pdf "说明")`),前端自动把这些本地文件链接渲染成文件卡片(预览 / 用默认应用打开 / 在文件夹中显示,超过 4 个折叠),走 `/api/files/open` 与文件预览面板。
 
 ---
 
