@@ -33,6 +33,7 @@ pub mod takeover;
 pub mod tools;
 pub mod token;
 pub mod usage;
+pub mod voice;
 pub mod wsfs;
 
 /// Performance micro-benchmarks. Only compiled under `cfg(test)`.

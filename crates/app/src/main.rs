@@ -262,6 +262,17 @@ fn main() {
                             }
                             true
                         })
+                        // 麦克风权限（语音输入）：页面里 getUserMedia 录麦克风时，
+                        // WebView2 会抛 PermissionRequested。无边框窗口下原生提示不可靠
+                        // （可能不弹/直接拒成 NotAllowedError），这里对麦克风明确放行；
+                        // 其它权限维持默认行为。
+                        .on_permission_request(|_w, kind| {
+                            use tauri::webview::{PermissionKind, PermissionResponse};
+                            match kind {
+                                PermissionKind::Microphone => PermissionResponse::Allow,
+                                _ => PermissionResponse::Default,
+                            }
+                        })
                         // 去掉系统标题栏长条：窗口内容直接顶到最上沿，
                         // 拖拽/双击最大化由 #tb 的 drag region 承担，
                         // 最小化/最大化/关闭用 web 里的自绘按钮（#winctl）。

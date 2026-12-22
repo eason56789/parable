@@ -444,6 +444,74 @@ pub struct Config {
     /// 当前激活的 Profile id（空 = 未启用）。
     #[serde(default)]
     pub active_profile: String,
+
+    // ---- 语音输入 ------------------------------------------------------
+    /// 语音输入（composer 麦克风按钮 → 录音 → 转写 → 插入输入框 / 直接发送）。
+    #[serde(default)]
+    pub voice: VoiceConfig,
+}
+
+/// 语音输入的配置（设置 → 语音输入）。
+///
+/// 两条路线共用一套配置：`engine` 决定走哪条——
+///  - `local`：本机离线引擎（whisper.cpp，首次使用按需下载 exe + 模型到
+///    `~/.parable/voice/`，之后完全离线）；
+///  - `cloud`：OpenAI 兼容的 `/audio/transcriptions` 接口（base_url + model + key
+///    可指向任意兼容服务；预设只是帮用户填好这三项的快捷方式）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceConfig {
+    /// `local` | `cloud`
+    #[serde(default = "default_voice_engine")]
+    pub engine: String,
+    /// 识别语言提示：`auto` | `zh` | `en`
+    #[serde(default = "default_voice_lang")]
+    pub language: String,
+    /// 云端预设 id（见 `crate::voice::CLOUD_PRESETS`；只用于 UI 回显与切换预设）。
+    #[serde(default = "default_voice_preset")]
+    pub preset: String,
+    /// 云端：OpenAI 兼容 API 根地址（如 `https://api.groq.com/openai/v1`）。
+    #[serde(default)]
+    pub base_url: String,
+    /// 云端：模型 id（如 `whisper-large-v3-turbo`）。
+    #[serde(default)]
+    pub model: String,
+    /// 云端：API Key。落盘在本地 config.toml，`GET /api/config` 回显打码。
+    #[serde(default)]
+    pub key: String,
+    /// 本地：模型 id（见 `crate::voice::LOCAL_MODELS`）。
+    #[serde(default = "default_voice_local_model")]
+    pub local_model: String,
+    /// 转写完成后直接发送（关 = 只插入输入框，等用户自己改）。
+    #[serde(default)]
+    pub auto_send: bool,
+}
+
+fn default_voice_engine() -> String {
+    "local".into()
+}
+fn default_voice_lang() -> String {
+    "zh".into()
+}
+fn default_voice_preset() -> String {
+    "openai".into()
+}
+fn default_voice_local_model() -> String {
+    crate::voice::DEFAULT_LOCAL_MODEL.to_string()
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            engine: default_voice_engine(),
+            language: default_voice_lang(),
+            preset: default_voice_preset(),
+            base_url: String::new(),
+            model: String::new(),
+            key: String::new(),
+            local_model: default_voice_local_model(),
+            auto_send: false,
+        }
+    }
 }
 
 /// 命名配置束（工作/个人一键切换）。
@@ -806,6 +874,7 @@ impl Default for Config {
             extra_dirs: Vec::new(),
             profiles: Vec::new(),
             active_profile: String::new(),
+            voice: VoiceConfig::default(),
         }
     }
 }
@@ -946,6 +1015,11 @@ impl Config {
 
     pub fn uploads_dir() -> PathBuf {
         Self::home_dir().join("uploads")
+    }
+
+    /// 语音输入（ASR）：本地引擎、模型与临时文件都落在这里（`voice/engine`、`voice/model`、`voice/tmp`）。
+    pub fn voice_dir() -> PathBuf {
+        Self::home_dir().join("voice")
     }
 
     pub fn memory_path() -> PathBuf {

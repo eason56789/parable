@@ -32,6 +32,14 @@ pub(crate) async fn get_config(State(state): State<SharedState>) -> Response {
         *k = json!(masked);
         v["hasAnySearchKey"] = json!(has);
     }
+    // 语音输入：云端 / DeepSeek 的 API Key 回显打码（写回侧同 providers 规则：
+    // 带 `…`/`•` 掩码标记的值不覆盖真值）。
+    if let Some(vc) = v.get_mut("voice") {
+        let masked = vc.get("key").and_then(|x| x.as_str()).map(mask_key).unwrap_or_default();
+        let has = !masked.is_empty();
+        vc["key"] = json!(masked);
+        vc["hasKey"] = json!(has);
+    }
     // P3：MCP 服务器的 env / headers value 常含令牌（npx 的 API key、http 传
     // 输的鉴权头），回显同样打码。写回侧由 merge_config 的 mask 标记规则兜底
     // （含 `…`/`•` 的值不覆盖真值），masked echo 不会落盘。
@@ -288,6 +296,56 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                         }
                         if !out.is_empty() && out.iter().any(|p| p.enabled) {
                             cfg.search_providers = out;
+                        }
+                    }
+                }
+                // ---- 语音输入（设置 → 语音输入）----
+                // 逐字段合并（前端可能只发改动的字段，也可能整块回写）。
+                // key 遵循 provider 同款掩码规则：带 `…`/`•` 的回显值不覆盖真值。
+                "voice" => {
+                    if let Some(vo) = val.as_object() {
+                        let gs = |keys: &[&str]| -> Option<String> {
+                            keys.iter().find_map(|k| {
+                                vo.get(*k).and_then(|x| x.as_str()).map(|s| s.to_string())
+                            })
+                        };
+                        let gb = |keys: &[&str]| -> Option<bool> {
+                            keys.iter().find_map(|k| vo.get(*k).and_then(|x| x.as_bool()))
+                        };
+                        let vc = &mut cfg.voice;
+                        if let Some(s) = gs(&["engine"]) {
+                            if matches!(s.as_str(), "local" | "deepseek" | "cloud") {
+                                vc.engine = s;
+                            }
+                        }
+                        if let Some(s) = gs(&["language", "lang"]) {
+                            if matches!(s.as_str(), "auto" | "zh" | "en" | "yue" | "ja" | "ko") {
+                                vc.language = s;
+                            }
+                        }
+                        if let Some(s) = gs(&["preset"]) {
+                            if crate::voice::find_preset(&s).is_some() {
+                                vc.preset = s;
+                            }
+                        }
+                        if let Some(s) = gs(&["base_url", "baseUrl"]) {
+                            vc.base_url = s.trim().to_string();
+                        }
+                        if let Some(s) = gs(&["model"]) {
+                            vc.model = s.trim().to_string();
+                        }
+                        if let Some(s) = gs(&["key"]) {
+                            if !s.contains('…') && !s.contains('•') {
+                                vc.key = s.trim().to_string();
+                            }
+                        }
+                        if let Some(s) = gs(&["local_model", "localModel"]) {
+                            if s == crate::voice::LOCAL_MODEL_ID {
+                                vc.local_model = s;
+                            }
+                        }
+                        if let Some(b) = gb(&["auto_send", "autoSend"]) {
+                            vc.auto_send = b;
                         }
                     }
                 }
