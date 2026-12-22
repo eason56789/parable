@@ -31,6 +31,7 @@ pub mod routes {
     pub mod agents;
     pub mod automation;
     pub mod browser;
+    pub mod voice;
 }
 
 use routes::chat::*;
@@ -42,6 +43,7 @@ use routes::service::*;
 use routes::agents::*;
 use routes::automation::*;
 use routes::browser::*;
+use routes::voice::*;
 
 pub struct AppState {
     pub token: String,
@@ -544,6 +546,10 @@ pub fn build_router(state: SharedState) -> Router {
         // 手机配对：深链 + SVG 二维码（桌面壳「手机连接」页用）。
         .route("/pairing", get(pairing))
         .route("/pairing/public-url", post(set_public_url))
+        // 语音输入（ASR）：状态 / 安装本地引擎 / 转写（WAV 原始字节 → 文本）。
+        .route("/voice/status", get(voice_status))
+        .route("/voice/install", post(voice_install))
+        .route("/voice/transcribe", post(voice_transcribe))
         .route("/health", get(health))
         // 统一鉴权：`/api/*` 下的每条路由都由 auth_guard 校验 token，
         // handler 里不再各自手写守卫。放在 nest 之前，404 也一并走鉴权。
