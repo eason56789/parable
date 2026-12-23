@@ -2408,6 +2408,11 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             // 当前是否处于一个未封口的思考块（ReasoningDone 或正文会封口）。
             let mut think_open = false;
             let mut calls: Vec<(String, String, Value)> = Vec::new();
+            // 流式工具调用：调用一开始就发 tool.call 建卡（不等参数收齐/工具执行完），
+            // 参数增量按 tool.args 节流推送，前端据此边生成边显示 +N/-M 预演。
+            let mut tool_started: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            let mut tool_args_pending: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            let mut tool_args_last: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
             let mut stream_usage = Usage::default();
             let mut stream_err: Option<HarnessError> = None;
             let mut cancelled = false;
@@ -2555,7 +2560,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                 }
                                 // 工具参数增量属于模型输出的一部分：计入输出窗口，
                                 // 避免带工具调用的 turn 把参数生成时间漏出分母。
-                                StreamChunk::ToolCallStart { .. } => {
+                                StreamChunk::ToolCallStart { id, name } => {
                                     if ttft_ms == 0 {
                                         ttft_ms = model_t0.elapsed().as_millis() as u64;
                                     }
@@ -2564,9 +2569,17 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                         out_first_at = Some(now);
                                     }
                                     out_last_at = Some(now);
+                                    // 工具调用一开始就建卡（ZCode 同款：调用可见先于参数生成/执行）。
+                                    // 个别 provider 首帧 name 还是空串，等 Done 再用完整参数补齐。
+                                    if !name.is_empty() {
+                                        tool_started.insert(id.clone(), name.clone());
+                                        self.hub.publish(session_id, "tool.call",
+                                            json!({"turnId": turn_id, "callId": id, "tool": name,
+                                                   "title": name, "args": {}, "streaming": true}));
+                                    }
                                     publish_live_status!();
                                 }
-                                StreamChunk::ToolCallArgsDelta { delta, .. } => {
+                                StreamChunk::ToolCallArgsDelta { id, delta } => {
                                     if ttft_ms == 0 {
                                         ttft_ms = model_t0.elapsed().as_millis() as u64;
                                     }
@@ -2584,6 +2597,19 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                             .push_output_sample(crate::event::now_ms(), est);
                                     }
                                     publish_live_status!();
+                                    if !delta.is_empty() && tool_started.contains_key(&id) {
+                                        tool_args_pending.entry(id.clone()).or_default().push_str(&delta);
+                                        let due = tool_args_last.get(&id)
+                                            .map(|t| t.elapsed() >= std::time::Duration::from_millis(80))
+                                            .unwrap_or(true);
+                                        if due {
+                                            if let Some(chunk) = tool_args_pending.remove(&id) {
+                                                tool_args_last.insert(id.clone(), std::time::Instant::now());
+                                                self.hub.publish(session_id, "tool.args",
+                                                    json!({"turnId": turn_id, "callId": id, "delta": chunk}));
+                                            }
+                                        }
+                                    }
                                 }
                                 StreamChunk::ToolCallDone { id, name, args } => {
                                     if ttft_ms == 0 {
@@ -2594,8 +2620,15 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                         out_first_at = Some(now);
                                     }
                                     out_last_at = Some(now);
-                                    // 参数收齐后再发事件：前端要用 args 生成
-                                    // 「正在运行 · 中文说明」，提前发只能拿到空对象。
+                                    // 先冲掉参数流末尾尚未发出的增量，再发收齐后的权威
+                                    // tool.call：卡片若在开始时已建，前端原地更新不重建。
+                                    if let Some(chunk) = tool_args_pending.remove(&id) {
+                                        if !chunk.is_empty() {
+                                            self.hub.publish(session_id, "tool.args",
+                                                json!({"turnId": turn_id, "callId": id, "delta": chunk}));
+                                        }
+                                    }
+                                    tool_args_last.remove(&id);
                                     self.hub.publish(session_id, "tool.call",
                                         json!({"turnId": turn_id, "callId": id, "tool": name,
                                                "title": name, "args": args.clone()}));
@@ -2610,6 +2643,21 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                         }
                     }
                 }
+            }
+            // 流在参数收齐前中断/被取消：把已建卡的调用收成失败态，别让卡片永远停在「运行中」。
+            let orphans: Vec<(String, String)> = tool_started
+                .iter()
+                .filter(|(id, _)| !calls.iter().any(|(cid, _, _)| cid == *id))
+                .map(|(id, nm)| (id.clone(), nm.clone()))
+                .collect();
+            for (id, name) in orphans {
+                let msg = if cancelled { "用户已终止本轮" } else { "工具调用未完成" };
+                self.hub.publish(session_id, "tool.result", json!({
+                    "turnId": turn_id, "callId": id, "tool": name, "ok": false,
+                    "title": format!("{name} · 已取消"),
+                    "display": {"kind": "plain", "text": msg},
+                    "output": msg,
+                }));
             }
             model_ms += model_t0.elapsed().as_millis() as u64;
 

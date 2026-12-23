@@ -9176,6 +9176,8 @@ function setRollChars(el, str) {
 
 function setRollStatic(el, v) {
   if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+  if (el._streamTimer) { clearTimeout(el._streamTimer); el._streamTimer = null; }
+  el._streamRunning = false;
   el.dataset.v = String(v);
   el._shown = v;
   el.textContent = '';
@@ -9198,6 +9200,8 @@ function rollNum(el, to, from) {
   const cur = el._shown != null ? el._shown : Number(el.dataset.v || '0');
   const start = Math.max(0, Math.round(Number(from == null ? cur : from) || 0));
   if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+  if (el._streamTimer) { clearTimeout(el._streamTimer); el._streamTimer = null; }
+  el._streamRunning = false;
   if (REDUCED || to === start) { setRollStatic(el, to); return; }
   el.dataset.v = String(to);
   el._shown = start;
@@ -9207,7 +9211,8 @@ function rollNum(el, to, from) {
   for (let i = 0; i < startStr.length; i++) el.append(rollSlot(startStr[i]));
   const delta = to - start;
   // 权威值比预览估计小（覆盖/多命中）时别倒着数一秒一格，一次翻到位。
-  const steps = to < start ? 1 : Math.min(ROLL_MAX_STEPS, Math.max(1, Math.abs(delta)));
+  // 结果落到预览附近时（差几行）一档就落定，差得多才分成最多 6 档慢慢翻。
+  const steps = to < start ? 1 : Math.min(ROLL_MAX_STEPS, Math.max(1, Math.ceil(Math.abs(delta) / 8)));
   let k = 0;
   const tick = () => {
     el._rollTimer = null;
@@ -9220,6 +9225,40 @@ function rollNum(el, to, from) {
     el._rollTimer = setTimeout(tick, ROLL_STEP_MS);
   };
   el._rollTimer = setTimeout(tick, ROLL_FIRST_MS);
+}
+
+/** 流式入参期间的数字盘：目标（data-v）随内容增长不断抬高，每 ~1s 把当前已到达
+    的行数翻上去（不重置已显示的值，逐字符翻转照旧）；内容停更后下一拍自动停下，
+    结果到达时由 fillToolCard 从 _shown 接着滚到权威值。 */
+function rollStream(el, to) {
+  if (!el) return;
+  to = Math.max(0, Math.round(Number(to) || 0));
+  if (REDUCED) { setRollStatic(el, to); return; }
+  if (el._shown == null) {
+    el._shown = 0;
+    el.textContent = '';
+    el._prevStr = '0';
+    el.append(rollSlot('0'));
+  }
+  el.dataset.v = String(to);
+  if (el._streamRunning) return;
+  if (to === el._shown) return;
+  el._streamRunning = true;
+  const first = Number(el._shown) === 0;
+  const tick = () => {
+    el._streamTimer = null;
+    if (!el.isConnected) { el._streamRunning = false; return; }
+    const goal = Math.max(0, Math.round(Number(el.dataset.v) || 0));
+    const cur = el._shown != null ? el._shown : 0;
+    if (goal !== cur) {
+      setRollChars(el, String(goal));
+      el._shown = goal;
+      el._streamTimer = setTimeout(tick, ROLL_STEP_MS);
+    } else {
+      el._streamRunning = false;
+    }
+  };
+  el._streamTimer = setTimeout(tick, first ? ROLL_FIRST_MS : ROLL_STEP_MS);
 }
 
 /** 行数口径与后端 diff_lines 对齐（similar::TextDiff::from_lines）：
@@ -9254,7 +9293,8 @@ function editPreviewCounts(oldS, newS) {
       命中时以结果为准）。 */
 function previewDiffAdd(card, args) {
   const diff = card.querySelector('.diff');
-  if (!diff || diff.children.length) return;
+  if (!diff) return;
+  if (card.dataset.st === 'done' || card.dataset.st === 'err') return;
   const tool = card.dataset.tool || '';
   if (!args || typeof args !== 'object') return;
   let add = 0, del = 0;
@@ -9268,14 +9308,92 @@ function previewDiffAdd(card, args) {
     return;
   }
   if (add <= 0 && del <= 0) return;
-  const pill = (cls, sign, n) => n > 0
-    ? '<span class="' + cls + '">' + sign + '<span class="rolln" data-v="0"></span></span>'
-    : '';
-  diff.innerHTML = pill('add', '+', add) + pill('del', '-', del);
-  const ra = diff.querySelector('.add .rolln');
-  const rd = diff.querySelector('.del .rolln');
-  if (ra) rollNum(ra, add, 0);
-  if (rd) rollNum(rd, del, 0);
+  const pill = (cls, sign) => {
+    let p = diff.querySelector('.' + cls);
+    if (!p) {
+      p = document.createElement('span');
+      p.className = cls;
+      p.innerHTML = sign + '<span class="rolln" data-v="0"></span>';
+      diff.append(p);
+    }
+    return p.querySelector('.rolln');
+  };
+  const ra = add > 0 ? pill('add', '+') : null;
+  const rd = del > 0 ? pill('del', '-') : null;
+  if (ra) rollStream(ra, add);
+  if (rd) rollStream(rd, del);
+}
+
+/** 从不完整的 JSON 文本里取某个字符串字段已到达的部分（流式工具参数用）。
+    返回 { text, done }；找不到该字段返回 null。转义序列按 JSON 规则解码。 */
+function partialJsonString(raw, key) {
+  const needle = '"' + key + '"';
+  let from = 0;
+  while (true) {
+    const k = raw.indexOf(needle, from);
+    if (k < 0) return null;
+    from = k + needle.length;
+    let i = from;
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    if (raw[i] !== ':') continue;
+    i++;
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    if (raw[i] !== '"') continue;
+    i++;
+    let out = '';
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === '"') return { text: out, done: true };
+      if (ch === '\\') {
+        if (i + 1 >= raw.length) return { text: out, done: false };
+        const nx = raw[i + 1];
+        if (nx === 'u') {
+          if (i + 6 > raw.length) return { text: out, done: false };
+          const hex = raw.slice(i + 2, i + 6);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+            out += String.fromCharCode(parseInt(hex, 16));
+            i += 6;
+            continue;
+          }
+        }
+        const esc = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '"': '"', '\\': '\\', '/': '/' };
+        out += (nx in esc) ? esc[nx] : nx;
+        i += 2;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return { text: out, done: false };
+  }
+}
+
+/** 工具入参流式增量（tool.args）：累积原始参数文本，边收边更新摘要标题与
+    +N/-M 预演——卡片在调用开始就出现，写入/修改的行数随模型生成内容同步跳动。 */
+function applyToolArgsDelta(card, delta) {
+  if (!card || !delta) return;
+  card._rawArgs = (card._rawArgs || '') + String(delta);
+  const raw = card._rawArgs;
+  const tool = card.dataset.tool || '';
+  const keys = ['path', 'description', 'content', 'old_string', 'new_string'];
+  const f = {};
+  for (const k of keys) { const r = partialJsonString(raw, k); if (r) f[k] = r; }
+  const pv = {};
+  if (f.path) pv.path = f.path.text;
+  if (f.description) pv.description = f.description.text;
+  if (pv.path || pv.description) {
+    const d = toolDesc(tool, pv);
+    if (d && d !== card.dataset.desc) {
+      card.dataset.desc = d;
+      const b = card.querySelector('.fi b');
+      if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+    }
+  }
+  if (tool === 'write_file' && f.content) {
+    previewDiffAdd(card, { content: f.content.text });
+  } else if (tool === 'edit_file' && f.old_string && f.new_string && f.new_string.done) {
+    previewDiffAdd(card, { old_string: f.old_string.text, new_string: f.new_string.text });
+  }
 }
 
 /* ---------------- 「正在重连 x/10」状态行（ZCode 同款） ----------------
@@ -10569,12 +10687,33 @@ function replayEvent(ev) {
       curThinkEl = null;
       thinkStart = 0;
       curStream = null;
-      // 摘要用模型意图/关键词概括，而不是裸工具名（ev.title 只是 name 的副本）。
-      const card = toolCard(curA.querySelector('.ab'), ev.callId, ev.tool, toolDesc(ev.tool, ev.args || {}));
-      card.dataset.args = JSON.stringify(ev.args || {});
-      showArgsBody(card, 'ghost');
-      previewDiffAdd(card, ev.args || {});
-      toolEls[ev.callId] = card;
+      const evArgs = ev.args && typeof ev.args === 'object' ? ev.args : {};
+      const hasArgs = Object.keys(evArgs).length > 0;
+      let card = toolEls[ev.callId];
+      if (!card || !card.isConnected) {
+        // 摘要用模型意图/关键词概括，而不是裸工具名（ev.title 只是 name 的副本）。
+        const desc0 = (toolDesc(ev.tool, evArgs) || ev.tool || '').trim() || ev.tool || '';
+        card = toolCard(curA.querySelector('.ab'), ev.callId, ev.tool, desc0);
+        card._rawArgs = '';
+        card.dataset.args = JSON.stringify(evArgs);
+        toolEls[ev.callId] = card;
+      }
+      if (hasArgs) {
+        card.dataset.args = JSON.stringify(evArgs);
+        const d = ev.desc || toolDesc(ev.tool, evArgs);
+        if (d) {
+          card.dataset.desc = d;
+          const b = card.querySelector('.fi b');
+          if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+        }
+        showArgsBody(card, 'ghost');
+        previewDiffAdd(card, evArgs);
+      }
+      break;
+    }
+    case 'tool.args': {
+      const card = toolEls[ev.callId];
+      if (card && ev.delta) applyToolArgsDelta(card, ev.delta);
       break;
     }
     case 'tool.result': {
@@ -10646,6 +10785,16 @@ function shadowPush(sid, ev) {
     const i = sh.events.findIndex(e => e.type === 'tool.progress' && e.callId === ev.callId);
     if (i >= 0) sh.events.splice(i, 1);
     sh.events.push(ev);
+    return;
+  }
+  if (ev.type === 'tool.args') {
+    // 参数增量合并进同一条，重放时一次补齐（不打散成几百条小事件）。
+    const last = sh.events[sh.events.length - 1];
+    if (last && last.type === 'tool.args' && last.callId === ev.callId) {
+      last.delta = (last.delta || '') + (ev.delta || '');
+      return;
+    }
+    sh.events.push({ type: 'tool.args', sessionId: ev.sessionId, callId: ev.callId, delta: ev.delta || '' });
     return;
   }
   sh.events.push(ev);
@@ -10781,7 +10930,7 @@ function dispatch(ev) {
     (SHADOW[ev.sessionId] ||= { text: '', events: [] }).text += (ev.text || '');
   } else if (ev.type === 'reasoning.delta' || ev.type === 'tool.call' ||
              ev.type === 'tool.result' || ev.type === 'tool.progress' ||
-             ev.type === 'step.persisted') {
+             ev.type === 'tool.args' || ev.type === 'step.persisted') {
     // 记下在途事件序列：切走再切回来时按序重放，思考块与工具卡片才不会被截断。
     shadowPush(ev.sessionId, ev);
   }
@@ -10947,28 +11096,56 @@ function dispatch(ev) {
       qText(ev.text || '');
       break;
 
-    case 'tool.call':
+    case 'tool.call': {
       if (!curA) startTurnUI();
-      {
-        hideRetryLine();
-        turnSawTool = true;
-        // Close the current reasoning/text run so the next delta starts a fresh
-        // block *after* this card. Otherwise every thought in the turn piles into
-        // one block pinned at the top of the message.
-        flushText();
-        finishThink(curThinkEl);
-        thinkStart = 0;
-        curThinkEl = null;
-        curStream = null;
-        const desc = ev.desc || toolDesc(ev.tool, ev.args);
-        const card = toolCard(curA.querySelector('.ab'), ev.callId, ev.tool, desc);
-        card.dataset.args = JSON.stringify(ev.args || {});
-        showArgsBody(card, 'live');
-        previewDiffAdd(card, ev.args || {});
-        toolEls[ev.callId] = card;
-        follow();
+      hideRetryLine();
+      turnSawTool = true;
+      const evArgs = ev.args && typeof ev.args === 'object' ? ev.args : {};
+      const hasArgs = Object.keys(evArgs).length > 0;
+      const prior = toolEls[ev.callId];
+      if (prior && prior.isConnected) {
+        // 卡片已在调用开始时建立（tool.call streaming）：参数收齐后只原地更新
+        // 入参/摘要/预览，绝不重复建卡。
+        if (hasArgs) {
+          prior.dataset.args = JSON.stringify(evArgs);
+          const d = ev.desc || toolDesc(ev.tool, evArgs);
+          if (d) {
+            prior.dataset.desc = d;
+            const b = prior.querySelector('.fi b');
+            if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+          }
+          previewDiffAdd(prior, evArgs);
+          if (!prior.querySelector('.rawargs, .ecmd, .prog')) showArgsBody(prior, 'static');
+        }
+        break;
       }
+      // Close the current reasoning/text run so the next delta starts a fresh
+      // block *after* this card. Otherwise every thought in the turn piles into
+      // one block pinned at the top of the message.
+      flushText();
+      finishThink(curThinkEl);
+      thinkStart = 0;
+      curThinkEl = null;
+      curStream = null;
+      const desc = (ev.desc || toolDesc(ev.tool, evArgs) || ev.tool || '').trim() || ev.tool || '';
+      const card = toolCard(curA.querySelector('.ab'), ev.callId, ev.tool, desc);
+      card._rawArgs = '';
+      card.dataset.args = JSON.stringify(evArgs);
+      if (hasArgs) {
+        showArgsBody(card, 'live');
+        previewDiffAdd(card, evArgs);
+      }
+      toolEls[ev.callId] = card;
+      follow();
       break;
+    }
+
+    case 'tool.args': {
+      // 工具参数流式增量：累积原始 JSON 文本，驱动标题与 +N/-M 预演实时更新。
+      const card = toolEls[ev.callId];
+      if (card && ev.delta) applyToolArgsDelta(card, ev.delta);
+      break;
+    }
 
     case 'tool.result':
       {
@@ -24377,8 +24554,12 @@ function spOnEvent(ev) {
       if (!tab.st.cur) { tab.st.cur = { role: 'assistant', text: '' }; tab.st.msgs.push(tab.st.cur); }
       const cur = tab.st.cur;
       cur.tools = cur.tools || [];
-      if (!cur.tools.find(x => x.id === ev.callId)) {
+      const tl0 = cur.tools.find(x => x.id === ev.callId);
+      if (!tl0) {
         cur.tools.push({ id: ev.callId, name: ev.tool, args: ev.args || {}, title: ev.title || '', display: null, ok: true });
+      } else if (ev.args && Object.keys(ev.args).length) {
+        tl0.args = ev.args;
+        if (ev.title) tl0.title = ev.title;
       }
     } else if (ev.type === 'tool.result') {
       const cur = tab.st.cur;
