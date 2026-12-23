@@ -234,6 +234,9 @@ pub struct Config {
     /// 一键关闭全部动画：过渡、逐字打字、粒子。优先于 `anim` 速率。
     #[serde(default)]
     pub anim_off: bool,
+    /// 一键关闭所有模糊效果：流式逐字模糊、界面动效模糊、毛玻璃与底图模糊。
+    #[serde(default)]
+    pub blur_off: bool,
     #[serde(default = "default_true")]
     pub stream: bool,
     #[serde(default = "default_true")]
@@ -811,6 +814,7 @@ impl Default for Config {
             sf: default_sf(),
             anim: default_anim(),
             anim_off: false,
+            blur_off: false,
             stream: true,
             think: true,
             side: true,

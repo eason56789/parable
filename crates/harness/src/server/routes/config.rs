@@ -494,6 +494,8 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                 // 两个窗口（主界面 + 独立浏览器）各有自己的 localStorage，
                 // 走配置才能保持一致。
                 "animOff" | "anim_off" => cfg.anim_off = val.as_bool().unwrap_or(false),
+                // 一键关闭所有模糊效果（逐字/弹层/数字翻转/毛玻璃/底图）。
+                "blurOff" | "blur_off" => cfg.blur_off = val.as_bool().unwrap_or(false),
                 // OS 级桌面接管预允许（takeover.rs）：确认框勾「记住」与
                 // 设置开关写同一个字段，false 即恢复每轮询问。
                 "desktopAllow" | "desktop_takeover_allowed" => {

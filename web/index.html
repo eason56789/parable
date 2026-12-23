@@ -42,6 +42,14 @@ html,body{height:100%;margin:0}
    星尘粒子是唯一一个时长写在内联变量里、不受 --animd 控制的装饰动画，
    单独停掉它。其余动效全部走 --animd（含将来新增的），依然漏不掉。 */
 body.noanim .pkstar{animation-play-state:paused!important}
+/* 「关闭模糊动画」：一键关闭全部模糊效果——流式逐字模糊、消息/弹层入场模糊、
+   数字翻转模糊、卡片/窗口毛玻璃与底图模糊；其它位移、淡入、缩放动画照常。
+   底图 #bg-img 单独保留亮度，只去掉它的 blur（由 applyBg 写入 --bg-bright）。 */
+body.noblur *:not(#bg-img),body.noblur *::before,body.noblur *::after{
+  filter:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important}
+body.noblur #bg-img{filter:var(--bg-bright,brightness(100%))!important}
 body{font:var(--ui,13px)/1.45 var(--sans);background:var(--side);color:var(--fg);overflow:hidden;transition:background-color calc(.6s * var(--animd)),color calc(.6s * var(--animd));-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit}
 svg{display:block}
@@ -3129,7 +3137,7 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .pf-more button:hover{background:var(--hov);color:var(--fg)}
 .pf-more button svg{width:13px;height:13px;transition:transform .15s}
 .pf-more button.pf-open svg{transform:rotate(180deg)}
-.pfcard{position:relative;display:flex;align-items:center;gap:10px;min-width:0;height:60px;padding:8px 10px;border:1px solid var(--line);border-radius:14px;background:var(--bubble);color:var(--fg);transition:background-color .12s ease}
+.pfcard{position:relative;display:flex;align-items:center;gap:10px;min-width:0;height:60px;padding:8px 10px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--bubble) 15%,transparent);color:var(--fg);transition:background-color .12s ease}
 .pfcard:hover{background:var(--hov)}
 .pfcard .atic{width:40px;height:40px;border-radius:10px;background:var(--c,#7c87a8);display:grid;place-items:center;flex:none}
 .pfcard .atic svg{width:20px;height:20px;stroke:#fff;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
@@ -4038,7 +4046,7 @@ const L = {
     codeSizeh:'代码块、diff、终端输出的字号',
     densityh:'消息之间的留白，不影响字号',
     side:'默认展开侧边栏', stream:'逐字模糊动画', speed:'出字间隔', cd:'单字动画时长',
-    blur:'模糊强度', sf:'初始放大倍数', anim_visual:'视觉效果', anim_bgfx:'背景效果', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
+    blur:'模糊强度', sf:'初始放大倍数', anim_visual:'视觉效果', anim_bgfx:'背景效果', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', blurOff:'关闭模糊动画', blurOffH:'一键关闭所有模糊效果：流式逐字模糊、消息与弹层入场模糊、数字翻转模糊、卡片与窗口毛玻璃以及背景图模糊；位移、淡入等其它动画不受影响。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
     toast:'操作失败，请重试',
     export:'导出对话', exported:'已导出为 Markdown', export_none:'当前还没有对话',
     cm_pin:'置顶', cm_unpin:'取消置顶', cm_rename:'重命名', cm_cpid:'复制对话 ID', cm_delete:'删除', cm_renamed:'已重命名',
@@ -4486,7 +4494,7 @@ const L = {
     densityh:'Spacing between messages, not font size',
     accent:'Accent color', side:'Open sidebar by default', stream:'Blur-in text animation',
     speed:'Character interval', cd:'Per-character duration', blur:'Blur strength', sf:'Initial scale',
-    anim_visual:'Visual effects', anim_bgfx:'Wallpaper effects', animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
+    anim_visual:'Visual effects', anim_bgfx:'Wallpaper effects', animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', blurOff:'Disable blur animations', blurOffH:'Turns off every blur effect: streaming character blur, message/popover enter blur, rolling digit blur, card/window backdrop blur and wallpaper blur. Other motion (transforms, fades) keeps working.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
     toast:'Action failed, please try again',
     export:'Export conversation', exported:'Exported as Markdown', export_none:'No conversation yet',
     cm_pin:'Pin', cm_unpin:'Unpin', cm_rename:'Rename', cm_cpid:'Copy conversation ID', cm_delete:'Delete', cm_renamed:'Renamed',
@@ -4660,7 +4668,7 @@ const DEF = {
   bgColor:'#1e1e1e',
   // 窗口毛玻璃（仅桌面壳）：总开关 + 通透度（0 最实、100 最透）。
   glass:true, glassLevel:35,
-  speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, stream:true, think:true, toolThink:false, side:true,
+  speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, blurOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
@@ -4824,6 +4832,9 @@ function applyBg() {
   // 界面各面共用这一档混合比例：调高「透明度」时面板一起变透。
   // 映射：opacity 0 → 面板几乎全实（96%），100 → 面板较透（46%）。
   const o = Math.max(0, Math.min(100, +S.bgOpacity || 0));
+  // 背景亮度单独存进 --bg-bright：body.noblur 只会去掉 blur，不会把亮度一起关掉。
+  const bright = Math.max(20, Math.min(200, +S.bgBright || 100));
+  root.style.setProperty('--bg-bright', 'brightness(' + bright + '%)');
   // 毛玻璃走「通透度」这一档：0% → 88（接近实色，仍隐约见桌面），
   // 100% → 54（很透，桌面最清楚）。默认 35 → 76，与旧版观感一致。
   const gl = Math.max(0, Math.min(100, +S.glassLevel || 0));
@@ -4872,8 +4883,8 @@ function applyBg() {
   img.style.backgroundPosition = (S.bgX | 0) + '% ' + (S.bgY | 0) + '%';
   img.style.opacity = Math.max(0, Math.min(100, +S.bgOpacity || 0)) / 100;
   img.style.filter =
-    'blur(' + Math.max(0, Math.min(40, +S.bgBlur || 0)) + 'px) ' +
-    'brightness(' + Math.max(20, Math.min(200, +S.bgBright || 100)) + '%)';
+    (S.blurOff ? '' : 'blur(' + Math.max(0, Math.min(40, +S.bgBlur || 0)) + 'px) ') +
+    'brightness(' + bright + '%)';
   // 缩放在 cover 之上叠加 transform：改 background-size 会破坏 cover 的
   // 裁切语义（留边）。放大时多给一点余量，避免模糊后边缘透出底色。
   const z = Math.max(100, Math.min(300, +S.bgZoom || 100)) / 100;
@@ -4883,8 +4894,8 @@ function applyBg() {
   root.style.setProperty('--bg-img', 'url("' + S.bgImg + '")');
   root.style.setProperty('--bg-pos', (S.bgX | 0) + '% ' + (S.bgY | 0) + '%');
   root.style.setProperty('--bg-filter',
-    'blur(' + Math.max(0, Math.min(40, +S.bgBlur || 0)) + 'px) brightness(' +
-    Math.max(20, Math.min(200, +S.bgBright || 100)) + '%)');
+    (S.blurOff ? '' : 'blur(' + Math.max(0, Math.min(40, +S.bgBlur || 0)) + 'px) ') +
+    'brightness(' + bright + '%)');
   // 底图固定（不随内容滚动）时背景始终贴着视口——层本身就是 fixed，无需额外处理。
 }
 
@@ -4902,7 +4913,7 @@ function apply(pushToServer) {
   document.body.classList.toggle('dens-airy', S.density === 'airy');
   document.body.classList.toggle('dens-compact', S.density === 'compact');
   st.setProperty('--w', S.w + 'px');
-  st.setProperty('--blur', S.blur + 'px');
+  st.setProperty('--blur', S.blurOff ? '0px' : S.blur + 'px');
   st.setProperty('--sf', S.sf);
   // --cd 是逐字打字每字的间隔；关闭动画时归 0（JS 侧也会跳过逐字包装，
   // 这里同步是为了任何遗漏的 .c 节点也瞬间完成）。
@@ -4918,6 +4929,9 @@ function apply(pushToServer) {
   st.setProperty('--animd-keep', 1 / S.anim);
   // 给 JS 侧的动效一个统一的判断位（逐字打字、粒子、滚动跟手）。
   document.body.classList.toggle('noanim', !!S.animOff);
+  // 关闭模糊动画：CSS 里用 body.noblur 屏蔽所有 filter/backdrop-filter 模糊，
+  // 这里同步 --blur=0 只是双保险（关键帧里的模糊也随变量归零）。
+  document.body.classList.toggle('noblur', !!S.blurOff);
   applyBg();
 
   if (apply.lg !== S.lang) {
@@ -4970,7 +4984,7 @@ function settingsPatch() {
   return {
         lang: S.lang, name: S.name, theme: S.theme, font: S.font, size: S.size,
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
-        sf: S.sf, anim: S.anim, animOff: S.animOff, stream: S.stream, think: S.think, side: S.side,
+        sf: S.sf, anim: S.anim, animOff: S.animOff, blurOff: S.blurOff, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
         bgColor: S.bgColor,
         prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, searchProviders: S.searchProviders, followupMode: S.followupMode,
@@ -16908,6 +16922,7 @@ const SC = {
     // 总开关在前：它是「我不想看任何动效」的一键答案；
     // 下面的速率是细调，两者语义不同、互不替代。
     { k:'animOff', t:'tg', l:'animOff', h:'animOffH' },
+    { k:'blurOff', t:'tg', l:'blurOff', h:'blurOffH' },
     { k:'stream', t:'tg', l:'stream' },
     { k:'anim', t:'rg', l:'animRate', h:'animRateH', min:0.25, max:4, step:0.05, u:'×' },
     { k:'speed', t:'rg', l:'speed', min:6, max:120, step:2, u:'ms' },
@@ -18171,6 +18186,12 @@ function panel() {
           ct.classList.toggle('dis', off);
           ct.firstChild.disabled = off;
         }
+        // 「关闭模糊动画」打开后，模糊强度与背景模糊滑块都不再起作用：置灰。
+        if (c.k === 'blur' || c.k === 'bgBlur') {
+          const off = !!S.blurOff;
+          ct.classList.toggle('dis', off);
+          ct.firstChild.disabled = off;
+        }
       } else if (c.t === 'bg') {
         // 自定义：选图 / 预览 / 移除。图片转 dataURL 存进 S.bgImg（随设置
         // 持久化到 localStorage，与其它个性化项同一条链路）。
@@ -18264,7 +18285,7 @@ function panel() {
           apply();
           // 动画总开关会改变速率滑块的可用性，必须整表重绘；
           // 毛玻璃开关同理（通透度滑块要跟着置灰）。
-          if (c.k === 'animOff' || c.k === 'glass') { panel(); return; }
+          if (c.k === 'animOff' || c.k === 'blurOff' || c.k === 'glass') { panel(); return; }
           f();
         };
       } else if (c.t === 'rs') {
@@ -24969,7 +24990,7 @@ async function boot() {
       lang: c.lang ?? S.lang, name: c.name ?? S.name, theme: c.theme ?? S.theme,
       font: c.font ?? S.font, size: c.size ?? S.size, w: c.width ?? S.w,
       accent: c.accent ?? S.accent, speed: c.speed ?? S.speed, cd: c.cd ?? S.cd,
-      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, anim: c.anim ?? S.anim, animOff: c.anim_off ?? S.animOff,
+      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, anim: c.anim ?? S.anim, animOff: c.anim_off ?? S.animOff, blurOff: c.blur_off ?? S.blurOff,
       stream: c.stream ?? S.stream,
       think: c.think ?? S.think,
       side: c.side ?? S.side,
@@ -26212,7 +26233,9 @@ if (window.__PARABLE_DESKTOP) {
     img.style.backgroundSize = '100% 100%';
     img.style.backgroundPosition = '0 0';
     img.style.opacity = '1';
-    img.style.filter = 'blur(22px) saturate(1.15)';
+    img.style.filter = S.blurOff
+      ? 'brightness(' + Math.max(20, Math.min(200, +S.bgBright || 100)) + '%)'
+      : 'blur(22px) saturate(1.15)';
   }
 
   // 关闭毛玻璃：把背板图彻底撤掉，恢复成「默认的 #bg-img 铺满视口」的形态，
