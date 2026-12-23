@@ -529,8 +529,15 @@ where
                                 }
                                 Some("input_json_delta") => {
                                     if let Some(p) = d["partial_json"].as_str() {
+                                        let mut emit: Option<(String, String)> = None;
                                         if let Some(b) = blocks.get_mut(&index) {
                                             b.args.push_str(p);
+                                            if b.kind == "tool" && !p.is_empty() {
+                                                emit = Some((b.id.clone(), p.to_string()));
+                                            }
+                                        }
+                                        if let Some((id, delta)) = emit {
+                                            yield Ok(StreamChunk::ToolCallArgsDelta { id, delta });
                                         }
                                     }
                                 }

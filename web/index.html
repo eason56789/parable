@@ -9261,6 +9261,45 @@ function rollStream(el, to) {
   el._streamTimer = setTimeout(tick, first ? ROLL_FIRST_MS : ROLL_STEP_MS);
 }
 
+/** 工具完成（结果到达）：数字只翻一档就从预览值落到权威值，绝不在调用结束后
+    继续每秒跳——动画属于「运行中」，结束了就该定住。 */
+function rollSettle(el, to, from) {
+  if (!el) return;
+  to = Math.max(0, Math.round(Number(to) || 0));
+  const start = Math.max(0, Math.round(Number(from == null ? (el._shown != null ? el._shown : to) : from) || 0));
+  if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+  if (el._streamTimer) { clearTimeout(el._streamTimer); el._streamTimer = null; }
+  el._streamRunning = false;
+  el.dataset.v = String(to);
+  if (REDUCED || to === start) { setRollStatic(el, to); return; }
+  el._shown = start;
+  el.textContent = '';
+  el._prevStr = String(start);
+  const s0 = String(start);
+  for (let i = 0; i < s0.length; i++) el.append(rollSlot(s0[i]));
+  el._rollTimer = setTimeout(() => {
+    el._rollTimer = null;
+    if (!el.isConnected) return;
+    setRollChars(el, String(to));
+    el._shown = to;
+  }, ROLL_FIRST_MS);
+}
+
+/** 轮次结束/出错时兜底：所有卡在滚动中的数字立即定格到目标值，计时器全停。 */
+function settleAllRolls(root) {
+  (root || document).querySelectorAll('.rolln').forEach(el => {
+    if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+    if (el._streamTimer) { clearTimeout(el._streamTimer); el._streamTimer = null; }
+    el._streamRunning = false;
+    const goal = Math.max(0, Math.round(Number(el.dataset.v) || 0));
+    const cur = el._shown != null ? Math.round(Number(el._shown) || 0) : goal;
+    if (goal !== cur) {
+      setRollChars(el, String(goal));
+      el._shown = goal;
+    }
+  });
+}
+
 /** 行数口径与后端 diff_lines 对齐（similar::TextDiff::from_lines）：
     末尾换行不额外多算一行，空串算 0 行。 */
 function diffLineCount(s) {
@@ -9738,18 +9777,14 @@ function fillToolCard(e, display, ok, title, animate) {
     const rollAdd = diff.querySelector('.add .rolln');
     const rollDel = diff.querySelector('.del .rolln');
     if (animate) {
-      if (rollAdd) rollNum(rollAdd, addN, prevAdd != null ? prevAdd : 0);
-      if (rollDel) rollNum(rollDel, delN, prevDel != null ? prevDel : 0);
+      // 结果到达只做一档快速翻转落定（~140ms），不再从预览值分 6 拍滚 5 秒。
+      if (rollAdd) rollSettle(rollAdd, addN, prevAdd != null ? prevAdd : 0);
+      if (rollDel) rollSettle(rollDel, delN, prevDel != null ? prevDel : 0);
     } else {
-      [[rollAdd, addN], [rollDel, delN]].forEach(([el, v]) => {
-        if (!el) return;
-        el.dataset.v = String(v);
-        el.textContent = '';
-        const s = document.createElement('span');
-        s.className = 'rv cur';
-        s.textContent = String(v);
-        el.append(s);
-      });
+      // 落库重建/历史重放：必须用逐字符定宽槽静态渲染；之前直接塞绝对定位的
+      // .rv.cur，.rolln 没有宽度会坍缩，重启后数字消失只剩 +/-。
+      if (rollAdd) setRollStatic(rollAdd, addN);
+      if (rollDel) setRollStatic(rollDel, delN);
     }
     const df = document.createElement('div');
     df.className = 'df';
@@ -10893,6 +10928,8 @@ function dispatch(ev) {
     refreshDots();
   }
   if (ev.type === 'turn.end') {
+    // 本轮已结束：任何还没停的数字盘立即定格，不能「已工作 N 秒」了还在跳。
+    settleAllRolls();
     INFLIGHT[ev.sessionId] = false;
     delete INFLIGHT_TURN[ev.sessionId];
     // 记下「这一轮在哪个会话跑完、跑了多久」。当前会话走下面的正常收尾
