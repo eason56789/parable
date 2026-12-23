@@ -1907,14 +1907,35 @@ fn is_launchable(p: &std::path::Path) -> bool {
 /// 比 CreateProcess 直接跑 PE 更贴近用户双击的行为。
 #[cfg(windows)]
 fn launch(path: &str) -> Result<(), HarnessError> {
-    // 用 explorer 打开快捷方式最接近用户双击（会解析 .lnk 的目标与工作目录）；
-    // 不用 cmd /c start，避免多弹一个控制台窗口。
-    let mut cmd = std::process::Command::new("explorer.exe");
-    cmd.arg(path);
-    crate::no_window(&mut cmd);
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|e| HarnessError::Tool(format!("启动失败: {e}")))
+    // v0.5.26：用 ShellExecuteW("open") 让壳按文件关联打开：.lnk 会跟随快捷方式的目标
+    // （含参数与工作目录），.exe/.bat/.cmd/.msc 直接启动/打开，不弹控制台。
+    // 旧实现 `explorer.exe <lnk 路径>`：Windows 的 explorer 收到 .lnk 参数时经常只打开
+    // 快捷方式所在的文件夹（用户实测「Desktop APP 会打开一个文档文件夹」）。
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !std::path::Path::new(path).exists() {
+        return Err(HarnessError::Tool(format!("启动失败: 路径不存在 {path}")));
+    }
+    let verb = HSTRING::from("open");
+    let file = HSTRING::from(path);
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR::from_raw(verb.as_ptr()),
+            PCWSTR::from_raw(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecuteW 返回 > 32 表示成功（壳的约定；<=32 为错误码）
+    let code = r.0 as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(HarnessError::Tool(format!("启动失败: ShellExecuteW 返回 {code}")))
+    }
 }
 
 #[cfg(not(windows))]
@@ -1983,6 +2004,51 @@ mod tests {
         for no in ["a.txt", "b.pdf", "noext"] {
             assert!(!is_launchable(std::path::Path::new(no)), "{no} must be refused");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_follows_lnk_target_and_runs_cmd() {
+        // v0.5.26：ShellExecuteW 走壳关联打开 —— .cmd 直接执行、.lnk 跟随快捷方式目标执行，
+        // 而不是像 explorer.exe <lnk> 那样只打开快捷方式所在的文件夹。
+        let dir = std::env::temp_dir().join(format!("parable-launch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wait = |p: &std::path::Path| {
+            for _ in 0..120 {
+                if p.exists() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            false
+        };
+        // 不存在的路径必须报错
+        assert!(launch(dir.join("no-such.lnk").to_str().unwrap()).is_err());
+        // 1) .cmd
+        let m1 = dir.join("m1.txt");
+        let cmd = dir.join("t.cmd");
+        std::fs::write(&cmd, format!("@echo ok>\"{}\"\r\n", m1.display())).unwrap();
+        launch(cmd.to_str().unwrap()).expect("launch cmd");
+        assert!(wait(&m1), ".cmd 未被 ShellExecuteW 执行");
+        // 2) .lnk（指向 cmd.exe /c echo；最小化窗口避免闪控制台）
+        let m2 = dir.join("m2.txt");
+        let lnk = dir.join("t.lnk");
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let ps = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}\\System32\\cmd.exe'; $s.Arguments='/c echo ok>\"{}\"'; $s.WorkingDirectory='{}'; $s.WindowStyle=7; $s.Save()",
+            lnk.display(),
+            sysroot,
+            m2.display(),
+            dir.display()
+        );
+        let st = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .status();
+        assert!(st.map(|s| s.success()).unwrap_or(false), "无法创建测试 .lnk");
+        launch(lnk.to_str().unwrap()).expect("launch lnk");
+        assert!(wait(&m2), ".lnk 未启动目标程序（被当成打开文件夹了）");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
