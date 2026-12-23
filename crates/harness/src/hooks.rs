@@ -56,9 +56,12 @@ fn default_timeout() -> u64 {
     10_000
 }
 
-/// hooks 是否为空（调用方快速跳过）。
+/// hooks 是否为空（调用方快速跳过）。空命令的 hook 等于没配（默认配置里就有一条
+/// `command=""` 的 pre_tool_use），不应为它在每次工具调用前起一次 `cmd /C ""`。
 pub fn is_empty(hooks: &[HookConfig], event: HookEvent) -> bool {
-    !hooks.iter().any(|h| h.event == event)
+    !hooks
+        .iter()
+        .any(|h| h.event == event && !h.command.trim().is_empty())
 }
 
 /// PreToolUse：返回 Err(HarnessError::Tool(reason)) = 阻断这次工具调用。
@@ -110,7 +113,10 @@ async fn fire(
     payload: Value,
 ) -> Result<(), HarnessError> {
     let stdin_json = merge_payload(payload, tool, args);
-    for hook in hooks.iter().filter(|h| h.event == event) {
+    for hook in hooks
+        .iter()
+        .filter(|h| h.event == event && !h.command.trim().is_empty())
+    {
         // matcher 只对工具类事件有意义；Stop/SessionStart 的 hook 全部执行。
         if let Some(name) = tool {
             if !matcher_matches(&hook.matcher, name) {
