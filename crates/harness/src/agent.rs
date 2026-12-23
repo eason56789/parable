@@ -17,11 +17,8 @@ use std::sync::Arc;
 use tokio::sync::{oneshot, Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-pub const MAX_STEPS: usize = 100;
-
 /// turn 级行为开关：run_turn 入口从 config 一次性快照，避免每步读锁。
 struct TurnCfg {
-    max_steps: usize,
     compaction_enabled: bool,
     compaction_pct: u64,
     keep_awake: bool,
@@ -1797,9 +1794,6 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .filter(|c| *c > 0) // context=0 = 未知，退回默认窗口
                 .unwrap_or(128_000);
             let tcfg = TurnCfg {
-                max_steps: ov_n("max_steps")
-                    .unwrap_or(cfg.max_steps as u64)
-                    .clamp(1, 5000) as usize,
                 compaction_enabled: overlay
                     .as_ref()
                     .and_then(|v| v.get("compaction_enabled"))
@@ -2041,47 +2035,6 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             loop {
             if cancel.is_cancelled() {
                 break 'turn Ok("cancelled".to_string());
-            }
-            if steps >= tcfg.max_steps {
-                let notice = format!(
-                    "\n\n> Stopped: reached the {}-step limit for one turn.",
-                    tcfg.max_steps
-                );
-                self.hub.publish(
-                    session_id,
-                    "text.delta",
-                    json!({"turnId": turn_id, "text": notice}),
-                );
-                // 到顶提示作为 assistant 消息落库（此前只发 text.delta 不持久化）。
-                let notice_parts = vec![AsstPart::Text(notice.to_string())];
-                history.push(Msg::Assistant(notice_parts.clone()));
-                let saved = self.store
-                    .append_message(session_id, StoredMessage {
-                        role: "assistant".into(),
-                        parts: serde_json::to_value(&Msg::Assistant(notice_parts))
-                            .unwrap_or(Value::Null),
-                        displays: Vec::new(),
-                        turn: turn_id.to_string(),
-                        hidden: false,
-                        rpc_id: String::new(),
-                        created_at: crate::event::now_ms(),
-                    })
-                    .await;
-                match saved {
-                    Ok(()) => {
-                        self.hub.publish(session_id, "step.persisted",
-                            json!({"turnId": turn_id, "role": "assistant"}));
-                    }
-                    Err(e) => {
-                        tracing::warn!("session {session_id}: 助手消息落盘失败: {e}");
-                        self.hub.publish(
-                            session_id,
-                            "persist.error",
-                            json!({"turnId": turn_id, "role": "assistant", "error": e.to_string()}),
-                        );
-                    }
-                }
-                break 'turn Ok("max_steps".to_string());
             }
             // Steering is injected only at this boundary: the previous model
             // step and all of its tool calls have finished, and another model

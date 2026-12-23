@@ -511,7 +511,6 @@ fn settings_snapshot(cfg: &crate::config::Config) -> Vec<(String, String, String
         ("followup_mode".into(), cfg.followup_mode.clone(), "queue | steer".into()),
         ("compaction_enabled".into(), b(cfg.compaction_enabled), "auto-compact long contexts".into()),
         ("compaction_pct".into(), cfg.compaction_pct.to_string(), "compact at this % of context (50-95)".into()),
-        ("max_steps".into(), cfg.max_steps.to_string(), "tool steps per turn (20-500)".into()),
         ("ctx_warn_pct".into(), cfg.ctx_warn_pct.to_string(), "context warning threshold (50-95)".into()),
         ("notify".into(), b(cfg.notify), "system notification when a turn ends".into()),
         ("notify_sound".into(), b(cfg.notify_sound), "play a sound with the notification".into()),
@@ -616,7 +615,6 @@ fn apply_setting(
         "followup_mode" => cfg.followup_mode = one_of(&["queue", "steer"])?,
         "compaction_enabled" => cfg.compaction_enabled = as_bool()?,
         "compaction_pct" => cfg.compaction_pct = as_u32(50, 95)?,
-        "max_steps" => cfg.max_steps = as_u32(20, 500)?,
         "ctx_warn_pct" => cfg.ctx_warn_pct = as_u32(50, 95)?,
         "notify" => cfg.notify = as_bool()?,
         "notify_sound" => cfg.notify_sound = as_bool()?,
@@ -4320,7 +4318,8 @@ mod tests {
         let allowed = [
             "theme", "font", "size", "ui_size", "line_height", "density", "width", "accent",
             "lang", "name", "think", "stream", "side", "thinking_level", "permission_mode",
-            "followup_mode", "compaction_enabled", "compaction_pct", "max_steps", "ctx_warn_pct",
+            "followup_mode", "compaction_enabled", "compaction_pct",
+            "ctx_warn_pct",
             "notify", "notify_sound", "ask_auto_resolve", "keep_awake", "auto_archive_days",
             "code_line_numbers", "code_wrap", "link_target", "prefs",
         ];

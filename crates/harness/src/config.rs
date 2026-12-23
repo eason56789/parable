@@ -321,9 +321,6 @@ pub struct Config {
     /// 压缩触发阈值：上下文占用百分比（50-95）。
     #[serde(default = "default_compaction_pct")]
     pub compaction_pct: u32,
-    /// 单轮最大工具步数（20-500），超过即收尾并说明。
-    #[serde(default = "default_max_steps")]
-    pub max_steps: u32,
     /// 模型采样温度（None = 不覆盖，用各 provider 现有默认值）。
     /// 配置键保持 snake_case；不进项目 overlay 白名单（OVERLAY_KEYS）——
     /// 项目文件不得替用户决定采样行为。None 不落盘（toml 不支持 None 值）。
@@ -639,10 +636,9 @@ pub fn overlay_mode_tightens(current: &str, project: &str) -> bool {
 }
 
 /// 项目覆盖白名单键：只允许这些键生效（防项目文件越权改 provider/key）。
-pub const OVERLAY_KEYS: [&str; 8] = [
+pub const OVERLAY_KEYS: [&str; 7] = [
     "permission_mode",
     "model",
-    "max_steps",
     "compaction_enabled",
     "compaction_pct",
     "system_prompt",
@@ -652,9 +648,6 @@ pub const OVERLAY_KEYS: [&str; 8] = [
 
 fn default_compaction_pct() -> u32 {
     85
-}
-fn default_max_steps() -> u32 {
-    100
 }
 fn default_ctx_warn() -> u32 {
     80
@@ -846,7 +839,6 @@ impl Default for Config {
             followup_mode: default_followup_mode(),
             compaction_enabled: true,
             compaction_pct: default_compaction_pct(),
-            max_steps: default_max_steps(),
             temperature: None,
             max_tokens: None,
             ask_auto_resolve: false,

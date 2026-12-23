@@ -368,9 +368,6 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                 "compactionPct" | "compaction_pct" => {
                     cfg.compaction_pct = val.as_u64().unwrap_or(85).clamp(50, 95) as u32;
                 }
-                "maxSteps" | "max_steps" => {
-                    cfg.max_steps = val.as_u64().unwrap_or(100).clamp(20, 500) as u32;
-                }
                 "askAutoResolve" | "ask_auto_resolve" => {
                     cfg.ask_auto_resolve = val.as_bool().unwrap_or(false);
                 }
