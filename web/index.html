@@ -4628,7 +4628,7 @@ const DEF = {
   compactionEnabled:true, compactionPct:85, maxSteps:100, askAutoResolve:false, keepAwake:false, ctxWarnPct:80,
   notify:true, notifySound:false, autoArchiveDays:0,
   codeLineNumbers:true, codeWrap:false,
-  httpProxy:'', httpNoProxy:'', modelIoLog:false, enterMode:'enter', browserHeadless:true, linkTarget:'side',
+  httpProxy:'', httpNoProxy:'', modelIoLog:false, enterMode:'enter', browserHeadless:true, linkTarget:'system',
   // OS 级桌面接管预允许（takeover）：默认关 = 每个 turn 首次 desktop 操作都问
   desktopAllow:false,
   // 关闭主窗口时的行为（仅桌面壳）：ask=每次询问 / background=后台运行 / quit=直接关闭
@@ -11292,7 +11292,8 @@ document.addEventListener('click', e => {
 /* 外链统一路由。放在捕获阶段：正文渲染出的 markdown 链接、关于页的项目
    按钮、模型页的「获取 Key」都是普通 <a href>，各处的 target="_blank" 在
    WebView2 里其实打不开新标签（壳没实现 new-window handler），点下去
-   毫无反应。这里一次性接管：阻止默认行为，交给 openLink 按设置分流。
+   毫无反应。这里一次性接管：v0.5.25 起所有 http/https 外链一律交给
+   openExternal 走系统默认浏览器。
    站内锚点（#foo）不拦；非 http/https 协议一律拦截（见下方白名单）。 */
 document.addEventListener('click', e => {
   const a = e.target.closest && e.target.closest('a[href]');
@@ -11308,14 +11309,24 @@ document.addEventListener('click', e => {
   // scheme 给 WebView 默认处理；白名单一条判断即可全覆盖（A-07）。
   if (proto !== 'http:' && proto !== 'https:') { e.preventDefault(); return; }
   // 本服务自己的地址（关于页「在浏览器中打开」用的是原生按钮，不是链接）
-  // 也走统一入口：系统浏览器模式下正好就是想要的落点。
-  // Shift+点击 = 只这一次强制走系统浏览器（不用去设置里改默认值）。
-  // data-sys 链接（关于页的 GitHub / Bilibili 项目主页）= 无条件系统浏览器：
-  // 「去那个网站办事」需要用户平时的登录态，与 linkTarget 设置无关。
-  e.preventDefault();
-  if (e.target.closest('[data-sys]')) { openExternal(abs); return; }
-  if (e.shiftKey) { openExternal(abs); return; }
-  openLink(abs);
+  // 也走统一入口：系统浏览器正好就是想要的落点。
+  // v0.5.25 起不再区分 data-sys / Shift+点击 / 侧栏内置浏览器，一律系统浏览器。
+  e.preventDefault(); openExternal(abs);
+}, true);
+
+/* 鼠标中键（auxclick）外链同样截到系统浏览器，避免 WebView2 把中键新开
+   窗口静默吞掉。白名单/锚点规则与上面的 click 监听保持一致。 */
+document.addEventListener('auxclick', e => {
+  const a = e.target.closest && e.target.closest('a[href]');
+  if (!a) return;
+  const href = a.getAttribute('href') || '';
+  if (!href || href.startsWith('#')) return;
+  const abs = a.href || href;
+  let proto = '';
+  try { proto = new URL(abs, location.origin).protocol.toLowerCase(); }
+  catch (err) { e.preventDefault(); return; }
+  if (proto !== 'http:' && proto !== 'https:') { e.preventDefault(); return; }
+  e.preventDefault(); openExternal(abs);
 }, true);
 
 /* ==================================================================
@@ -16487,8 +16498,7 @@ const SC = {
     { k:'askAutoResolve', t:'tg', l:'askAuto', h:'askAutoH' },
     { k:'keepAwake', t:'tg', l:'keepAwake', h:'keepAwakeH' },
     { k:'ctxWarnPct', t:'rg', l:'ctxWarn', h:'ctxWarnH', min:50, max:95, step:5, u:'%' },
-    { k:'browserHeadless', t:'tg', l:'bhHeadless', h:'bhHeadlessH' },
-    { k:'linkTarget', t:'seg', l:'linkT', h:'linkTH', o:[['side','内置浏览器·侧栏'],['system','系统浏览器']] }
+    { k:'browserHeadless', t:'tg', l:'bhHeadless', h:'bhHeadlessH' }
   ],
   net:[
     { k:'httpProxy', t:'tx', l:'proxy', h:'proxyH' },
@@ -20096,7 +20106,7 @@ $('#sp').addEventListener('click', async e => {
       : apiFmt === 'opencode-free'
       ? 'https://opencode.ai/docs'
       : 'https://platform.openai.com/api-keys';
-    try { window.open(url, '_blank', 'noopener'); } catch (err) {}
+    openExternal(url);
     return;
   }
 
@@ -21561,57 +21571,42 @@ function spAddTab() {
 /* ------------------------------------------------------------ 外链路由 */
 
 /**
- * 按设置里的「链接打开位置」打开一个外部地址。
- *
- * - `side`   ：内置浏览器的右侧面板（默认）。不离开当前会话，和 agent
- *              共用同一个视图，agent 之后的导航/截图都会体现在这里。
- * - `system` ：系统默认浏览器。用户自己平时的登录态、扩展、密码管理器
- *              都在那边，适合真的要"去那个网站办事"的场景。
- *
- * 旧设置里的 `window`（独立浏览器窗口）已经删除——那个窗口和侧栏抢同一个
- * 受控页面，开第二个页面就会互顶卡死；读到旧值时按 `side` 处理。
- *
- * 失败路径一律回落到系统浏览器：内部浏览器起不来（无头被禁用、CDP 端口
- * 被占）时不该让链接变成点的没反应。
+ * v0.5.25：外链一律走系统默认浏览器（openExternal）。
+ * 内置侧栏浏览器不再由外链点击触发，仍可由 launcher/agent 主动打开。
  */
 async function openLink(url, opts) {
-  const target = (S && S.linkTarget) || 'side';
-  if (target === 'system') { openExternal(url); return; }
-  try {
-    // 已有浏览器标签就在其中导航（优先当前标签，其次最近一个浏览器标签）；
-    // 需要更多标签时用户可点标签栏「+」→ 浏览器卡片，或点浏览器工具栏的 +。
-    let tab = SP.tabs.find(x => x.kind === 'browser' && x.id === SP.active)
-      || SP.tabs.find(x => x.kind === 'browser');
-    if (!tab) tab = spOpen('browser', { url });
-    tab.st.url = url;
-    tab.st.shotSig = null;
-    tab.st.shotB64 = null;
-    tab.st.textLoaded = false;
-    document.body.classList.remove('sp0');
-    SP.open = true;
-    SP.active = tab.id;
-    spRender();
-    const ok = await spbAct(tab, '/browser/navigate', { url });
-    if (!ok) throw new Error('navigate failed');
-    setTimeout(() => { if (SP.active === tab.id) spbKick(tab, 300, 900); }, 900);
-  } catch (e) {
-    openExternal(url);
-  }
+  openExternal(url); return;
 }
 
 /**
  * 交给系统默认浏览器。
  *
- * 不再先试 `window.open(..., '_blank')`：Tauri 的 wry 没装 new-window
- * handler 时会 `SetHandled(true)` 把这个请求静默吞掉——既不打开窗口也不
- * 抛错，返回 null。看起来"点了没反应"，还会把用户引向错误结论。直接走
- * 服务端 `cmd /C start` / `xdg-open`，这条路在三个平台上行为一致。
+ * v0.5.25：桌面壳优先走 Tauri command `open_external`；非桌面壳（浏览器版）
+ * 回落到 HTTP 接口 `POST /api/open-external`。不再先试 `window.open(..., '_blank')`：
+ * Tauri 的 wry 没装 new-window handler 时会 `SetHandled(true)` 把这个请求静默
+ * 吞掉——既不打开窗口也不抛错，返回 null，看起来"点了没反应"。
  */
 function openExternal(url) {
-  api('/open-external', { method: 'POST', body: { url } })
-    .then(() => toast(t('link_in_system')))
-    .catch(() => { copyText(url); toast(t('link_copied')); });
+  url = String(url == null ? '' : url).trim();
+  if (!/^https?:\/\//i.test(url)) return;
+  const viaHttp = () => api('/open-external', { method: 'POST', body: { url } });
+  const inv = (window.__PARABLE_DESKTOP && window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function')
+    ? (u) => window.__TAURI_INTERNALS__.invoke('open_external', { url: u }).catch(() => viaHttp())
+    : null;
+  (inv ? inv(url) : viaHttp())
+    .then(() => { toast(t('link_in_system')); })
+    .catch(() => { try { copyText(url); } catch (e) {} toast(t('link_copied')); });
 }
+
+/* v0.5.25：WebView2 里 window.open 会被静默吞掉（无 new-window handler）——统一截到 openExternal。 */
+try {
+  const __rawOpen = window.open;
+  window.open = function (u) {
+    const s = String(u == null ? '' : u);
+    if (/^https?:\/\//i.test(s)) { openExternal(s); return null; }
+    return typeof __rawOpen === 'function' ? __rawOpen.apply(window, arguments) : null;
+  };
+} catch (e) {}
 
 /** 打开某个面板类型的新标签。 */
 function spOpen(kind, opts) {
@@ -24579,8 +24574,8 @@ async function boot() {
       activeProfile: c.active_profile ?? S.activeProfile,
       voice: c.voice ? Object.assign({}, DEF.voice, c.voice) : S.voice
     });
-    // 独立浏览器窗口已删除：旧配置里的 linkTarget=window 一律按侧栏处理。
-    if (S.linkTarget === 'window') S.linkTarget = 'side';
+    // v0.5.25 起外链一律系统默认浏览器，不再走侧栏内置浏览器；侧栏浏览器仍可由 launcher/agent 打开。
+    S.linkTarget = 'system';
   } catch (e) { /* offline: use local cache */ }
 
   // 合并完才知道服务端的 side 偏好，挪到这里判断，否则“默认收起”会在

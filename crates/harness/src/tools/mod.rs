@@ -4534,7 +4534,8 @@ mod tests {
     #[test]
     fn present_tool_is_removed() {
         let reg = Registry::new(std::path::PathBuf::from("."));
-        let names: Vec<&str> = reg.build_specs().iter().map(|s| s.name.as_str()).collect();
+        let specs = reg.build_specs();
+        let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
         assert!(
             !names.contains(&"present"),
             "the present tool must no longer be declared"

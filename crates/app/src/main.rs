@@ -273,6 +273,29 @@ fn main() {
                                 _ => PermissionResponse::Default,
                             }
                         })
+                        // 导航守卫：主窗只放行本机服务页与内部 scheme；外部
+                        // http(s) 链接交给系统默认浏览器，阻止 WebView 自己跳走。
+                        .on_navigation(move |url: &tauri::Url| {
+                            match url.scheme() {
+                                "http" | "https" => {
+                                    let host = url.host_str().unwrap_or("");
+                                    let is_local = (host == "127.0.0.1" || host == "localhost")
+                                        && url.port() == Some(port);
+                                    if is_local {
+                                        return true;
+                                    }
+                                    tracing::info!(
+                                        "[nav] external link -> system browser: {}",
+                                        url.as_str()
+                                    );
+                                    let _ = harness::computer::spawn_system_browser(url.as_str());
+                                    // 阻止 WebView 自身导航到外部站点。
+                                    false
+                                }
+                                "about" | "tauri" => true,
+                                _ => false,
+                            }
+                        })
                         // 去掉系统标题栏长条：窗口内容直接顶到最上沿，
                         // 拖拽/双击最大化由 #tb 的 drag region 承担，
                         // 最小化/最大化/关闭用 web 里的自绘按钮（#winctl）。
@@ -475,7 +498,8 @@ fn main() {
         touch_drag_move,
             app_hide,
             app_quit,
-            app_idle_trim
+            app_idle_trim,
+            open_external
         ])
         .build(tauri::generate_context!())
         .expect("failed to build tauri application");
@@ -1856,6 +1880,28 @@ fn app_hide(app: tauri::AppHandle) {
     working_set::schedule_trim();
 }
 
+/// 校验外链 URL：只认 http/https，挡掉控制字符。返回 trim 后的 URL。
+fn validate_external_url(url: &str) -> Result<&str, String> {
+    let u = url.trim();
+    let l = u.to_ascii_lowercase();
+    if !(l.starts_with("http://") || l.starts_with("https://")) {
+        return Err("only http(s) URLs may be opened".into());
+    }
+    if u.chars().any(|c| c.is_control()) {
+        return Err("invalid URL".into());
+    }
+    Ok(u)
+}
+
+/// 用系统默认浏览器打开一个 http(s) 外链（前端 openExternal 在桌面壳里的直连通道）。
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let u = validate_external_url(&url)?;
+    harness::computer::spawn_system_browser(u)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// 关闭窗口时用户选「直接关闭」（或设置里记住直接关闭）：放行退出，
 /// RunEvent::Exit 会中断正在运行的回合（由页面关闭弹窗 invoke）。
 #[tauri::command]
@@ -1983,5 +2029,26 @@ fn browser_close(app: tauri::AppHandle, tab: String) -> Result<(), String> {
         webview.close().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_external_url_accepts_http_s() {
+        assert!(validate_external_url("https://example.com/a?x=1&y=2").is_ok());
+        assert!(validate_external_url("http://127.0.0.1:7789/").is_ok());
+        assert!(validate_external_url("  HTTPS://Example.COM/ ").is_ok());
+    }
+
+    #[test]
+    fn validate_external_url_rejects_bad_scheme_and_control() {
+        assert!(validate_external_url("file:///C:/Windows").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("about:blank").is_err());
+        assert!(validate_external_url("https://example.com/a\tb").is_err());
+        assert!(validate_external_url("").is_err());
+    }
 }
 

@@ -16,6 +16,7 @@
     "allow-browser-pane",
     "allow-close-choice",
     "allow-touch-drag",
-    "allow-memory-trim"
+    "allow-memory-trim",
+    "allow-open-external"
   ]
 }

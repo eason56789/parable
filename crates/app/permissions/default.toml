@@ -26,3 +26,8 @@ commands.allow = ["touch_drag_begin", "touch_drag_move"]
 identifier = "allow-memory-trim"
 description = "页面长时间无操作时裁剪进程树 working set，降低挂机内存占用"
 commands.allow = ["app_idle_trim"]
+
+[[permission]]
+identifier = "allow-open-external"
+description = "外链（http/https）交给系统默认浏览器打开（前端 openExternal 的桌面壳直连通道）"
+commands.allow = ["open_external"]

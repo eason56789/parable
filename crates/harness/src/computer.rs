@@ -1740,53 +1740,89 @@ async fn reap_stale_profile_users(dir: &std::path::Path) {
     }
 }
 
+/// Windows 下拉起系统浏览器的两条后端路径。
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WinOpen {
+    /// URL 不含 cmd 元字符：走 `cmd /C start "" <url>`。
+    CmdStart,
+    /// URL 含 `&`/`%` 等 cmd 会解析的字符：argv 直传给
+    /// `rundll32 url.dll,FileProtocolHandler`（等价 ShellExecute，不经 cmd 解析）。
+    Rundll32,
+}
+
+/// 选 Windows 后端：含任一 cmd 元字符时绕开 cmd 中转，否则保留原来的 `start`。
+#[cfg(windows)]
+fn win_open_strategy(url: &str) -> WinOpen {
+    if url.chars().any(|c| URL_REJECTED_METACHARS.contains(&c)) {
+        WinOpen::Rundll32
+    } else {
+        WinOpen::CmdStart
+    }
+}
+
 /// 用系统默认浏览器（Edge / Chrome / …，取决于用户的文件关联）打开一个 URL。
 ///
-/// 调用方负责校验协议与字符集（见 `normalize_url`）。
+/// 调用方负责校验协议与字符集（见 `normalize_url` / `open_external`）。
 ///
-/// Windows 侧用 `cmd /C start "" <url>`：
-/// - 不能用 `explorer.exe <url>`：explorer 会把 `?token=...` 的 `?`/`&`
-///   当成路径成分，实际打开的是「文档」文件夹（用户实测故障）。
-/// - cmd 的元字符注入面不存在——参数经 `Command::arg` 逐个传递，从不拼接
-///   成一条 shell 字符串；URL 本身在上层已限制为 http(s) 且无控制字符。
+/// 控制字符在所有平台一律拒绝；其余字符按平台分流：
+/// - Windows：不含 cmd 元字符的 URL 走 `cmd /C start "" <url>`；含 `&`/`%`
+///   等字符（query 串 / percent-encoding 里很常见）时改用
+///   `rundll32.exe url.dll,FileProtocolHandler <url>`——argv 直传 ShellExecute，
+///   不经 cmd 解析，`&`/`%` 不会被当成命令分隔符或变量展开。
+/// - 非 Windows：`open` / `xdg-open` 直传参数；保留元字符拒绝作为纵深防御。
 pub fn spawn_system_browser(url: &str) -> std::io::Result<std::process::Child> {
-    // 纵深防御：即使未来新增调用方绕过了上层 `check_open_url` 校验，这里再挡
-    // 一道元字符/控制字符，不让残留的注入面进命令行。
-    if url
-        .chars()
-        .any(|c| c.is_control() || URL_REJECTED_METACHARS.contains(&c))
-    {
+    // 控制字符在所有平台先挡一道：它会把命令行拆成多条命令，属于注入面。
+    if url.chars().any(|c| c.is_control()) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "url 含非法控制字符或 cmd 元字符",
+            "url 含非法控制字符",
         ));
     }
     #[cfg(windows)]
     {
-        // 不能直接用 `explorer.exe <url>`：explorer 会把 `?token=...` 里的
-        // `?`/`&` 当作路径分隔成分，最后打开的是「文档」文件夹而不是浏览器。
-        // `cmd /C start "" "<url>"` 是官方推荐做法——第一个引号参数是窗口
-        // 标题占位（缺了它，带空格的 URL 会被当成标题）。
-        // 不经过 shell 拼接：Command::arg 逐个传参，URL 已在上层校验过
-        // 只含 http(s) 且无控制字符。
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", url]);
-        // 隐藏 cmd 的黑框；start 自己会拉起浏览器。
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = match win_open_strategy(url) {
+            WinOpen::CmdStart => {
+                // 不能直接用 `explorer.exe <url>`：explorer 会把 `?token=...` 里的
+                // `?`/`&` 当作路径分隔成分，最后打开的是「文档」文件夹。
+                // `cmd /C start "" "<url>"` 是官方推荐做法：第一个引号参数是
+                // 窗口标题占位（缺了它，带空格的 URL 会被当成标题）。
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/C", "start", "", url]);
+                c
+            }
+            WinOpen::Rundll32 => {
+                // 含 `&`/`%` 等字符的 URL 不经 cmd：rundll32 把 URL 交给
+                // FileProtocolHandler（等价 ShellExecute），argv 逐个传递，
+                // shell 解析面不存在。
+                let mut c = std::process::Command::new("rundll32.exe");
+                c.args(["url.dll,FileProtocolHandler", url]);
+                c
+            }
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.spawn()
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     {
-        std::process::Command::new("open").arg(url).spawn()
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open").arg(url).spawn()
+        // 纵深防御：非 Windows 下保留对 shell/cmd 元字符的拒绝，防止本地
+        // shell 把这些字符解读成命令分隔符或变量展开。
+        if url.chars().any(|c| URL_REJECTED_METACHARS.contains(&c)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "url 含非法控制字符或 shell 元字符",
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(url).spawn()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open").arg(url).spawn()
+        }
     }
 }
 
@@ -1801,15 +1837,17 @@ fn browser_is_chromium(v: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// 经 `cmd /C start` 中转时必须拒绝的 shell/cmd 元字符：
+/// 经 `cmd /C start` / 本地 shell 中转时必须拒绝的 shell/cmd 元字符：
 /// - `&` `|` `;`：命令分隔符（`&&`/`||` 由两个单字符自然覆盖），分隔后
 ///   第二条命令绕过 Shell 级确认；
 /// - `%`：cmd 环境变量展开（`%VAR%`）；
 /// - `^`：cmd 转义符；`(` `)`：命令分组；`!`：延迟变量展开；
 /// - `"` `` ` `` `<` `>`：引号 / 重定向 / 命令替换。
 ///
-/// 保守取舍：合法 URL 里的 `%XX` 百分号编码、query 串中的 `&` 也会被一并
-/// 拒绝；这类链接请走内置浏览器（CDP argv 直传，不经 cmd 中转）。
+/// Windows 下含这些字符的 URL 不再被拒绝：`spawn_system_browser` 会绕开 cmd，
+/// 走 `rundll32 url.dll,FileProtocolHandler`（argv 直传 ShellExecute），所以
+/// query 串里的 `&`、percent-encoding 的 `%XX` 都能原样打开。非 Windows 与
+/// 上层 `check_open_url` 仍保留这道拒绝作为纵深防御。
 const URL_REJECTED_METACHARS: [char; 12] = [
     '&', '|', '%', '^', '(', ')', ';', '!', '"', '`', '<', '>',
 ];
@@ -2677,5 +2715,42 @@ mod tests {
             .expect("释放后应立即授予")
             .unwrap();
         assert!(got);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win_open_strategy_picks_backend() {
+        // 干净 URL：保留原来的 cmd start 路径
+        assert_eq!(
+            win_open_strategy("https://example.com"),
+            WinOpen::CmdStart
+        );
+        assert_eq!(
+            win_open_strategy("https://example.com/?x=1#frag"),
+            WinOpen::CmdStart
+        );
+        // query 串里的 `&`、percent-encoding 的 `%` 都要绕开 cmd
+        assert_eq!(
+            win_open_strategy("https://example.com/a?x=1&y=2"),
+            WinOpen::Rundll32
+        );
+        assert_eq!(
+            win_open_strategy("https://example.com/a%20b"),
+            WinOpen::Rundll32
+        );
+        for bad in ["|", "%", "(", ";", "!", "^", "`", "<", ">", "\""] {
+            assert_eq!(
+                win_open_strategy(&format!("https://example.com/{bad}")),
+                WinOpen::Rundll32
+            );
+        }
+    }
+
+    #[test]
+    fn system_browser_rejects_control_chars() {
+        // 控制字符在任何平台都在 spawn 之前被拒绝（测试不真的拉起进程）。
+        assert!(spawn_system_browser("https://example.com/a\tb").is_err());
+        assert!(spawn_system_browser("https://example.com/a\nb").is_err());
+        assert!(spawn_system_browser("https://example.com/a\u{0007}b").is_err());
     }
 }
