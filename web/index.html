@@ -4972,7 +4972,7 @@ function settingsPatch() {
         codeLineNumbers: S.codeLineNumbers, codeWrap: S.codeWrap,
         httpProxy: S.httpProxy, httpNoProxy: S.httpNoProxy, modelIoLog: S.modelIoLog, enterMode: S.enterMode, browserHeadless: S.browserHeadless, linkTarget: S.linkTarget, desktopAllow: S.desktopAllow,
         sessionRetentionDays: S.sessionRetentionDays, hooks: S.hooks, profiles: S.profiles, activeProfile: S.activeProfile,
-        voice: { engine: V.engine, language: V.language, preset: V.preset, base_url: V.base_url, model: V.model, key: V.key, auto_send: !!V.auto_send }
+        voice: { engine: V.engine, language: V.language, preset: V.preset, base_url: V.base_url, model: V.model, key: V.key, auto_send: false }
   };
 }
 
@@ -13331,10 +13331,10 @@ function ensureMrec() {
       '<button class="mr-btn mr-x" type="button" title="取消录音" aria-label="取消录音">' + ic('x') + '</button>' +
       '<div class="mr-wave">' + Array.from({ length: nbar }, () => '<i></i>').join('') + '</div>' +
       '<span class="mr-tx"><span class="dot"></span>正在识别…</span>' +
-      '<button class="mr-btn mr-go" type="button" title="停止并发送" aria-label="停止并发送">' + ic('send') + '</button>';
+      '<button class="mr-btn mr-go" type="button" title="结束录音并填入输入框" aria-label="结束录音并填入输入框">' + ic('send') + '</button>';
     const xb = m.querySelector('.mr-x'), gb = m.querySelector('.mr-go');
     if (xb) xb.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); vCancel(); };
-    if (gb) gb.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); vSendNow(); };
+    if (gb) gb.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); vFinish(); };
   }
   return m;
 }
@@ -13370,12 +13370,10 @@ function vCancel() {
   const btn = vBtn(); if (btn) { btn.classList.remove('rec'); btn.classList.remove('busy'); btn.title = '语音输入'; }
   toast('已取消录音');
 }
-/** 浮条 ↑：停止录音、定稿写回输入框，然后直接发送。 */
-async function vSendNow() {
+/** 浮条 ↑：结束录音、定稿写回输入框（只回填 #ta，不触发发送）。 */
+async function vFinish() {
   if (!vRec) return;
   await vStop();
-  const ta = $('#ta');
-  if (ta && (ta.value || '').trim()) { try { await send(); } catch (e) {} }
 }
 function fmtClock(secs) {
   const mm = Math.floor(secs / 60), ss = Math.floor(secs % 60);
@@ -13654,7 +13652,7 @@ async function vStop() {
     const taEl = $('#ta'); if (taEl) { try { taEl.focus(); taEl.selectionStart = taEl.selectionEnd = rec.pre.length + finalText.length; } catch (e) {} }
     if (usedStream || (errMsg && !tail && rec.committed)) toast('已插入已识别的文字（整段收尾失败：' + (errMsg || '无结果') + '）');
     else toast('已转写（' + engName + (ms != null ? ' · ' + (ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms') : '') + '）');
-    if (S.voice && S.voice.auto_send) setTimeout(() => { try { send(); } catch (e) {} }, 60);
+    // v0.5.29：语音转写只回填输入框，永不自动发送（需要发送请手动点发送按钮）
   } catch (e) {
     toast('转写失败：' + (e.message || e));
   } finally {
@@ -17528,6 +17526,7 @@ async function renderVoicePage(host) {
   try { st = await vStatus(true); } catch (e) { st = VS || null; }
   if (!S.voice || typeof S.voice !== 'object') S.voice = { ...DEF.voice };
   const V = S.voice;
+  V.auto_send = false; // v0.5.29：语音只回填不自动发送，旧配置的 auto_send=true 一并失效
   const z = S.lang === 'zh';
   const eng = V.engine || 'local';
   const local = (st && st.local) || {};
@@ -17615,10 +17614,9 @@ async function renderVoicePage(host) {
       '<div class="vrow">' + keyRow + (keyUrl ? ' <a class="vlink" href="' + esc(keyUrl) + '" target="_blank" rel="noopener">' + (z ? '获取 Key ↗' : 'Get key ↗') + '</a>' : '') + '</div></div>';
   }
 
-  const autoHtml = '<div class="vcard" style="cursor:default"><div class="vrow" style="align-items:center"><div style="flex:1">' +
-    '<div class="vct">' + (z ? '识别后自动发送' : 'Auto-send after transcription') + '</div>' +
-    '<div class="vnote">' + (z ? '转写文字插入输入框后直接发送，不再手动点发送' : 'Inserted text is sent right away instead of waiting for the send button') + '</div></div>' +
-    '<button class="tg' + (V.auto_send ? ' on' : '') + '" id="voice-autosend" data-v-autosend="1" aria-label="auto send"></button></div></div>';
+  const autoHtml = '<div class="vcard" style="cursor:default">' +
+    '<div class="vct">' + (z ? '识别后仅填入输入框' : 'Insert into input only') + '</div>' +
+    '<div class="vnote">' + (z ? '语音结束后只会把识别出的文字回填到输入框，不会自动发送；确认后再手动点发送按钮。' : 'Recognized text is inserted into the input box only — it is never sent automatically; press the send button yourself.') + '</div></div>';
 
   const footHtml = '<div class="vfoot"><button class="btn" id="voice-save-btn" data-v-save="1">' + (z ? '保存设置' : 'Save') + '</button>' +
     '<button class="btn" data-v-reset="1">' + (z ? '恢复默认' : 'Reset to defaults') + '</button></div>';
@@ -17631,7 +17629,7 @@ async function renderVoicePage(host) {
   const redraw = () => { renderVoicePage(host); };
   const voicePatch = () => ({
     engine: V.engine, language: V.language, preset: V.preset,
-    base_url: V.base_url || '', model: V.model || '', key: V.key || '', auto_send: !!V.auto_send
+    base_url: V.base_url || '', model: V.model || '', key: V.key || '', auto_send: false
   });
   async function persist() {
     try { await api('/config', { method: 'PATCH', body: { voice: voicePatch() } }); }
@@ -17671,8 +17669,6 @@ async function renderVoicePage(host) {
       }
       persist().then(redraw); return;
     }
-    const au = g('data-v-autosend');
-    if (au) { V.auto_send = !V.auto_send; persist().then(redraw); return; }
     const ib = g('data-v-install');
     if (ib) { voiceInstall(); return; }
     const sv = g('data-v-save');
