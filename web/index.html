@@ -3127,12 +3127,14 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
 .pf-act:hover{background:var(--hov)}
 .pf-act svg{width:15px;height:15px}
 @media (max-width:640px){.pfgrid{grid-template-columns:minmax(0,1fr)}}
-/* ---- 语音输入：composer 麦克风按钮 ---- */
+/* ---- 语音输入：composer 麦克风按钮（在发送按钮左侧） ---- */
 #micbtn.rec{color:var(--danger-bg);animation:micPulse 1.2s ease-in-out infinite}
-#micbtn.busy{opacity:.55;animation:micSpin 1s linear infinite}
+#micbtn.busy{color:var(--accent);animation:micSoft 1.1s ease-in-out infinite}
 @keyframes micPulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--danger-bg) 35%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
-@keyframes micSpin{to{transform:rotate(360deg)}}
-.mrec{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:999px;background:color-mix(in srgb,var(--danger-bg) 92%,#000);color:#fff;font:12px/1.5 var(--sans);box-shadow:0 6px 20px rgba(0,0,0,.3)}
+@keyframes micSoft{0%,100%{opacity:1}50%{opacity:.4}}
+.mrec{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:999px;background:color-mix(in srgb,var(--danger-bg) 92%,#000);color:#fff;font:12px/1.5 var(--sans);box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none}
+.mrec .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#fff;margin-right:6px;vertical-align:1px;animation:micSoft 1.1s ease-in-out infinite}
+@media (max-width:480px){.tools .ms>span{max-width:4.5rem}}
 
 /* ---- 语音输入设置页 ---- */
 .vwrap{display:flex;flex-direction:column;gap:16px}
@@ -3266,9 +3268,9 @@ a.srtitle:hover{color:var(--accent);text-decoration:underline}
           <textarea id="ta" rows="1" autofocus></textarea>
           <div class="tools">
             <button class="ib" id="attbtn" data-ic="clip" title="添加附件"></button>
-            <button class="ib" id="micbtn" data-ic="mic" title="语音输入"></button>
             <span style="position:relative"><button class="ms" id="tb2"><span data-ic="tune" style="display:grid"></span><span id="pml"></span></button><div class="pop" id="tp"></div></span><span id="planflag"></span><span class="fl"></span>
             <span style="position:relative"><button class="ms" id="mb"><span id="ml"></span><span data-ic="chev" style="display:grid"></span></button><div class="pop" id="mm"></div></span>
+            <button class="ib" id="micbtn" data-ic="mic" title="语音输入"></button>
             <button class="send" id="sd" disabled></button>
           </div>
           <div id="qsurf" hidden aria-live="polite">
@@ -13278,10 +13280,105 @@ function fmtClock(secs) {
   return String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
 }
 function vOpenSettings() { openSet('v'); }
+function vSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+/** 各引擎的流式（边录边出字）策略。partial=是否边录边转写；partialMs=中间结果间隔；segMax=单次送转写的最长音频秒数。 */
+function vStreamPolicy(eng, st) {
+  if (eng === 'local') return { partial: true, partialMs: 800, segMax: 12 };
+  if (eng === 'deepseek') return { partial: true, partialMs: 1200, segMax: 60 };
+  const preset = (st && st.preset) || '';
+  // Groq 每请求最低计费 10s：边录边转写会让计费按请求数翻倍，这里明确不流式，语毕一次性出整段。
+  if (preset === 'groq') return { partial: false, partialMs: 0, segMax: 25 };
+  if (preset === 'zhipu') return { partial: true, partialMs: 1200, segMax: 28 };
+  return { partial: true, partialMs: 1200, segMax: 20 };
+}
+
+/** 拼接两段转写文本：中文直接相连，英数之间补空格。 */
+function vJoin(a, b) {
+  a = (a || '').trim(); b = (b || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+  return /[A-Za-z0-9]$/.test(a) && /^[A-Za-z0-9]/.test(b) ? a + ' ' + b : a + b;
+}
+
+function vSegSamples(rec) {
+  let n = 0;
+  for (let i = rec.segStart; i < rec.chunks.length; i++) n += rec.chunks[i].length;
+  return n;
+}
+function vSegDur(rec) { return vSegSamples(rec) / rec.srcRate; }
+
+/** 把输入框里「本次语音所占的那一段」整体替换成 text（pre + text + post），从而自然做到：中间结果逐字增长、替换上一次、不重复。 */
+function vSetTa(rec, text) {
+  const taEl = $('#ta');
+  if (!taEl) return;
+  taEl.value = rec.pre + text + rec.post;
+  const pos = rec.pre.length + text.length;
+  try { taEl.selectionStart = taEl.selectionEnd = pos; } catch (e) {}
+  taEl.dispatchEvent(new Event('input', { bubbles: true }));
+  try { fit(); } catch (e) {}
+}
+function vStreamText(rec) { return vJoin(rec.committed, rec.partialText || ''); }
+function vRenderStream(rec) { if (vRec === rec) vSetTa(rec, vStreamText(rec)); }
+
+async function vPostWav(wav) {
+  const r = await fetch('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { 'X-Parable-Token': TOKEN, 'Content-Type': 'audio/wav' },
+    body: wav
+  });
+  let j = null, tx = '';
+  try {
+    tx = await r.text();
+    j = tx ? JSON.parse(tx) : null;
+  } catch (e) { j = tx ? { raw: tx } : null; }
+  return { ok: r.ok, status: r.status, j };
+}
+
+/** 中间结果：把当前未封口的一段音频送去转写并刷新输入框（串行，不堆叠请求）。 */
+async function vPartialTick(rec) {
+  if (!rec || rec.reqBusy) return;
+  const seg = rec.chunks.slice(rec.segStart);
+  if (vSegSamples(rec) / rec.srcRate < 0.45) return;
+  const wav = buildWav(seg, rec.srcRate);
+  if (!wav) return;
+  rec.reqBusy = true;
+  try {
+    const { ok, j } = await vPostWav(wav);
+    if (vRec !== rec) return;
+    if (ok && j && j.ok) {
+      rec.partialText = (j.text || '').trim();
+      rec.lastEngine = j.engine || rec.engine;
+      vRenderStream(rec);
+    }
+  } catch (e) {} finally { rec.reqBusy = false; }
+}
+
+/** 段封口：当前段整段转写一次 → 追加进 committed，然后从下一块音频开始新段（不重叠 → 不重复文本）。 */
+async function vCloseSeg(rec) {
+  if (!rec || rec.reqBusy) return false;
+  const cut = rec.chunks.length;
+  if (vSegSamples(rec) / rec.srcRate < 0.45) { rec.segStart = cut; rec.partialText = ''; return false; }
+  const seg = rec.chunks.slice(rec.segStart, cut);
+  const wav = buildWav(seg, rec.srcRate);
+  if (!wav) { rec.segStart = cut; rec.partialText = ''; return false; }
+  rec.reqBusy = true;
+  try {
+    const { ok, j } = await vPostWav(wav);
+    if (ok && j && j.ok) {
+      rec.committed = vJoin(rec.committed, (j.text || '').trim());
+      rec.lastEngine = j.engine || rec.engine;
+    }
+  } catch (e) {} finally { rec.reqBusy = false; }
+  rec.segStart = cut;
+  rec.partialText = '';
+  vRenderStream(rec);
+  return true;
+}
 
 async function vStart() {
   const btn = vBtn();
-  if (!btn) return;
+  if (!btn || vRec) return;
   let st;
   try { st = await vStatus(true); }
   catch (e) { toast('语音服务不可用：' + (e.message || e)); return; }
@@ -13312,22 +13409,63 @@ async function vStart() {
   const src = ac.createMediaStreamSource(stream);
   const sp = ac.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  sp.onaudioprocess = e => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-  src.connect(sp); sp.connect(ac.destination);
+  const srcRate = ac.sampleRate || 16000;
+  // 锚点：本次语音插入到输入框当前位置（选区起点），之后的流式刷新只重写 [pre, post) 之间的这一段文本。
+  const taEl = $('#ta');
+  const a0 = taEl ? (taEl.selectionStart != null ? taEl.selectionStart : taEl.value.length) : 0;
+  let pre = taEl ? taEl.value.slice(0, a0) : '';
+  const post = taEl ? taEl.value.slice(a0) : '';
+  if (pre && !/\s$/.test(pre)) pre += ' ';
   const maxSecs = eng === 'deepseek' ? 115 : (eng === 'cloud' && st.preset === 'zhipu') ? 28 : 300;
-  vRec = { stream, ac, sp, src, chunks, startTs: Date.now(), maxSecs, engine: eng, st };
+  const pol = vStreamPolicy(eng, st);
+  const rec = {
+    stream, ac, sp, src, chunks, srcRate, startTs: Date.now(), maxSecs, engine: eng, st,
+    pre, post, committed: '', partialText: '', segStart: 0, reqBusy: false,
+    lastRms: 0, lastVoiceTs: Date.now(), pol, streaming: pol.partial, lastEngine: eng
+  };
+  vRec = rec;
+  sp.onaudioprocess = e => {
+    if (vRec !== rec) return;
+    const d = new Float32Array(e.inputBuffer.getChannelData(0));
+    chunks.push(d);
+    let sq = 0;
+    for (let i = 0; i < d.length; i += 4) sq += d[i] * d[i];
+    rec.lastRms = Math.sqrt(sq / Math.max(1, Math.ceil(d.length / 4)));
+    if (rec.lastRms > 0.012) rec.lastVoiceTs = Date.now();
+  };
+  src.connect(sp); sp.connect(ac.destination);
   btn.classList.add('rec');
   const mrec = ensureMrec();
+  const head = rec.streaming ? '' : ' · 停顿后整段出字';
   vRec.timerInt = setInterval(() => {
-    if (!vRec) return;
-    const secs = (Date.now() - vRec.startTs) / 1000;
-    const txt = '● 录音中 ' + fmtClock(secs);
-    btn.title = txt; mrec.textContent = txt;
-    if (secs >= vRec.maxSecs) vStop();
+    if (vRec !== rec) return;
+    const secs = (Date.now() - rec.startTs) / 1000;
+    const clock = fmtClock(secs);
+    btn.title = '录音中 ' + clock;
+    mrec.innerHTML = '<span class="dot"></span>录音中 ' + clock + head;
+    if (secs >= rec.maxSecs) { vStop(); return; }
   }, 200);
+  mrec.innerHTML = '<span class="dot"></span>录音中 00:00' + head;
+  // 流式循环：每 partialMs 刷新一次中间结果；到 segMax 或检测到停顿(≥1.6s 段 + 0.9s 静音且已有字)则封口当前段。
+  if (rec.streaming) {
+    (async () => {
+      while (vRec === rec) {
+        await vSleep(rec.pol.partialMs);
+        if (vRec !== rec) break;
+        if (rec.reqBusy) continue;
+        const segDur = vSegDur(rec);
+        const silent = (Date.now() - rec.lastVoiceTs) > 900;
+        if (segDur >= rec.pol.segMax || (segDur >= 1.6 && silent && (rec.partialText || '').trim())) {
+          await vCloseSeg(rec);
+        } else if (segDur >= 0.45) {
+          await vPartialTick(rec);
+        }
+      }
+    })();
+  }
 }
 
-function buildWav(chunks, srcRate) {
+function buildWav(chunks, srcRate, minSamples) {
   let total = 0; chunks.forEach(c => total += c.length);
   if (total === 0) return null;
   let f = new Float32Array(total);
@@ -13342,7 +13480,7 @@ function buildWav(chunks, srcRate) {
     }
     f = out;
   }
-  if (f.length < 4800) return null;
+  if (f.length < (minSamples || 4800)) return null;
   const n = f.length;
   const buf = new ArrayBuffer(44 + n * 2);
   const dv = new DataView(buf);
@@ -13383,32 +13521,37 @@ async function vStop() {
   try { rec.src.disconnect(); rec.sp.disconnect(); } catch (e) {}
   rec.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
   try { rec.ac.close(); } catch (e) {}
-  const mrec = document.querySelector('.mrec'); if (mrec) mrec.remove();
+  const mrec = document.querySelector('.mrec');
   btn && btn.classList.remove('rec');
   const dur = (Date.now() - rec.startTs) / 1000;
-  if (dur < 0.3) { toast('录音太短'); if (btn) btn.title = '语音输入'; return; }
+  if (dur < 0.3) { if (mrec) mrec.remove(); toast('录音太短'); if (btn) btn.title = '语音输入'; return; }
   btn && btn.classList.add('busy'); if (btn) btn.title = '识别中…';
+  if (mrec) mrec.innerHTML = '<span class="dot"></span>正在识别…';
   try {
-    const wav = buildWav(rec.chunks, rec.ac.sampleRate);
-    if (!wav) { toast('录音太短'); return; }
-    const r = await fetch('/api/voice/transcribe', {
-      method: 'POST',
-      headers: { 'X-Parable-Token': TOKEN, 'Content-Type': 'audio/wav' },
-      body: wav
-    });
-    let j = null;
-    const tx = await r.text();
-    try { j = tx ? JSON.parse(tx) : null; } catch (e) { j = { raw: tx }; }
-    if (!r.ok) { toast('转写失败：' + (j && j.error || ('HTTP ' + r.status))); return; }
-    const text = (j && j.text || '').trim();
-    if (!text) { toast('没有识别到语音内容'); return; }
-    vInsertText(text);
-    const ms = j.ms;
-    toast('已转写（' + (j.engine || rec.engine) + ' · ' + (ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms') + '）');
+    // 收尾：未封口的尾段整段转写一次，拼在已封口的 committed 之后，整体写回输入框（替换掉上一次的中间结果）。
+    let tail = '', errMsg = '', engName = rec.lastEngine || rec.engine, ms = null;
+    try {
+      const seg = rec.chunks.slice(rec.segStart);
+      const wav = vSegSamples(rec) / rec.srcRate >= 0.3 ? buildWav(seg, rec.srcRate) : null;
+      if (wav) {
+        const { ok, j, status } = await vPostWav(wav);
+        if (ok && j && j.ok) { tail = (j.text || '').trim(); engName = j.engine || engName; ms = j.ms; }
+        else errMsg = (j && j.error) || ('HTTP ' + status);
+      }
+    } catch (e) { errMsg = (e && e.message) || String(e); }
+    let finalText = vJoin(rec.committed, tail);
+    const usedStream = !finalText && !!vStreamText(rec);
+    if (!finalText) finalText = vStreamText(rec); // 兜底：整段收尾失败时保留最后一次中间结果
+    if (!finalText) { toast(errMsg ? ('转写失败：' + errMsg) : '没有识别到语音内容'); return; }
+    vSetTa(rec, finalText);
+    const taEl = $('#ta'); if (taEl) { try { taEl.focus(); taEl.selectionStart = taEl.selectionEnd = rec.pre.length + finalText.length; } catch (e) {} }
+    if (usedStream || (errMsg && !tail && rec.committed)) toast('已插入已识别的文字（整段收尾失败：' + (errMsg || '无结果') + '）');
+    else toast('已转写（' + engName + (ms != null ? ' · ' + (ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms') : '') + '）');
     if (S.voice && S.voice.auto_send) setTimeout(() => { try { send(); } catch (e) {} }, 60);
   } catch (e) {
     toast('转写失败：' + (e.message || e));
   } finally {
+    const mm = document.querySelector('.mrec'); if (mm) mm.remove();
     if (btn) { btn.classList.remove('busy'); btn.title = '语音输入'; }
   }
 }
@@ -15670,7 +15813,7 @@ cmdL.addEventListener('click', e => {
 cmdK.addEventListener('click', e => { if (e.target === cmdK) closeCmd(); });
 $('#cmdbtn').onclick = openCmd;
 if ($('#navsearch')) $('#navsearch').onclick = openCmd;
-if ($('#setnav')) $('#setnav').onclick = openSet;
+if ($('#setnav')) $('#setnav').onclick = () => openSet();
 
 /* ==================================================================
    sidebar / topbar
@@ -18011,7 +18154,9 @@ function panel() {
 }
 
 function openSet(t) {
-  tab = t || 'g';
+  // 注意：`#setnav` 等 DOM 事件处理器里不要再直接 `onclick = openSet`，
+  // 否则会把 click Event 当作 tab 传进来（`SC[event]` 为 undefined → panel() 抛错，设置弹窗打不开）。
+  tab = (typeof t === 'string' && t) ? t : 'g';
   nav();
   panel();
   $('#modal').classList.add('open');
