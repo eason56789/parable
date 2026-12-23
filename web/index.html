@@ -1182,7 +1182,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .rd{display:flex;align-items:center;gap:6px;font:13px var(--sans);color:var(--fg2);margin:0 0 8px}.rd svg{width:14px;height:14px;color:#5a8f5a;flex:none}.rd b{font-weight:500;color:var(--fg)}
 
 /* —— 文档轻量行 —— */
-.ec{display:flex;flex-direction:column;margin:6px 0;font:14px/1.5 var(--sans);width:100%;border:.5px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--side) 55%,var(--bg));padding:8px 10px}
+.ec{display:flex;flex-direction:column;margin:1px 0;font:14px/1.5 var(--sans);width:100%}
 /* 单卡组：组头已经写了这一条调用的意图（ZCode 同款只有这一行），卡片自己
    那行就完全重复了（用户原话：「删掉中间那一层，只要最外层和调用详情」）。
    这里把卡片头收掉，展开态直接露出调用详情。 */
@@ -1191,7 +1191,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 /* 头部行宽度必须恒定：悬停时只换背景色，不新增/移除任何占位元素，也不改
    内边距/外边距。行的盒子永远按「8px 内缩 + 8px 外扩」画，hover 只切颜色，
    所以鼠标移上去那一行不会忽然变宽（用户反馈过的视觉失衡）。 */
-.eh{display:flex;align-items:center;gap:6px;padding:5px 2px;margin:0 -2px;border-radius:6px;cursor:pointer;user-select:none;transition:background-color calc(.2s * var(--animd));background:transparent}
+.eh{display:flex;align-items:center;gap:6px;padding:5px 8px;margin:0 -8px;border-radius:6px;cursor:pointer;user-select:none;transition:background-color calc(.2s * var(--animd));background:transparent}
 /* 「放入后台」只在悬停时露出：平时不抢注意，运行中才有意义。
    用 visibility 而不是 display —— 位置永远占着，行宽与文字换行都不动。 */
 .ec .bgbtn{display:flex;visibility:hidden;order:4;align-items:center;justify-content:center;flex:none;width:22px;height:22px;
@@ -1214,8 +1214,8 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .ec.err .st-tx{display:inline}
 .ec .ech{order:5}
 .st-tx.run{color:var(--fg2)}
-.rawargs{padding:8px 10px;font:12px/1.55 var(--mono);color:var(--fg2);
-  white-space:pre-wrap;word-break:break-word;border-bottom:0}
+.rawargs{padding:9px 12px;font:12px/1.55 var(--mono);color:var(--fg2);
+  white-space:pre-wrap;word-break:break-word;border-bottom:.5px solid var(--line)}
 .fi{display:flex;align-items:center;gap:4px;font-weight:400;font-size:14px;color:var(--fg);overflow:hidden;white-space:nowrap;margin-left:2px;min-width:0}
 .fi b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
 .fi svg{width:15px;height:15px;flex:none;color:var(--fg2)}
@@ -1237,7 +1237,7 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
    模糊平移退出、新值自下而入，数值逐级增加。 */
 /* 工具卡里的命令行/输出用主题正文色（--fg），不再借用深色代码块专用
    的 --code-fg（在浅色底上几乎看不见，深色主题里也和正文有色差）。 */
-.ecmd{display:flex;align-items:center;gap:7px;padding:6px 10px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--fg);white-space:nowrap;overflow-x:auto;overflow-y:hidden;background:var(--input);border:.5px solid var(--line);border-radius:8px}
+.ecmd{display:flex;align-items:center;gap:7px;padding:6px 0 4px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--fg);white-space:nowrap;overflow:hidden}
 .ec.collapsed .ecmd{padding-top:0;padding-bottom:0}
 .ecmd .ecmd-ps{color:var(--fg2);flex:none;user-select:none}
 .ecmd .ecmd-tx{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -1290,21 +1290,25 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .ec .dc{display:grid;grid-template-rows:1fr;opacity:1;overflow:hidden;transition:grid-template-rows calc(.45s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd-keep)),margin calc(.4s * var(--animd-keep));margin-top:2px;background:transparent;border-radius:0;box-shadow:none}
 .ec.collapsed .dc{grid-template-rows:0fr;opacity:0;margin-top:0;box-shadow:none}
 /* 详情的两段（$ 命令行、输出）左对齐到过程行同一列，不再各自带 14px 内缩。 */
-.ec .dc-in>.df{padding:8px 10px}
-.ec .dc-in>.rawargs{padding:8px 10px;border-bottom:0}
+.ec .dc-in>.df{padding:3px 0 2px}
+.ec .dc-in>.rawargs{padding:3px 0 2px;border-bottom:0}
 .dc>.df,.dc>.dc-in{min-height:0}
 .dc-in{overflow:hidden;min-height:0}
-.ec .dc-in{display:flex;flex-direction:column;gap:6px}
-.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:8px 10px;overflow-x:auto;color:var(--fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
+.df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .df{padding-top:0;padding-bottom:0}
-/* —— 工具调用卡片化（v0.5.26）：结果体/进度块做成内层圆角面板，深浅主题变量自适应 —— */
-.ec .dc-in>.df{background:var(--input);border:.5px solid var(--line);border-radius:8px;max-height:260px;overflow-y:auto;overflow-x:auto}
-.ec .dc-in>.df.rawargs{background:var(--input)}
-.ec .dc-in>.df.askcard{background:var(--input)}
-.ec .dc-in>.prog{margin:0;background:var(--input);border:.5px solid var(--line);border-radius:8px;padding:8px 10px;font:12px/1.6 var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
-.ec .dc-in>pre.prog{margin:0}
-.ec.err,.ec[data-st="err"]{border-color:color-mix(in srgb,var(--danger-text) 42%,var(--line));background:color-mix(in srgb,var(--danger-text) 7%,color-mix(in srgb,var(--side) 55%,var(--bg)))}
-.ec.err .eh,.ec[data-st="err"] .eh{border-left:2px solid var(--danger-text);border-radius:6px}
+/* —— 工具调用：折叠态保持纯文字行（无底/无框）；展开态才套毛玻璃圆角卡片（v0.5.27）—— */
+.ec:not(.collapsed){margin:6px 0;padding:8px 10px;border:.5px solid var(--line);border-radius:10px;
+  background:color-mix(in srgb,var(--side) 38%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25)}
+.ec:not(.collapsed)>.eh{padding:4px 2px;margin:0 -2px}
+.ec:not(.collapsed) .dc-in{display:flex;flex-direction:column;gap:6px}
+.ec:not(.collapsed) .dc-in>.ecmd{padding:6px 10px;white-space:nowrap;overflow-x:auto;overflow-y:hidden;border:.5px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--input) 38%,transparent)}
+.ec:not(.collapsed) .dc-in>.df{padding:8px 10px;border:.5px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--input) 42%,transparent);max-height:260px;overflow-y:auto;overflow-x:auto}
+.ec:not(.collapsed) .dc-in>.df.rawargs{padding:8px 10px;border-bottom:.5px solid var(--line)}
+.ec:not(.collapsed) .dc-in>.prog{margin:0;background:color-mix(in srgb,var(--input) 42%,transparent);border:.5px solid var(--line);border-radius:8px;padding:8px 10px;font:12px/1.6 var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.ec:not(.collapsed) .dc-in>pre.prog{margin:0}
+.ec.err:not(.collapsed),.ec[data-st="err"]:not(.collapsed){border-color:color-mix(in srgb,var(--danger-text) 42%,var(--line));background:color-mix(in srgb,var(--danger-text) 8%,color-mix(in srgb,var(--side) 38%,transparent))}
+.ec.err:not(.collapsed)>.eh,.ec[data-st="err"]:not(.collapsed)>.eh{border-left:2px solid var(--danger-text);border-radius:6px}
 /* 滚动条融入深色主题，去掉 Chrome 默认亮灰的“撕裂感” */
 *::-webkit-scrollbar{width:10px;height:10px}
 *::-webkit-scrollbar-track{background:transparent}
