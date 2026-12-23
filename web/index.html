@@ -1296,18 +1296,18 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .dc-in{overflow:hidden;min-height:0}
 .df{font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);padding:10px 14px;overflow-x:auto;color:var(--fg);transition:padding calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 .ec.collapsed .df{padding-top:0;padding-bottom:0}
-/* —— 工具调用：折叠态保持纯文字行（无底/无框）；展开态才套毛玻璃圆角卡片（v0.5.27）—— */
-.ec:not(.collapsed){margin:6px 0;padding:8px 10px;border:.5px solid var(--line);border-radius:10px;
-  background:color-mix(in srgb,var(--side) 38%,transparent);
-  -webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25)}
+/* —— 工具调用：折叠态保持纯文字行（无底/无框）；展开态才套毛玻璃圆角卡片（v0.5.27，v0.5.28 降不透明度：外层 10% / 内层 15%）—— */
+.ec:not(.collapsed){margin:6px 0;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--line) 72%,transparent);border-radius:10px;
+  background:color-mix(in srgb,var(--side) 10%,transparent);
+  -webkit-backdrop-filter:blur(10px) saturate(1.15);backdrop-filter:blur(10px) saturate(1.15)}
 .ec:not(.collapsed)>.eh{padding:4px 2px;margin:0 -2px}
 .ec:not(.collapsed) .dc-in{display:flex;flex-direction:column;gap:6px}
-.ec:not(.collapsed) .dc-in>.ecmd{padding:6px 10px;white-space:nowrap;overflow-x:auto;overflow-y:hidden;border:.5px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--input) 38%,transparent)}
-.ec:not(.collapsed) .dc-in>.df{padding:8px 10px;border:.5px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--input) 42%,transparent);max-height:260px;overflow-y:auto;overflow-x:auto}
-.ec:not(.collapsed) .dc-in>.df.rawargs{padding:8px 10px;border-bottom:.5px solid var(--line)}
-.ec:not(.collapsed) .dc-in>.prog{margin:0;background:color-mix(in srgb,var(--input) 42%,transparent);border:.5px solid var(--line);border-radius:8px;padding:8px 10px;font:12px/1.6 var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.ec:not(.collapsed) .dc-in>.ecmd{padding:6px 10px;white-space:nowrap;overflow-x:auto;overflow-y:hidden;border:.5px solid color-mix(in srgb,var(--line) 65%,transparent);border-radius:8px;background:color-mix(in srgb,var(--input) 15%,transparent)}
+.ec:not(.collapsed) .dc-in>.df{padding:8px 10px;border:.5px solid color-mix(in srgb,var(--line) 65%,transparent);border-radius:8px;background:color-mix(in srgb,var(--input) 15%,transparent);max-height:260px;overflow-y:auto;overflow-x:auto}
+.ec:not(.collapsed) .dc-in>.df.rawargs{padding:8px 10px;border-bottom:.5px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.ec:not(.collapsed) .dc-in>.prog{margin:0;background:color-mix(in srgb,var(--input) 15%,transparent);border:.5px solid color-mix(in srgb,var(--line) 65%,transparent);border-radius:8px;padding:8px 10px;font:12px/1.6 var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
 .ec:not(.collapsed) .dc-in>pre.prog{margin:0}
-.ec.err:not(.collapsed),.ec[data-st="err"]:not(.collapsed){border-color:color-mix(in srgb,var(--danger-text) 42%,var(--line));background:color-mix(in srgb,var(--danger-text) 8%,color-mix(in srgb,var(--side) 38%,transparent))}
+.ec.err:not(.collapsed),.ec[data-st="err"]:not(.collapsed){border-color:color-mix(in srgb,var(--danger-text) 34%,var(--line));background:color-mix(in srgb,var(--danger-text) 5%,color-mix(in srgb,var(--side) 10%,transparent))}
 .ec.err:not(.collapsed)>.eh,.ec[data-st="err"]:not(.collapsed)>.eh{border-left:2px solid var(--danger-text);border-radius:6px}
 /* 滚动条融入深色主题，去掉 Chrome 默认亮灰的“撕裂感” */
 *::-webkit-scrollbar{width:10px;height:10px}
