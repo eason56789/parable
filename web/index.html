@@ -6763,8 +6763,6 @@ new ResizeObserver(tnavSchedule).observe($('#main'));
 
 /** Full render of a markdown-ish string into `cur` (animated unless `inst`). */
 async function inline(cur, text, sig, inst, sp0) {
-  // 界面统一性：正文里的 emoji 去掉（只影响显示，存储保留原文）
-  text = noEmoji(text);
   const an = S.stream && !inst;
   const wait = () => inst ? 0 : sleep(sp0 || S.speed);
   let word = null, inl = null, host = cur;
@@ -6853,6 +6851,29 @@ async function inline(cur, text, sig, inst, sp0) {
       }
       linkUrl += ch; continue;
     }
+    // emoji 等代理对字符（如 😎）必须按一个完整码点发射，不能把高低位
+    // 拆成两个 .c span，否则浏览器渲染成空白/替换符。
+    const icc = text.charCodeAt(i);
+    if (icc >= 0xD800 && icc <= 0xDBFF && i + 1 < text.length) {
+      const ilc = text.charCodeAt(i + 1);
+      if (ilc >= 0xDC00 && ilc <= 0xDFFF) {
+        const cp = text.slice(i, i + 2);
+        i++;
+        if (!an) {
+          word = null;
+          cur.append(mk(cp));
+        } else {
+          if (!word || word.parentNode !== cur) {
+            word = document.createElement('span');
+            word.className = 'w';
+            cur.append(word);
+          }
+          word.append(mk(cp));
+        }
+        if (!inst) { await wait(); follow(); }
+        continue;
+      }
+    }
     if (text[i] === '[' && !inCode()) { linkLabel = ''; continue; }
     const tg = text.startsWith('**', i) ? 'strong' : text[i] === '`' ? 'code' : null;
     // Tolerate an unclosed marker: models often write `**标题` with no closing
@@ -6899,8 +6920,7 @@ function mkInline(host, ink, noanim) {
            linkLabel: null, linkUrl: null };
 }
 function iwrite(st, text, sig) {
-  // 界面统一性：流式正文里的 emoji 去掉
-  let s = noEmoji(st.pend + text);
+  let s = st.pend + text;
   st.pend = '';
   const an = S.stream && !S.animOff && !st.noanim && !PERF.slow;
   // 链接状态机：Markdown `[文字](url)` 会被拆进多个 chunk，必须跨 chunk 记住
@@ -7017,6 +7037,29 @@ function iwrite(st, text, sig) {
       }
       st.linkUrl += ch;
       continue;
+    }
+    // emoji 等代理对字符（如 😎）按完整码点作为一颗字，避免流式 .c
+    // span 被拆成两个半边代理项导致渲染空白。
+    const scc = s.charCodeAt(i);
+    if (scc >= 0xD800 && scc <= 0xDBFF && i + 1 < s.length) {
+      const slc = s.charCodeAt(i + 1);
+      if (slc >= 0xDC00 && slc <= 0xDFFF) {
+        const cp = s.slice(i, i + 2);
+        i++;
+        if (!an || /[\s　-〿＀-￯]/.test(cp)) {
+          st.word = null;
+          st.cur.append(mk(cp));
+        } else {
+          if (!st.word || st.word.parentNode !== st.cur) {
+            st.word = document.createElement('span');
+            st.word.className = 'w';
+            st.cur.append(st.word);
+          }
+          st.word.append(mk(cp));
+        }
+        follow();
+        continue;
+      }
     }
     if (s[i] === '[' && !inCode()) { st.linkState = 'label'; st.linkLabel = ''; continue; }
     const isBold = s.startsWith('**', i);
@@ -7725,7 +7768,7 @@ function uMsg(q, idx, atts) {
     // 保存原文：显示层会去 emoji、Markdown 会丢格式，复制必须给用户原样内容。
     d.dataset.raw = q;
     const tx = document.createElement('div');
-    tx.textContent = noEmoji(q);
+    tx.textContent = q;
     b.append(tx);
   }
   // 存储下标未知时按钮照常显示：点了先提示「还没落库」，不做灰按钮、也不隐藏。
@@ -7983,7 +8026,10 @@ function bindWkTop(a) {
   if (!el || el._bound) return;
   el._bound = true;
   el.onclick = () => {
-    if (el.classList.contains('done')) a.classList.toggle('folded');
+    if (!el.classList.contains('done')) return;
+    // 没有可折叠过程（纯正文、无工具/思考）时头部不可展开，避免空点击。
+    if (a.classList.contains('nofold')) return;
+    a.classList.toggle('folded');
   };
 }
 
@@ -8120,7 +8166,7 @@ function foldTurnProcess(a) {
   // 其余（思考块、工具卡、工具组、中间叙述）全部进壳 —— 这才是「已工作 X」
   // 该有的样子：一轮十六步，收尾后只剩结论 + 一行可展开的过程。
   let cut = kids.length;
-  if (!kids.length) return 0;
+  if (!kids.length) { a.classList.remove('folded'); return 0; }
   // v0.5.26：末尾若是一段过程节点（改文件条 chgbar、工具卡、工具组）——历史回放时它们
   // 常排在最终正文之后（如「1 个文件已更改」条）——先把它们当作「末尾输出」留在外面，
   // 再向前剥掉最后一段正文。否则 cut 直接等于 kids.length 会让整轮一点都不折
@@ -8128,6 +8174,21 @@ function foldTurnProcess(a) {
   while (cut > 0 && isProc(kids[cut - 1]) && !keepOut(kids[cut - 1])) cut--;
   while (cut > 0 && (keepOut(kids[cut - 1]) || !isProc(kids[cut - 1]))) cut--;
   if (cut <= 0) {
+    // 没有任何可折叠的过程节点（例如这轮没调工具、只输出正文）：正文本来就
+    // 该原样留在外面，绝不能 fallback 成「整轮塞进 .tfold」。旧逻辑这么做会
+    // 让 turn.end 的 reconcileTail 把 .tfold 当过程、再把同一段正文重画一份
+    // 到壳外，于是展开「已工作 x 秒」时看到整段回答重复显示。
+    const hasProc = kids.some(k => isProc(k) && !keepOut(k));
+    if (!hasProc) {
+      a.classList.remove('folded');
+      const wt0 = a.querySelector(':scope > .wktop');
+      if (wt0) {
+        const tx0 = wt0.querySelector('.wkx');
+        const b0 = wt0.dataset.wkbase;
+        if (tx0 && b0 != null) tx0.textContent = b0;
+      }
+      return 0;
+    }
     // 整轮收在工具/思考上（没有正文）：有「已工作」头就把过程整段收起，否则保持原样（至少留 1 个在外面）。
     if (a.querySelector('.wktop')) cut = kids.length;
     else { cut = Math.min(1, kids.length - 1); if (cut <= 0) return 0; }
@@ -8169,7 +8230,8 @@ function stopSpin(a, ms) {
   wkUnshim(a);
   wkStart = 0;
   tgSettle(a);
-  foldTurnProcess(a);
+  const folded = foldTurnProcess(a);
+  a.classList.toggle('nofold', !folded);
 }
 
 /**
@@ -8768,8 +8830,8 @@ function buildChangeBar(ck, sid) {
     const tint = extTint(p);
     return '<div class="chg-r2" data-path="' + esc(f.path) + '">' +
       '<span class="chg-ic" style="color:' + tint + '">' + ic('file') + '</span>' +
-      '<span class="chg-nm">' + esc(noEmoji(name)) + '</span>' +
-      '<span class="chg-dir">' + esc(noEmoji(dir)) + '</span>' +
+      '<span class="chg-nm">' + esc(name) + '</span>' +
+      '<span class="chg-dir">' + esc(dir) + '</span>' +
       (st ? '<span class="chg-st">' + esc(st) + '</span>' : '') +
       (f.added ? '<span class="add">+' + (Number(f.added) || 0) + '</span>' : '') +
       (f.removed ? '<span class="del">-' + (Number(f.removed) || 0) + '</span>' : '') +
@@ -8781,7 +8843,7 @@ function buildChangeBar(ck, sid) {
     '<div class="chg-r1">' +
       '<span class="chg-cv">' + ic('chev') + '</span>' +
       '<span class="chg-t"><b>' + esc(label) + '</b>' +
-        '<span class="chg-names">' + esc(noEmoji(names)) + '</span>' +
+        '<span class="chg-names">' + esc(names) + '</span>' +
         (A ? '<span class="add">+' + A + '</span>' : '') +
         (B ? '<span class="del">-' + B + '</span>' : '') + '</span>' +
       '<button class="chg-u" type="button">' + ic('retry') + '<span>' + t('chg_undo') + '</span></button>' +
@@ -9756,11 +9818,6 @@ function fillToolCard(e, display, ok, title, animate) {
     body.append(raw);
   }
 
-  // 工具输出里的 emoji 也去掉（只影响显示）；旧会话 presented 交付卡的
-  // path/name 是真实文件路径的一部分，剥掉 emoji 会让预览/打开指向不存在的
-  // 文件，跳过（判断保留仅为兼容老数据）。
-  if (display.kind !== 'presented') display = stripEmojiDeep(display);
-
   if (display.kind === 'read') {
     diff.textContent = t('rdn').replace('{n}', display.total || 0);
     const df = document.createElement('div');
@@ -10714,7 +10771,7 @@ function renderReasoning(text) {
   const STREAM_CAP_CHARS = 65536;
   let acc = (body.textContent || '') + (text || '');
   if (acc.length > STREAM_CAP_CHARS) acc = '…' + acc.slice(-STREAM_CAP_CHARS);
-  body.textContent = noEmoji(acc);
+  body.textContent = acc;
   fitThink(curThinkEl);
   follow();
 }
@@ -10779,7 +10836,7 @@ function replayEvent(ev) {
           pre.className = 'prog';
           card.querySelector('.dc-in').append(pre);
         }
-        pre.textContent = noEmoji((pre.textContent || '') + ev.chunk);
+        pre.textContent = (pre.textContent || '') + ev.chunk;
       }
       break;
     }
@@ -11361,7 +11418,7 @@ function dispatch(ev) {
       if (ev.text && curA) {
         const line = document.createElement('div');
         line.className = 'steerline';
-        line.textContent = (S.lang === 'zh' ? '引导已注入：' : 'Guidance injected: ') + noEmoji(ev.text);
+        line.textContent = (S.lang === 'zh' ? '引导已注入：' : 'Guidance injected: ') + ev.text;
         curA.querySelector('.ab').append(line);
         follow();
       }
@@ -15410,6 +15467,10 @@ async function reconcileTail() {
     const ideal = norm(want);
     if (!shown) {
       // 气泡里一个字正文都没有（纯过程轮次）：直接按存储补上全部正文。
+      // 但若已有 .tfold 且里面已经装着这段正文（正文被折进过程壳），就
+      // 不能再在外面重画一份，否则展开后整段回答会重复出现。
+      const tf = ab.querySelector(':scope > .tfold');
+      if (tf && norm(tf.textContent).includes(ideal)) return;
       renderBlocks(ab, want);
       return;
     }
@@ -24284,7 +24345,7 @@ function spAgentTranscript(host, msgs) {
         const b = document.createElement('div');
         b.className = 'ub';
         const tx = document.createElement('div');
-        tx.textContent = noEmoji(texts.map(x => x.text).join('\n\n'));
+        tx.textContent = texts.map(x => x.text).join('\n\n');
         b.append(tx);
         d.append(b);
         host.append(d);
