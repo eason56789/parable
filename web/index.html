@@ -1228,13 +1228,13 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .diff .add,.diff .del{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:5px;line-height:1}
 .diff .add{color:var(--diff-add);background:color-mix(in srgb,var(--diff-add) 12%,transparent)}
 .diff .del{color:var(--diff-del);background:color-mix(in srgb,var(--diff-del) 12%,transparent)}
-.diff .rolln{height:1em;line-height:1}
+.diff .rolln{height:1.15em;line-height:1;vertical-align:-.12em}
 /* ---- 工具卡动效（ZCode 同款） ------------------------------------
    ① bash/shell 卡：命令打字输出时一道亮光扫过文字（.sweep 用
    background-clip:text 让光带真正穿过字形，与 .shim 骨架同语言）；
    输出完成后「执行中」状态（三个错峰脉冲点）显示在命令后面。
-   ② write/edit 卡：diff 的 +N/-M 数字滚动（odometer）——旧值向上
-   模糊平移退出、新值自下而入，数值逐级增加。 */
+   ② write/edit 卡：diff 的 +N/-M 数字盘翻转（ZCode Xfn 同款）——
+   旧值绕 X 轴向下翻出并模糊淡出、新值从上翻入，每约 1s 刷新一次。 */
 /* 工具卡里的命令行/输出用主题正文色（--fg），不再借用深色代码块专用
    的 --code-fg（在浅色底上几乎看不见，深色主题里也和正文有色差）。 */
 .ecmd{display:flex;align-items:center;gap:7px;padding:6px 0 4px;font:calc(var(--cfs,13.5px) - 1px)/1.6 var(--mono);color:var(--fg);white-space:nowrap;overflow:hidden}
@@ -1260,14 +1260,24 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .ecmd .ecmd-st i:nth-child(2){animation-delay:.18s}
 .ecmd .ecmd-st i:nth-child(3){animation-delay:.36s}
 @keyframes ecmd-dot{0%,100%{opacity:.22;transform:translateY(0)}45%{opacity:1;transform:translateY(-2px)}}
-/* odometer 数字：::after 用 attr(data-v) 隐形撑宽，.rv 绝对定位做上下滚动 */
-.rolln{display:inline-block;position:relative;overflow:hidden;height:1.15em;min-width:1ch;vertical-align:baseline}
-.rolln::after{content:attr(data-v);visibility:hidden}
+/* 数字盘翻转（照 ZCode Xfn/Yfn 实现）：每个字符一个定宽槽（.dg，数字 .66em，
+   标点 .34em——同 Jfn），槽上 perspective:8em + overflow:hidden；.rv 在 3D
+   空间绕 X 轴旋转——新数字 initial rotateX(-90°) y -0.45em opacity 0，
+   animate 到 0/0/1；旧数字 exit rotateX(90°) y +0.45em opacity 0（向下滚出），
+   叠加 blur 做用户要的「模糊」；只有变化的字符会翻，位宽固定不推挤布局。 */
+.rolln{display:inline-flex;align-items:center;height:1.15em;line-height:1;vertical-align:baseline}
+.rolln .dg{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;
+  width:.66em;height:1.15em;overflow:hidden;perspective:8em}
+.rolln .dg.p{width:.34em}
+.rolln .dg.o{width:.7em}
 .rolln .rv{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-  transition:transform calc(.19s * var(--animd)) var(--qeio),opacity calc(.19s * var(--animd)) var(--qeio),filter calc(.19s * var(--animd)) var(--qeio)}
-.rolln .rv.cur{transform:translateY(0);opacity:1;filter:none}
-.rolln .rv.out{transform:translateY(-.85em);opacity:0;filter:blur(3px)}
-.rolln .rv.in{transform:translateY(.85em);opacity:0;filter:blur(3px)}
+  transform-origin:50% 50%;backface-visibility:hidden;will-change:transform,opacity,filter;
+  transition:transform calc(.28s * var(--animd)) cubic-bezier(.4,0,.2,1),
+    opacity calc(.28s * var(--animd)) cubic-bezier(.4,0,.2,1),
+    filter calc(.28s * var(--animd)) cubic-bezier(.4,0,.2,1)}
+.rolln .rv.cur{transform:rotateX(0deg) translateY(0);opacity:1;filter:blur(0)}
+.rolln .rv.out{transform:rotateX(90deg) translateY(.45em);opacity:0;filter:blur(3px)}
+.rolln .rv.in{transform:rotateX(-90deg) translateY(-.45em);opacity:0;filter:blur(3px)}
 /* 「正在重连」走光文字：亮带以 4s 周期扫过字形（ZCode animated-gradient-text
    同款：strong 底色 + soft 亮带，background-size 300%，position 100%→0%→100%） */
 .retryln{display:flex;align-items:baseline;gap:8px;padding:3px 14px;font:12.5px var(--sans);color:var(--fg2);min-width:0}
@@ -9094,67 +9104,180 @@ function buildCmdLine(e, cmd, mode) {
   }
 }
 
-/**
- * odometer 数字滚动：旧值向上模糊平移退出、新值自下而入，数值逐级增加。
- * el 是 .rolln 容器（data-v 记当前值，::after 撑宽）；减动效环境直接落值。
- */
-function rollNum(el, to) {
-  if (!el) return;
-  to = Math.max(0, Math.round(Number(to) || 0));
-  const from = Math.max(0, Math.round(Number(el.dataset.v || '0')) || 0);
-  const set = v => {
-    el.dataset.v = String(v);
-    el.textContent = '';
-    const s = document.createElement('span');
-    s.className = 'rv cur';
-    s.textContent = String(v);
-    el.append(s);
-  };
-  if (REDUCED || to === from) { set(to); return; }
-  el.dataset.v = String(to);
-  el.textContent = '';
-  const cur = document.createElement('span');
-  cur.className = 'rv cur';
-  cur.textContent = String(from);
-  el.append(cur);
-  const steps = Math.min(12, Math.max(1, Math.abs(to - from)));
-  let k = 0;
-  const timer = setInterval(() => {
-    if (!el.isConnected) { clearInterval(timer); return; }
-    k++;
-    const next = k >= steps ? to : Math.round(from + (to - from) * k / steps);
-    // 堆积防护：后台节流环境下 setTimeout 清除会延迟，最多保留一个正在
-    // 退场的旧值节点，更早的直接移除（正常前台环境每个 240ms 内自然淡出）。
-    const stale = el.querySelectorAll('.rv.out');
-    for (let i = 0; i < stale.length - 1; i++) stale[i].remove();
-    const out = el.querySelector('.rv.cur');
-    const inc = document.createElement('span');
-    inc.className = 'rv in';
-    inc.textContent = String(next);
-    el.append(inc);
-    void inc.offsetWidth; // 先以 .in 入场，再过渡到 .cur
-    inc.classList.remove('in');
-    inc.classList.add('cur');
-    if (out) {
-      out.classList.remove('cur');
-      out.classList.add('out');
-      out.setAttribute('aria-hidden', 'true'); // 退场残影不进读屏
-      setTimeout(() => out.remove(), 240);
-    }
-    if (k >= steps) clearInterval(timer);
-  }, 34);
+/* 数字盘节奏（照 ZCode 工具摘要滚动的节流：V2e=800ms，约每秒一条）：
+   首次跳动尽快出现（140ms，不让 +0 一直呆着），之后每 1s 刷新一次；
+   最多 6 档，几百行的计数也不会翻半分钟。 */
+const ROLL_FIRST_MS = 140;
+const ROLL_STEP_MS = 1000;
+const ROLL_MAX_STEPS = 6;
+
+/** ZCode Xfn/Jfn 同款：数字按字符拆成定宽槽（数字 .66em），每个槽自带
+    perspective + overflow:hidden，翻转只动变化的那个字符，位宽恒定。 */
+function rollCharCls(ch) {
+  if (ch >= '0' && ch <= '9') return 'dg';
+  if (ch === ':' || ch === '.') return 'dg p';
+  return 'dg o';
 }
 
-/** write_file 在入参已知时预演 +N：内容行数从 0 滚上来；结果到达后
-    fillToolCard 用权威 added 数重滚，「数值增加」的观感保持一致。
-    edit_file 的增删行数只有结果才知道，只在 result 时滚。 */
+function rollSlot(ch) {
+  const d = document.createElement('span');
+  d.className = rollCharCls(ch);
+  d.setAttribute('aria-hidden', 'true');
+  const s = document.createElement('span');
+  s.className = 'rv cur';
+  s.textContent = ch;
+  d.append(s);
+  return d;
+}
+
+/** 单槽翻转：旧字符 rotateX(90°) 向下翻出、模糊淡出，新字符从上方翻入。 */
+function flipRollSlot(d, ch) {
+  const stale = d.querySelectorAll('.rv.out');
+  for (let i = 0; i < stale.length; i++) stale[i].remove();
+  const out = d.querySelector('.rv.cur');
+  const inc = document.createElement('span');
+  inc.className = 'rv in';
+  inc.textContent = ch;
+  d.append(inc);
+  void inc.offsetWidth; // 先以 .in 入场，再过渡到 .cur
+  inc.classList.remove('in');
+  inc.classList.add('cur');
+  if (out) {
+    out.classList.remove('cur');
+    out.classList.add('out');
+    out.setAttribute('aria-hidden', 'true');
+    setTimeout(() => { if (out.parentNode) out.remove(); }, 360);
+  }
+}
+
+/** 把 .rolln 里的字符槽对齐到 str：没变的字符原地不动，只翻变了的位。 */
+function setRollChars(el, str) {
+  const slots = [...el.children];
+  for (let i = 0; i < str.length; i++) {
+    if (i >= slots.length) {
+      const d = rollSlot('');
+      el.append(d);
+      slots.push(d);
+      flipRollSlot(d, str[i]);
+      continue;
+    }
+    const cur = slots[i].querySelector('.rv.cur');
+    if (!cur || cur.textContent !== str[i]) flipRollSlot(slots[i], str[i]);
+  }
+  for (let i = slots.length - 1; i >= str.length; i--) {
+    const d = slots[i];
+    for (const x of d.querySelectorAll('.rv.cur, .rv.in')) {
+      x.classList.remove('cur', 'in');
+      x.classList.add('out');
+      x.setAttribute('aria-hidden', 'true');
+    }
+    setTimeout(() => { if (d.parentNode) d.remove(); }, 360);
+  }
+  el._prevStr = str;
+}
+
+function setRollStatic(el, v) {
+  if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+  el.dataset.v = String(v);
+  el._shown = v;
+  el.textContent = '';
+  const s = String(v);
+  for (let i = 0; i < s.length; i++) {
+    const d = rollSlot(s[i]);
+    el.append(d);
+  }
+  el._prevStr = s;
+}
+
+/**
+ * 数字盘翻转（ZCode Xfn 同款，逐字符）：旧数字绕 X 轴向下翻出并模糊淡出、
+ * 新数字从上方翻入，每 ~1s 刷新一档。el 是 .rolln 容器（data-v 记目标值）；
+ * from 缺省取 el._shown（结果到达后可接着预览的进度继续滚）；减动效直接落值。
+ */
+function rollNum(el, to, from) {
+  if (!el) return;
+  to = Math.max(0, Math.round(Number(to) || 0));
+  const cur = el._shown != null ? el._shown : Number(el.dataset.v || '0');
+  const start = Math.max(0, Math.round(Number(from == null ? cur : from) || 0));
+  if (el._rollTimer) { clearTimeout(el._rollTimer); el._rollTimer = null; }
+  if (REDUCED || to === start) { setRollStatic(el, to); return; }
+  el.dataset.v = String(to);
+  el._shown = start;
+  el.textContent = '';
+  el._prevStr = String(start);
+  const startStr = String(start);
+  for (let i = 0; i < startStr.length; i++) el.append(rollSlot(startStr[i]));
+  const delta = to - start;
+  // 权威值比预览估计小（覆盖/多命中）时别倒着数一秒一格，一次翻到位。
+  const steps = to < start ? 1 : Math.min(ROLL_MAX_STEPS, Math.max(1, Math.abs(delta)));
+  let k = 0;
+  const tick = () => {
+    el._rollTimer = null;
+    if (!el.isConnected) return;
+    k++;
+    const next = k >= steps ? to : Math.round(start + delta * k / steps);
+    setRollChars(el, String(next));
+    el._shown = next;
+    if (k >= steps) return;
+    el._rollTimer = setTimeout(tick, ROLL_STEP_MS);
+  };
+  el._rollTimer = setTimeout(tick, ROLL_FIRST_MS);
+}
+
+/** 行数口径与后端 diff_lines 对齐（similar::TextDiff::from_lines）：
+    末尾换行不额外多算一行，空串算 0 行。 */
+function diffLineCount(s) {
+  if (typeof s !== 'string' || !s) return 0;
+  const v = s.replace(/\r\n?/g, '\n');
+  return Math.max(0, v.split('\n').length - (v.endsWith('\n') ? 1 : 0));
+}
+
+/** edit_file 预览用：扣掉 old/new 两端相同的上下文行，只数真正变的块
+    （与后端 diff 的增删口径近似，结果到达仍以权威 added/removed 为准）。 */
+function editPreviewCounts(oldS, newS) {
+  const linesOf = s => {
+    if (typeof s !== 'string' || !s) return [];
+    const v = s.replace(/\r\n?/g, '\n');
+    return (v.endsWith('\n') ? v.slice(0, -1) : v).split('\n');
+  };
+  const a = linesOf(oldS), b = linesOf(newS);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let ea = a.length, eb = b.length;
+  while (ea > i && eb > i && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  return { removed: ea - i, added: eb - i };
+}
+
+/** write_file / edit_file 入参已知时先预演计数，结果到达后由 fillToolCard
+    用权威 added/removed 接着滚（不回到 0 重来）：
+    - write_file：content 行数 → +N（覆盖已有文件时真实 removed 只有结果
+      才知道，到达后补滚 -M）；
+    - edit_file：new/old 去掉两端公共上下文后 → +N / -M（replace_all 多次
+      命中时以结果为准）。 */
 function previewDiffAdd(card, args) {
   const diff = card.querySelector('.diff');
   if (!diff || diff.children.length) return;
-  const n = typeof (args && args.content) === 'string' ? args.content.split('\n').length : 0;
-  if (n <= 0) return;
-  diff.innerHTML = '<span class="add">+<span class="rolln" data-v="0"></span></span>';
-  rollNum(diff.querySelector('.rolln'), n);
+  const tool = card.dataset.tool || '';
+  if (!args || typeof args !== 'object') return;
+  let add = 0, del = 0;
+  if (tool === 'write_file') {
+    add = diffLineCount(args.content);
+  } else if (tool === 'edit_file') {
+    const c = editPreviewCounts(args.old_string, args.new_string);
+    add = c.added;
+    del = c.removed;
+  } else {
+    return;
+  }
+  if (add <= 0 && del <= 0) return;
+  const pill = (cls, sign, n) => n > 0
+    ? '<span class="' + cls + '">' + sign + '<span class="rolln" data-v="0"></span></span>'
+    : '';
+  diff.innerHTML = pill('add', '+', add) + pill('del', '-', del);
+  const ra = diff.querySelector('.add .rolln');
+  const rd = diff.querySelector('.del .rolln');
+  if (ra) rollNum(ra, add, 0);
+  if (rd) rollNum(rd, del, 0);
 }
 
 /* ---------------- 「正在重连 x/10」状态行（ZCode 同款） ----------------
@@ -9417,6 +9540,12 @@ function fillToolCard(e, display, ok, title, animate) {
     e.dataset.st = 'done';
   }
   body.innerHTML = '';
+  // 入参预览可能正按每秒一档滚数：结果到达重建 diff 前先记下当前显示值，
+  // 让权威 added/removed 从已滚到的位置接着滚，不回到 0 重来。
+  const prevAddEl = diff.querySelector('.add .rolln');
+  const prevDelEl = diff.querySelector('.del .rolln');
+  const prevAdd = prevAddEl && prevAddEl._shown != null ? prevAddEl._shown : null;
+  const prevDel = prevDelEl && prevDelEl._shown != null ? prevDelEl._shown : null;
   diff.innerHTML = '';
   // 问答结果到达时撤掉输入面板；否则超时/中断后旧输入框会一直留在卡片上。
   if (display && display.kind === 'ask' && typeof display.answered === 'boolean') {
@@ -9493,8 +9622,8 @@ function fillToolCard(e, display, ok, title, animate) {
     const rollAdd = diff.querySelector('.add .rolln');
     const rollDel = diff.querySelector('.del .rolln');
     if (animate) {
-      if (rollAdd) rollNum(rollAdd, addN);
-      if (rollDel) rollNum(rollDel, delN);
+      if (rollAdd) rollNum(rollAdd, addN, prevAdd != null ? prevAdd : 0);
+      if (rollDel) rollNum(rollDel, delN, prevDel != null ? prevDel : 0);
     } else {
       [[rollAdd, addN], [rollDel, delN]].forEach(([el, v]) => {
         if (!el) return;
