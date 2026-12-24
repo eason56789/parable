@@ -278,7 +278,7 @@ body.chat #main::after{opacity:1}
 .ab p + .ec,.ab p + .tgrp,.ab p + .th{margin-top:1px}
 .ab .ec + p,.ab .tgrp + p,.ab .th + p{margin-top:1px}
 /* 正文最后一段/空段不要再往下顶，否则操作条离正文会空出一大块 */
-.ab>:last-child{margin-bottom:0}
+.ab>:last-child,.abtx>:last-child{margin-bottom:0}
 .ab p:empty{display:none}.ab ul{margin:0 0 .9em;padding-left:1.4em}.ab li{margin:.25em 0}
 .ab strong{font-weight:600}
 .ab code{font-family:var(--mono);font-size:.85em;background:var(--hov);border-radius:5px;padding:.1em .38em}
@@ -579,6 +579,9 @@ body.chat #main::after{opacity:1}
 .costwrap:hover .costpop,.costwrap:focus-within .costpop,.costwrap.open .costpop{opacity:1;visibility:visible;transform:none;pointer-events:auto}
 .costpop::after{content:"";position:absolute;left:0;right:0;top:100%;height:10px}
 .costpop.below::after{top:auto;bottom:100%}
+/* 窄屏默认右对齐：left:-10 的 336px 浮层会把 .a 撑出 15px 横向溢出（P0-14）。
+   真正展开时 positionCostPop 会写内联 left/top 把它夹进聊天区，这条只管收起态。 */
+@media(max-width:520px){.costpop{left:auto;right:-8px}}
 .cp-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .cp-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:var(--fg);white-space:nowrap}
 .cp-title svg{width:15px;height:15px;flex:none}
@@ -25370,25 +25373,30 @@ function spSideSync(host, tab) {
         n.innerHTML =
           '<div class="wktop on"><span class="wkd"></span><span class="wkx"></span>' +
           '<span class="wkchev">' + ic('chev') + '</span></div>' +
-          '<div class="ab"></div>' +
+          '<div class="ab"><div class="abtx"></div></div>' +
           '<div class="arow"><div class="acts"></div><span class="ts"></span></div>';
         n.dataset.init = '1';
         delete n.dataset.tx;
         bindWkTop(n);
       }
       const ab = n.querySelector('.ab');
-      // 先写正文（整段重建会清空 .ab），再挂工具卡：顺序不能反，否则卡片会被
-      // 正文重建抹掉。工具卡按 callId 复用节点，直接挂进 .ab（与主对话同一 DOM 路径）。
-      if (ab.dataset.tx !== m.text) {
-        ab.dataset.tx = m.text;
-        ab.innerHTML = '';
-        renderBlocks(ab, m.text || '');
+      // 正文写进尾部 .abtx 容器，工具卡排在它前面（= 主对话的真实时序：
+      // 先调工具、再出结论）。这既是视觉顺序，也是 foldTurnProcess 的判定
+      // 依据：它只把「尾部过程节点」收进 .tfold，若卡片排在正文后面，收尾时
+      // cut 会退到 0 再把整段（含结论）折进 0fr 壳里，消息就整条看不见了。
+      // 正文重画只清 .abtx，不会抹掉已在 .ab 里的工具卡。
+      const abtx = ab.querySelector(':scope > .abtx');
+      if (abtx && abtx.dataset.tx !== m.text) {
+        abtx.dataset.tx = m.text;
+        abtx.innerHTML = '';
+        renderBlocks(abtx, m.text || '');
       }
       (m.tools || []).forEach(t => {
         let card = [...ab.querySelectorAll('[data-call]')]
           .find(el => el.dataset.call === t.id);
         if (!card) {
           card = toolCard(ab, t.id, t.name, toolDesc(t.name, t.args || {}));
+          if (abtx) ab.insertBefore(card, abtx);
           card.dataset.args = JSON.stringify(t.args || {});
           card.classList.remove('msg');
         }
