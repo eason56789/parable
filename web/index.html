@@ -1266,8 +1266,8 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .st-tx.run{color:var(--fg2)}
 .rawargs{padding:9px 12px;font:12px/1.55 var(--mono);color:var(--fg2);
   white-space:pre-wrap;word-break:break-word;border-bottom:.5px solid var(--line)}
-.fi{display:flex;align-items:center;gap:4px;font-weight:400;font-size:14px;color:var(--fg);overflow:hidden;white-space:nowrap;margin-left:2px;min-width:0}
-.fi b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.fi{display:flex;align-items:center;gap:4px;font-weight:400;font-size:14px;color:var(--fg);overflow:hidden;white-space:nowrap;margin-left:2px;min-width:0;flex:1}
+.fi b{font-weight:400;overflow:hidden;text-overflow:ellipsis;min-width:0;white-space:nowrap}
 .fi svg{width:15px;height:15px;flex:none;color:var(--fg2)}
 .fi [data-is=react] svg{color:#61dafb}
 /* +N/-M 增删统计：与 UI 同族的无衬线 + 等宽数字（tabular-nums），细字重改成
@@ -9240,7 +9240,7 @@ function attachChangeBar(a0, sid, gen0, turnId) {
 const TOOL_ICON = {
   read_file:'file', write_file:'edit', edit_file:'edit', list_dir:'folder',
   glob:'search', grep:'search', bash:'terminal', todo_write:'plan',
-  ask_user:'ask', web_fetch:'globe', web_search:'search',
+  ask_user:'ask', web_fetch:'globe', web_search:'globe', deepseek_search:'globe',
   browser_screenshot:'globe', browser_axtree:'search', browser_click:'globe',
   browser_type:'edit', browser_key:'terminal', browser_scroll:'globe',
   browser_navigate:'globe',
@@ -9805,7 +9805,7 @@ function applyToolArgsDelta(card, delta) {
     if (d && d !== card.dataset.desc) {
       card.dataset.desc = d;
       const b = card.querySelector('.fi b');
-      if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+      if (b) b.textContent = d.length > 120 ? d.slice(0, 120) + '…' : d;
     }
   }
   if (tool === 'write_file' && f.content) {
@@ -10054,7 +10054,7 @@ function fillToolCard(e, display, ok, title, animate) {
   // row apart. The full text is always available in the expanded body.
   const cap = s => {
     s = String(s == null ? '' : s);
-    return s.length > 72 ? s.slice(0, 72) + '…' : s;
+    return s.length > 120 ? s.slice(0, 120) + '…' : s;
   };
   // Web tools' stored titles already begin with the verb ("Fetched …",
   // "Searched …") — drop it so the row reads label + subject, not the verb twice.
@@ -11114,7 +11114,7 @@ function replayEvent(ev) {
         if (d) {
           card.dataset.desc = d;
           const b = card.querySelector('.fi b');
-          if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+          if (b) b.textContent = d.length > 120 ? d.slice(0, 120) + '…' : d;
         }
         showArgsBody(card, 'ghost');
         previewDiffAdd(card, evArgs);
@@ -11526,7 +11526,7 @@ function dispatch(ev) {
           if (d) {
             prior.dataset.desc = d;
             const b = prior.querySelector('.fi b');
-            if (b) b.textContent = d.length > 72 ? d.slice(0, 72) + '…' : d;
+            if (b) b.textContent = d.length > 120 ? d.slice(0, 120) + '…' : d;
           }
           previewDiffAdd(prior, evArgs);
           if (!prior.querySelector('.rawargs, .ecmd, .prog')) showArgsBody(prior, 'static');
@@ -15977,7 +15977,10 @@ function toolDesc(name, args) {
   if (name === 'list_dir') return args.path && args.path !== '.' ? ('列出 ' + base(args.path) + ' 目录') : '列出目录内容';
   if (name === 'glob') return '查找匹配文件';
   if (name === 'grep') return '搜索文件内容';
-  if (name === 'web_search') return '搜索 ' + tail(args.query, 10);
+  if (name === 'web_search' || name === 'deepseek_search') {
+    const q = clean(args.query || args.q || '');
+    return q ? ('搜索 ' + q) : '搜索网页';
+  }
   if (name === 'web_fetch') return '打开网页链接';
   if (name === 'todo_write') return '更新任务清单';
   if (name === 'ask_user') return '询问用户问题';
@@ -16010,7 +16013,7 @@ function toolDesc(name, args) {
 /** 卡片标题沿用旧入口名，内容换成中文说明。 */
 function toolTitle(name, args) {
   const d = toolDesc(name, args);
-  return d.length > 15 ? d.slice(0, 15) : d;
+  return d.length > 120 ? d.slice(0, 120) : d;
 }
 
 function runLabel(state, tool) {
