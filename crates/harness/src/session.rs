@@ -595,13 +595,23 @@ impl SessionStore {
         s
     }
 
-    /// 复制一个会话（侧聊/辅助对话用）：历史消息全部带过去，模型能当上下文用，
-    /// 但侧边面板只显示 fork 之后的新消息。返回 (新会话, 被复制的历史条数)。
-    pub async fn fork(&self, src: &str, workspace: &str, title: &str) -> Option<(Session, usize)> {
+    /// 复制一个会话（侧聊/辅助对话用）：历史消息按 `at` 截取后带过去，模型能当上下文用，
+    /// 但侧边面板只显示 fork 之后的新消息。返回 (新会话, 实际复制的历史条数)。
+    ///
+    /// - `at`：排他结束下标。`Some(n)` 时只复制 `from.messages[..min(n, len)]`；
+    ///   `None` 复制全部。返回值 `usize`（forked_at）即实际复制的历史条数。
+    /// - `workspace`：为空（或全空白）时沿用源会话 `from.meta.workspace`；否则用传入值。
+    pub async fn fork(&self, src: &str, workspace: &str, title: &str, at: Option<usize>) -> Option<(Session, usize)> {
         let from = self.load(src).await?;
-        let mut s = self.create(workspace, title).await;
-        let hist = from.messages.len();
-        s.messages = from.messages.clone();
+        let ws = if workspace.trim().is_empty() {
+            from.meta.workspace.clone()
+        } else {
+            workspace.to_string()
+        };
+        let mut s = self.create(&ws, title).await;
+        let cutoff = at.unwrap_or(from.messages.len());
+        let hist = cutoff.min(from.messages.len());
+        s.messages = from.messages[..hist].to_vec();
         s.turn_stats = from.turn_stats.clone();
         s.meta.model = from.meta.model.clone();
         s.meta.permission_mode = from.meta.permission_mode.clone();
@@ -2265,6 +2275,113 @@ mod tests {
         };
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 消息逐条比对 role/parts（`StoredMessage` 未派生 `PartialEq`）。
+    fn messages_match(a: &[StoredMessage], b: &[StoredMessage]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b.iter())
+                .all(|(x, y)| x.role == y.role && x.parts == y.parts)
+    }
+
+    /// 落盘一个带 `n` 条消息、指定 workspace 的源会话，返回其 id。
+    async fn seed_fork_source(store: &SessionStore, workspace: &str, n: usize) -> String {
+        let msgs: Vec<StoredMessage> = (0..n).map(|i| user_text(&format!("m{i}"))).collect();
+        let s = Session {
+            meta: SessionSummary {
+                id: "s_fork_src".into(),
+                title: "fork source".into(),
+                workspace: workspace.into(),
+                ..Default::default()
+            },
+            messages: msgs,
+            pending: Vec::new(),
+            queue_auto_drain: true,
+            usage: UsageTotals::default(),
+            goal: None,
+            team: None,
+            turn_stats: Default::default(),
+            plan: None,
+        };
+        store.insert_full(s).await.expect("seed source session");
+        "s_fork_src".into()
+    }
+
+    /// `Some(k)` 截断：只复制前 k 条，forked_at=k，源会话不被改动。
+    #[tokio::test]
+    async fn fork_at_some_cutoff_truncates_history() {
+        let dir = std::env::temp_dir().join("parable-test-fork-cutoff");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::with_root(dir.clone());
+
+        let src = seed_fork_source(&store, "/src/ws", 5).await;
+        let (f, forked_at) = store.fork(&src, "", "forked", Some(3)).await.expect("fork ok");
+
+        assert_eq!(forked_at, 3);
+        assert_eq!(f.messages.len(), 3);
+        let from = store.load(&src).await.expect("source still loaded");
+        assert!(messages_match(&f.messages, &from.messages[..3]));
+        // 源会话不得被改动。
+        assert_eq!(from.messages.len(), 5);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `None` 复制全部历史。
+    #[tokio::test]
+    async fn fork_at_none_copies_all_history() {
+        let dir = std::env::temp_dir().join("parable-test-fork-all");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::with_root(dir.clone());
+
+        let src = seed_fork_source(&store, "/src/ws", 5).await;
+        let (f, forked_at) = store.fork(&src, "", "forked", None).await.expect("fork ok");
+
+        assert_eq!(forked_at, 5);
+        let from = store.load(&src).await.expect("source still loaded");
+        assert_eq!(f.messages.len(), 5);
+        assert!(messages_match(&f.messages, &from.messages));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `at` 超过源长度时被夹到 len。
+    #[tokio::test]
+    async fn fork_at_beyond_len_clamps_to_source_len() {
+        let dir = std::env::temp_dir().join("parable-test-fork-clamp");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::with_root(dir.clone());
+
+        let src = seed_fork_source(&store, "/src/ws", 5).await;
+        let (f, forked_at) = store.fork(&src, "", "forked", Some(99)).await.expect("fork ok");
+
+        assert_eq!(forked_at, 5);
+        assert_eq!(f.messages.len(), 5);
+        let from = store.load(&src).await.expect("source still loaded");
+        assert!(messages_match(&f.messages, &from.messages));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// workspace 为空（或全空白）时沿用源会话；传入非空则覆盖。
+    #[tokio::test]
+    async fn fork_empty_workspace_inherits_source_workspace() {
+        let dir = std::env::temp_dir().join("parable-test-fork-workspace");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::with_root(dir.clone());
+
+        let src = seed_fork_source(&store, "/src/ws", 3).await;
+
+        let (f_empty, _) = store.fork(&src, "", "empty ws", None).await.expect("fork ok");
+        assert_eq!(f_empty.meta.workspace, "/src/ws");
+        let (f_blank, _) = store.fork(&src, "   ", "blank ws", None).await.expect("fork ok");
+        assert_eq!(f_blank.meta.workspace, "/src/ws");
+
+        let (f_custom, _) = store.fork(&src, "/other/ws", "custom ws", None).await.expect("fork ok");
+        assert_eq!(f_custom.meta.workspace, "/other/ws");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
