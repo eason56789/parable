@@ -4023,6 +4023,12 @@ const L = {
     wsPick:'选择工作区', wsChange:'更改', wsNone:'不在项目中', wsNoneOn:'已选择：不在项目中工作',
     wsCur:'当前工作区', wsEmpty:'尚未选择工作区（将回退到服务启动目录）',
     wsGate:'开始对话前请先选择工作区，或选择「不在项目中工作」。',
+    goalUsage:'用法：/goal <目标>；/goal pause｜resume｜clear',
+    goalNoneSet:'当前还没有会话或目标，先用 /goal <目标> 设置',
+    goalNewTitle:'新目标', goalCreateFailed:'创建会话失败',
+    goalNone:'当前没有持久目标。用 /goal <目标> 设置',
+    goalCleared:'目标已清除', goalPaused:'目标已暂停', goalResumed:'目标已恢复',
+    goalSet:'目标已设置，完成前会自动续跑',
     wsTitle:'选择工作区', wsRoots:'快捷入口', wsUp:'上级目录', wsChoose:'选择此目录',
     // 工作区栏目（v2）：多工作区的增删切换。
     wsListT:'我的工作区', wsListH:'Parable 读写文件的根目录。可以添加多个目录，随时切换当前使用的那个。',
@@ -4472,6 +4478,12 @@ const L = {
     wsPick:'Choose workspace', wsChange:'Change', wsNone:'Not in a project', wsNoneOn:'Set: working outside a project',
     wsCur:'Current workspace', wsEmpty:'No workspace selected (falls back to the service start directory)',
     wsGate:'Choose a workspace or select "Not in a project" before starting a chat.',
+    goalUsage:'Usage: /goal <objective>; /goal pause | resume | clear',
+    goalNoneSet:'No session or goal yet. Set one with /goal <objective>',
+    goalNewTitle:'New goal', goalCreateFailed:'Failed to create session',
+    goalNone:'No goal. Use /goal <objective>',
+    goalCleared:'Goal cleared', goalPaused:'Goal paused', goalResumed:'Goal resumed',
+    goalSet:'Goal set — it will keep working on it',
     wsTitle:'Choose workspace', wsRoots:'Shortcuts', wsUp:'Parent folder', wsChoose:'Choose this folder',
     // Workspaces section (v2): add / switch / remove among several workspaces.
     wsListT:'My workspaces', wsListH:'The root directory Parable reads and writes. Add several folders and switch between them at any time.',
@@ -12252,32 +12264,70 @@ function goalStatusLabel(s) {
     : (z ? '进行中' : 'active');
 }
 
+/* /goal 建会话/提交期间的防抖令牌：连点两次回车不会建出两个空会话。 */
+let GOAL_BUSY = false;
+
 async function runGoal(arg) {
-  const z = S.lang === 'zh';
-  if (!conv || !conv.id) { toast(z ? '先发一条消息建立会话' : 'Start a chat first'); return; }
+  const hasConv = !!(conv && conv.id);
+  // 无会话时：无参只给用法帮助；pause/resume/clear 也没有可操作的目标，
+  // 两种情况都不创建空会话。
+  if (!hasConv) {
+    if (!arg) { toast(t('goalUsage')); refreshGoalBadge(); return; }
+    if (['pause', 'resume', 'clear'].includes(arg.toLowerCase())) {
+      toast(t('goalNoneSet')); return;
+    }
+  }
+  if (GOAL_BUSY) return;
+  // 无会话时同步占坑：把建会话的 guard 放在任何 await 之前，
+  // 否则并发的两次调用会一起穿透到下面各自建出一个会话。
+  if (!hasConv) GOAL_BUSY = true;
+  let sid = hasConv ? conv.id : null;
   try {
+    if (!hasConv) {
+      // 与首条消息同一道工作区门禁：没选工作区、也没说「不在项目中」先拦下，
+      // 不绕过 wsGate/wsNone。
+      if (!(await wsGate())) { toast(t('wsGate')); return; }
+      const title = arg.slice(0, 28) || t('goalNewTitle');
+      // 复用既有 POST /session/new 落盘会话，不另造一套存储。
+      const res = await api('/session/new', {
+        method: 'POST',
+        body: { title, workspace: WS.workspace || '' }
+      });
+      const meta = res && res.session;
+      if (!meta || !meta.id) throw new Error(t('goalCreateFailed'));
+      sid = meta.id;
+      // 绑定新会话到当前界面：与首条消息拿到回执后的界面状态保持一致。
+      conv = { id: meta.id, title: meta.title || title, workspace: meta.workspace || WS.workspace || '', pendingText: '' };
+      document.body.classList.add('chat');
+      $('#ttl').textContent = noEmoji(conv.title);
+      apply();
+      addRc({ id: conv.id, t: conv.title, ts: Date.now() });
+      loadSessions(true);
+      refreshGoalBadge();
+    }
     if (!arg) {
-      const r = await api('/sessions/' + conv.id + '/goal');
+      const r = await api('/sessions/' + sid + '/goal');
       if (r.goal) {
         toast('◎ ' + goalStatusLabel(r.goal.status) + ' · ' + r.goal.objective.slice(0, 60) +
           ' · 第 ' + (r.goal.rounds + 1) + '/' + r.goal.max_rounds + ' 轮');
       } else {
-        toast(z ? '当前没有持久目标。用 /goal <目标> 设置' : 'No goal. Use /goal <objective>');
+        toast(t('goalNone'));
       }
       refreshGoalBadge();
       return;
     }
     const action = ['pause', 'resume', 'clear'].includes(arg) ? arg : 'set';
-    await api('/sessions/' + conv.id + '/goal', {
+    await api('/sessions/' + sid + '/goal', {
       method: 'POST',
       body: action === 'set' ? { action: 'set', objective: arg } : { action }
     });
-    toast(action === 'clear' ? (z ? '目标已清除' : 'Goal cleared')
-      : action === 'pause' ? (z ? '目标已暂停' : 'Goal paused')
-      : action === 'resume' ? (z ? '目标已恢复' : 'Goal resumed')
-      : (z ? '目标已设置，完成前会自动续跑' : 'Goal set — it will keep working on it'));
+    toast(action === 'clear' ? t('goalCleared')
+      : action === 'pause' ? t('goalPaused')
+      : action === 'resume' ? t('goalResumed')
+      : t('goalSet'));
     refreshGoalBadge();
   } catch (e) { toast(e.message); }
+  finally { GOAL_BUSY = false; }
 }
 
 /** 刷新输入框上方的持久目标徽标。 */
