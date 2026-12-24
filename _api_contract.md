@@ -1197,6 +1197,152 @@ answers, the request stays pending — which is exactly why the UI checks
 the native dialog is usable. `false` for a browser talking to the server
 directly — the UI must then fall back to the in-app directory browser.
 
+### 3.16 Skill communities — ClawHub / SkillHub (`/api/skills/hub/*`)
+
+Browsing, search, detail, install, uninstall and update for the two
+third-party skill communities. All six endpoints share the same auth /
+Host / Origin guards as the rest of the API (token header or `?token=`),
+and proxy the upstream calls server-side — the client never talks to the
+community directly.
+
+Community skills are installed into the **user** skills root only
+(`~/.parable/skills/<id>`, overridable via `PARABLE_HOME`); they are never
+written into a project directory. A sidecar metadata file
+`<skills-root>/.hub/<id>.json` records source, slug, version and install
+time.
+
+**Community id format** (`<id>` below): `clawhub-<slug>` or `skillhub-<slug>`.
+The slug is restricted to `[a-z0-9._-]`, must start with an alphanumeric,
+and must not contain `..`; anything else returns `400`.
+
+#### Unified item object
+
+`Item` (both sources normalized to the same shape; optional numeric /
+text fields are omitted when the upstream does not provide them):
+
+```json
+{
+  "id": "clawhub-self-improving-agent",
+  "source": "clawhub",
+  "slug": "self-improving-agent",
+  "name": "Self-Improving Agent",
+  "description": "One-line summary, whitespace-collapsed",
+  "author": "pskoett",
+  "version": "4.0.5",
+  "downloads": 12345,
+  "installs": 120,
+  "stars": 12,
+  "updatedAt": 1792672635457,
+  "url": "https://clawhub.ai/pskoett/skills/self-improving-agent"
+}
+```
+
+`iconUrl` may appear on SkillHub items; `installed: true|false` is added
+by the search/browse endpoint.
+
+#### `GET /api/skills/hub/search`
+
+Browse or search both communities.
+
+Query:
+
+| Param | Required | Notes |
+|---|---|---|
+| `source` | optional | `clawhub` or `skillhub`; omitted → both sources |
+| `q` | optional | free-text keyword; omitted → trending/latest list |
+
+Response:
+
+```json
+{
+  "items": [ /* Item[], each with `installed` */ ],
+  "sources": { "clawhub": "ok", "skillhub": "failed" },
+  "nextCursors": { "clawhub": "<opaque cursor>" }
+}
+```
+
+One source failing only marks that entry `"failed"`; the other source's
+items still return. `500` only when **every** requested source is
+unreachable.
+
+#### `GET /api/skills/hub/detail?id=<id>`
+
+Full metadata plus the SKILL.md body.
+
+Response:
+
+```json
+{ "item": { /* Item */ }, "detail": "SKILL.md body, frontmatter stripped" }
+```
+
+`detail` is omitted when the upstream exposes no readable body. `404`
+when the slug does not exist upstream; `400` on an invalid id.
+
+#### `GET /api/skills/hub/installed?check=1`
+
+Skills already installed from a community, read from the local skills
+root.
+
+- `check=1` (optional): reach each community to compare the latest
+  version; `updatable` is `true` when the local version differs from the
+  latest, `false` when it matches, `null` when the check could not run.
+
+Response:
+
+```json
+{
+  "installed": [
+    { "id": "clawhub-self-improving-agent", "source": "clawhub",
+      "name": "Self-Improving Agent", "version": "4.0.5", "updatable": false }
+  ]
+}
+```
+
+#### `POST /api/skills/hub/install`
+
+Install a community skill.
+
+Body:
+
+```json
+{ "id": "clawhub-self-improving-agent", "overwrite": false }
+```
+
+`overwrite` defaults to `false`; a target directory that already exists
+is rejected with `400` unless `overwrite: true` (the update flow sets it).
+Files are downloaded one-by-one from the upstream manifest, verified by
+SHA256 when declared, staged in a temp directory and atomically renamed
+into place.
+
+Response: `{ "ok": true, "skill": { /* Item */ } }`.
+
+Errors: `400` invalid id / already installed / manifest violates the
+size or file-count limits; `404` manifest has no file list or no
+`SKILL.md`; `500` upstream unreachable.
+
+#### `POST /api/skills/hub/update`
+
+Force-reinstall the latest version of an installed skill (equivalent to
+install with `overwrite: true`).
+
+Body: `{ "id": "<id>" }` → same response shape as install.
+
+#### `POST /api/skills/hub/uninstall`
+
+Remove the skill directory and its sidecar.
+
+Body: `{ "id": "<id>" }` → `{ "ok": true, "removed": true }`.
+
+#### Server-side safety limits
+
+- Host allowlist: exact `clawhub.ai`, `www.clawhub.ai`, `api.skillhub.cn`,
+  `skillhub.cn`, plus suffixes `.clawhub.ai` and `.myqcloud.com` (SkillHub
+  COS CDN). Redirect targets are re-validated against the same allowlist.
+- Per-file 2 MiB, whole skill 20 MiB, at most 200 files; 15 s request
+  timeout; transient 429 / 5xx / transport errors retried twice.
+- Manifest paths are rejected for absolute paths, Windows drive letters,
+  `..` traversal, or NUL bytes.
+
 ---
 
 ## 4. `GET /api/events` — the SSE stream
