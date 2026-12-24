@@ -115,8 +115,8 @@ pub(crate) struct ForkSessionReq {
     /// 越界由 store 侧夹到源会话长度。
     #[serde(default)]
     at: Option<usize>,
-    /// 覆盖 fork 目标工作区；缺省 / 空白 ⇒ 用当前配置工作区（store 内部还会
-    /// 把空串回退到源会话工作区，双保险）。
+    /// 覆盖 fork 目标工作区；缺省 / 空白 ⇒ 沿用源会话的工作区
+    /// （由 store 侧空串回退实现，分支留在源项目下）。
     #[serde(default)]
     workspace: Option<String>,
 }
@@ -126,6 +126,18 @@ fn fork_workspace_override(raw: &Option<String>) -> Option<&str> {
     match raw {
         Some(s) if !s.trim().is_empty() => Some(s.trim()),
         _ => None,
+    }
+}
+
+/// 解析 fork 目标工作区：显式非空 override → 规范化后的覆盖值；
+/// 缺省 / 空白 → 空串，交给 store 回退到源会话的工作区（分支留在源项目下）。
+fn fork_target_workspace(
+    raw: &Option<String>,
+    fallback_ws: &str,
+) -> String {
+    match fork_workspace_override(raw) {
+        Some(v) => resolve_requested_workspace(v, fallback_ws),
+        None => String::new(),
     }
 }
 
@@ -140,10 +152,8 @@ pub(crate) async fn fork_session(
     Json(r): Json<ForkSessionReq>,
 ) -> Response {
     let fallback_ws = state.config.read().await.workspace.clone();
-    let ws = match fork_workspace_override(&r.workspace) {
-        Some(raw) => resolve_requested_workspace(raw, &fallback_ws),
-        None => fallback_ws,
-    };
+    // 不指定工作区时传空串：store 会沿用源会话的工作区，分支留在源项目下。
+    let ws = fork_target_workspace(&r.workspace, &fallback_ws);
     let title = fork_title(&r.title);
     let (s, forked_at) = match state.store.fork(&r.session_id, &ws, &title, r.at).await {
         Some(v) => v,
@@ -408,8 +418,20 @@ mod compact_ui_tests {
 
 #[cfg(test)]
 mod fork_req_tests {
-    use super::{fork_title, fork_workspace_override, ForkSessionReq};
+    use super::{fork_target_workspace, fork_title, fork_workspace_override, ForkSessionReq};
     use serde_json::json;
+
+    #[test]
+    fn fork_target_workspace_defaults_to_empty_for_store_inherit() {
+        // 缺省 / 空白 override ⇒ 空串交给 store，由 store 沿用源会话工作区。
+        assert_eq!(fork_target_workspace(&None, "C:\\cfg"), "");
+        assert_eq!(fork_target_workspace(&Some("  ".into()), "C:\\cfg"), "");
+        // 显式 override 仍走 resolve（不存在的路径回退到 fallback 配置工作区）。
+        assert_eq!(
+            fork_target_workspace(&Some("C:\\definitely-missing-dir-xyz".into()), "CFG"),
+            "CFG"
+        );
+    }
 
     #[test]
     fn legacy_payload_parses_with_new_fields_defaulting_to_none() {
