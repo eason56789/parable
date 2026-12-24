@@ -8,6 +8,17 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'">
 <title>Parable</title>
 <style>
+/* 数字专用无衬线回退字体：unicode-range 只覆盖 0-9 与全角数字（０-９），
+   不提供字母/标点/汉字字形，因此挂在 --serif 栈最前后，衬线正文里的中文、英文、
+   标点仍走原衬线字体，只有数字会回退到本机无衬线（避免 Windows 上落到 Georgia
+   等衬线数字而出现扭曲观感）。src 仅走 local() 系统字体，不受 font-src CSP 限制。 */
+@font-face{
+  font-family:"Parable Sans Digits";
+  src:local("Inter"),local("Inter Variable"),local("Segoe UI Variable Display"),local("Segoe UI"),local("Helvetica Neue"),local("Arial"),local("Noto Sans"),local("Roboto"),local("DejaVu Sans");
+  unicode-range:U+0030-0039,U+FF10-FF19;
+  font-weight:100 900;
+  font-style:normal;
+}
 :root{--bg:#faf9f5;--side:#f5f4ed;--fg:#141413;--fg2:#5f5e58;--line:rgba(31,30,29,.14);--input:#fff;--bubble:#f0eee6;--hov:rgba(31,30,29,.06);--accent:#d97757;
 /* 语义色：焦点环 / 主操作实心底 / 危险文字 / 增删计数，深浅主题各一份维护 */
 --accent-focus:#c26644;--accent-strong:#b84a30;--danger-text:#c0392b;--diff-add:#15803d;--diff-del:#b91c1c;
@@ -24,7 +35,7 @@
 /* 4px 基准间距网格 */
 --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
 /* 字号阶梯（px）：caption / secondary / body / section / chat / page / stat / title */
---fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+--fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Parable Sans Digits","Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}}
 :root[data-theme="dark"]{--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}
 *{box-sizing:border-box}
@@ -247,6 +258,8 @@ body.chat #main::after{opacity:1}
 .uatt{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;justify-content:flex-end}
 .uatt .att{background:var(--input);border:.5px solid var(--line)}
 .a{margin:14px 0 18px;font-family:var(--chat);font-size:var(--fs);line-height:var(--lh,1.5)}
+/* 助手正文长不可断 token / 长 URL 在窄屏必须断行，不能把整条 .ab/.a 顶出横向滚动 */
+.ab{overflow-wrap:anywhere}
 /* 密度：只动消息之间的留白，不动字号——ZCode 的 compact 也是这样。 */
 .dens-compact .a{margin:8px 0 17px}
 .dens-airy .a{margin:20px 0 34px}
@@ -448,9 +461,11 @@ body.chat #main::after{opacity:1}
 .pickm .mi.on>div>div{color:var(--fg)}
 .cnote .sp{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--fg2);border-top-color:transparent;animation:skspin .8s linear infinite;flex:none}
 #spbody .box{max-width:none;margin:0}
-#spbody .spsc .box{width:calc(100% - 40px);max-width:var(--w);margin:0 auto 4px;
-  flex:none;padding:14px 12px 10px 14px;border-radius:20px}
-#spbody .spsc .box textarea{height:24px;max-height:110px;font:16px/1.5 var(--sans)}
+/* 辅助对话输入框：与主对话 .box 同一套规则（max-width var(--w)、居中、20px 中缝、
+   20px 圆角、内距、focus-within 行为由主对话 .box 提供）；这里只做容器宽度兜底，
+   不再覆盖字号/行高/圆角/内距等排版属性。 */
+#spbody .spsc .box{width:100%;max-width:var(--w);margin:0 auto;flex:none}
+#spbody .spsc .box textarea{height:24px;max-height:200px;font:16px/1.5 var(--sans)}
 /* /goal 持久目标徽标（输入框上方） */
 #goalbar{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:5px 10px;border:.5px solid var(--line);border-radius:9px;background:var(--side);font:12px var(--sans);color:var(--fg2);overflow:hidden;white-space:nowrap}
 #goalbar.on{display:flex}
@@ -492,18 +507,8 @@ body.chat #main::after{opacity:1}
 .qeditact button:hover{background:var(--hov);color:var(--fg)}
 .steerline{margin:8px 0;padding:6px 9px;border-left:2px solid var(--warn);border-radius:0 7px 7px 0;background:color-mix(in srgb,var(--warn) 7%,transparent);color:var(--fg2);font:12px var(--sans);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 @keyframes spin{to{transform:rotate(360deg)}}
-/* 生成中计时条（替代原 Claude 风格小球）：回答下方一行「工作中 x 秒」 */
-.wk{display:flex;align-items:center;gap:7px;font:12px var(--sans);color:var(--fg2);margin-top:2px;
-    opacity:0;transform:translateY(3px);
-    transition:opacity calc(.4s * var(--animd)),transform calc(.4s * var(--animd))}
-.wk.on{opacity:1;transform:none}
-.wk .wd{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none;
-    animation:wdp calc(1.6s * var(--animd)) ease-in-out infinite}
-@keyframes wdp{0%,100%{opacity:.35;transform:scale(.75)}50%{opacity:1;transform:scale(1)}}
-.wk.done{opacity:1;transform:none}
-/* 收尾后计时条会被移进「已工作」折叠条，这里必须整行撤掉，不能只设透明 */
-.wk:not(.on):not(.done){display:none}
-.wk.done .wd{animation:none;opacity:.55;transform:none}
+/* 旧式底部计时条 .wk 已移除：生成中/收尾状态统一走顶部 .wktop（ZCode 式开合头），
+   与主对话同一条代码路径，不再维护两套计时行样式。 */
 /* ---- 顶部状态行（ZCode 式）：运行中「工作中 x 秒」钉在消息最上方不收起；
    完成后变「已工作 x 秒」开合头，点击折叠过程、只留最后一条消息 ---- */
 /* 下边距 10px 与 .th / .tgrp 的节奏一致：思考块自带 4px 上下内边距，
@@ -760,6 +765,40 @@ body.chat .chips{max-height:0;opacity:0;margin-top:0}
 /* 免责声明：进入对话后浮现（orig 设计稿同款） */
 .disc{text-align:center;color:var(--fg2);font-size:12px;max-height:0;opacity:0;overflow:hidden;transition:max-height calc(.7s * var(--animd)),opacity calc(.7s * var(--animd)),margin calc(.7s * var(--animd))}
 body.chat .disc{max-height:30px;opacity:1;margin-top:8px}
+
+/* —— 输入框上方：项目切换 chip + 次要 Git 徽标（对标 MeowCode） —— */
+.projbar,#projbar{display:flex;align-items:center;gap:8px;max-width:var(--w);margin:0 auto 8px;min-width:0}
+.projbar[hidden],#projbar[hidden]{display:none}
+.pb-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:28px;padding:0 10px;border:.5px solid var(--line);background:var(--input);border-radius:10px;color:var(--fg);font:500 12px/1 var(--sans);cursor:pointer;transition:background-color calc(.2s * var(--animd)),border-color calc(.2s * var(--animd)),color calc(.2s * var(--animd));min-width:0}
+.pb-chip:hover{background:var(--hov)}
+.pb-chip .pb-ic{width:14px;height:14px;flex:none;color:var(--fg2)}
+.pb-chip .pb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pb-chip .pb-chev{width:12px;height:12px;flex:none;color:var(--fg2)}
+.pb-chip.none{color:var(--fg2)}
+.pb-git{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid transparent;background:var(--hov);border-radius:8px;color:var(--fg2);font:500 11.5px/1 var(--sans);cursor:pointer;white-space:nowrap;flex:none}
+.pb-git[hidden]{display:none}
+.pb-git:hover{color:var(--fg);border-color:var(--line)}
+.pb-git svg{width:13px;height:13px;flex:none}
+.pb-git b{font-weight:600;font-variant-numeric:tabular-nums}
+.pb-git .pb-dirty{color:var(--accent);font-variant-numeric:tabular-nums}
+#pb-pop{position:fixed;z-index:70;min-width:220px}
+.pb-search{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--fg2)}
+.pb-search svg{width:14px;height:14px;flex:none}
+.pb-search input{flex:1;min-width:0;background:none;border:none;outline:none;color:var(--fg);font:12.5px var(--sans)}
+.pb-search input::placeholder{color:var(--fg2);opacity:.7}
+.pb-list{display:flex;flex-direction:column;max-height:240px;overflow-y:auto;padding:2px}
+.pb-row{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:none;background:none;border-radius:9px;color:var(--fg);font:12.5px var(--sans);cursor:pointer;text-align:left;min-width:0}
+.pb-row:hover{background:var(--hov)}
+.pb-row .pb-ic{width:15px;height:15px;flex:none;color:var(--fg2)}
+.pb-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
+.pb-row-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-row-path{font-size:11px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-check{width:15px;height:15px;flex:none;color:var(--accent)}
+.pb-empty{padding:14px 10px;text-align:center;color:var(--fg2);font-size:12px}
+.pb-foot{border-top:.5px solid var(--line);margin-top:4px;padding:4px 2px}
+.pb-foot button{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:none;background:none;border-radius:9px;color:var(--fg);font:12.5px var(--sans);cursor:pointer;text-align:left}
+.pb-foot button:hover{background:var(--hov)}
+.pb-foot svg{width:14px;height:14px;color:var(--fg2);flex:none}
 
 /* —— 底部状态栏 —— */
 #sbar{display:flex;justify-content:center;gap:8px;margin-top:0;opacity:0;transform:translateY(8px);pointer-events:none;transition:margin calc(.5s * var(--animd)),opacity calc(.4s * var(--animd)),transform calc(.4s * var(--animd))}
@@ -2167,25 +2206,22 @@ body.desktop #iv-close{top:calc(46px + 12px)}
    覆盖字号或间距，两边就会再次走偏。
    内边距与主对话 #chat 的左右 20px 对齐，输入框 .box 也是 calc(100% - 40px)，
    三者同一条中缝。 */
-.spsc{padding:0;display:flex;flex-direction:column;height:100%}
-.spsc .msgs{flex:1;min-height:0;overflow:auto;padding:20px 20px 4px;display:flex;flex-direction:column}
+.spsc{padding:0 20px;display:flex;flex-direction:column;height:100%}
+/* 消息列与主对话 #chat > .col 同一套：max-width var(--w)、居中、自身 padding 0；
+   左右 20px 中缝由 .spsc 容器提供（对齐 #chat 的左右内距）。
+   用户气泡的 max-width 仍归主对话 .ub 管（85%），这里不能改成 100%，
+   否则长消息会从「收缩气泡」变成整条横杠。 */
+.spsc .msgs{flex:1;min-height:0;overflow:auto;width:100%;max-width:var(--w);margin:0 auto;
+  padding:0;display:flex;flex-direction:column}
 .spsc .msgs>.msg{flex:none;min-width:0;max-width:100%}
 .spsc .msgs>.msg.err{color:var(--uch4);font:13px/1.6 var(--sans);white-space:pre-wrap;word-break:break-word}
-/* 窄栏兜底：正文不许溢出；用户气泡的 max-width 仍归主对话的 .ub 管（85%），
-   这里不能改成 100%，否则长消息会从「收缩气泡」变成整条横杠。 */
 .spsc .msgs .ab{max-width:100%;overflow-wrap:anywhere}
-/* 工具卡区：间距跟主对话的 .tgrp 一致，空的时候整个收掉 */
-.spsc .stools{margin:.55em 0}
-.spsc .stools:empty{display:none}
-.spcbar{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;padding:8px 10px 10px}
-.spcbar .sbtn{padding:4px 9px;font-size:11.5px}
-.spsc .in{border-top:.5px solid var(--line);padding:9px 10px;display:flex;gap:8px;align-items:flex-end}
-.spsc .in textarea{flex:1;min-width:0;resize:none;max-height:110px;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);font:13px var(--sans);outline:0}
-.spsc .in textarea:focus{border-color:var(--fg2)}
-.spsc .pm{padding:8px 12px;margin:0 12px 8px;border:.5px solid var(--line);border-radius:9px;background:var(--hov);font-size:12px}
-.spsc .pm .cmd{font:12px var(--mono);word-break:break-all;margin-bottom:6px}
-.spsc .pm button{border:1px solid var(--line);background:var(--input);color:var(--fg);border-radius:7px;padding:4px 10px;font:12px var(--sans);cursor:pointer;margin-right:6px}
-.spsc .pm button:hover{background:var(--fg);color:var(--bg)}
+/* 空态：复用主对话 .gr / .chips 构图，侧栏宽度下 chips 换行、不横向溢出 */
+.spc-empty{flex:none;width:100%;max-width:var(--w);margin:0 auto;padding:18px 0 0}
+.spc-empty .gr{font-size:26px;margin-bottom:16px}
+.spc-empty .chips{margin-top:0}
+/* 统计栏：复用主对话 #sbar / .sbtn 规则，仅保留上下留白 */
+.spcbar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:8px 0 10px}
 /* 后台智能体对话（侧栏只读视图） */
 .spag{display:flex;flex-direction:column;height:100%;min-height:0}
 .spagh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:11px 14px;border-bottom:.5px solid var(--line);background:var(--side)}
@@ -2451,7 +2487,31 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .skq2{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:7px 13px;width:min(260px,100%);color:var(--fg2)}
 .skq2 svg{width:15px;height:15px;flex:none}
 .skq2 input{border:0;background:none;outline:0;color:var(--fg);font:13px var(--sans);width:100%}
+/* ---- 技能社区页（ClawHub / SkillHub） ---- */
+.hb-top{display:flex;align-items:center;gap:14px;margin:8px 0 22px;flex-wrap:wrap}
+.hb-top .seg{flex:none}
+.hb-list{display:flex;flex-direction:column;gap:12px}
+.hb-card{display:flex;gap:14px;padding:16px 18px;border:.5px solid var(--line);border-radius:14px;background:var(--hov)}
+.hb-card .sktile.n{margin-top:2px}
+.hb-main{flex:1;min-width:0}
+.hb-row1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hb-row1 b{font-weight:500;font-size:13.5px}
+.hb-meta{display:flex;align-items:center;gap:8px;color:var(--fg2);font-size:12px;flex-wrap:wrap;margin-top:3px}
+.hb-meta .fl{flex:1}
+.hb-desc{margin-top:6px;color:var(--fg2);font-size:12.5px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hb-card.open .hb-desc{-webkit-line-clamp:unset}
+.hb-acts{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.hb-badge{flex:none;padding:1px 8px;border-radius:99px;font-size:11px;border:.5px solid var(--line);color:var(--fg2)}
+.hb-badge.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);border-color:transparent}
+.hb-badge.new{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn);border-color:transparent}
+.hb-state{padding:30px;text-align:center;color:var(--fg2)}
+.hb-detail{margin-top:10px;padding:12px 14px;border:.5px solid var(--line);border-radius:10px;background:var(--bg);font:12px/1.7 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto}
+.btn.pri{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn[disabled]{opacity:.55;pointer-events:none}
 @media(max-width:760px){
+  .hb-card{flex-direction:column;gap:10px}
+  .hb-acts{justify-content:flex-start}
+}
   .memrow{grid-template-columns:1fr;gap:8px}
   .sktb{gap:10px}
   .skq,.skq2{margin-left:0;width:100%}
@@ -2642,7 +2702,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .ug-sum{display:flex;border:.5px solid var(--line);border-radius:14px;overflow:hidden}
 .ug-sum>div{flex:1;min-width:0;padding:16px 10px;text-align:center;border-left:.5px solid var(--line)}
 .ug-sum>div:first-child{border-left:0}
-.ug-sum b{display:block;font:600 21px var(--serif);white-space:nowrap}
+.ug-sum b{display:block;font:600 21px var(--sans);white-space:nowrap;font-variant-numeric:tabular-nums}
 .ug-sum span{display:block;margin-top:3px;color:var(--fg2);font-size:11.5px}
 .card{border:.5px solid var(--line);border-radius:14px;padding:16px 18px 18px;position:relative;background:var(--bg)}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
@@ -2907,6 +2967,32 @@ body.r2-env-open #r2-env{width:300px;opacity:1;border-left:1px solid var(--line)
 .r2-title{font:600 var(--fs-secondary) var(--sans);letter-spacing:.04em;text-transform:uppercase;color:var(--fg2)}
 .r2-meta{font:var(--fs-caption) var(--sans);color:var(--fg2)}
 
+/* —— 计划审阅侧栏 —— */
+#planpanel{position:relative;flex:none;min-height:0;overflow:hidden;background:color-mix(in srgb,var(--bg) 94%,var(--fg));display:flex;flex-direction:column;
+  width:0;opacity:0;border:0;border-left:1px solid var(--line);transition:width calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.3s * var(--animd))}
+body.plan-open #planpanel{width:var(--r2w,300px);opacity:1}
+.plan-head{flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px 8px}
+.plan-head .r2-title{flex:1;min-width:0}
+.plan-badge{font:11px var(--sans);padding:2px 10px;border-radius:99px;white-space:nowrap}
+.plan-badge.pending{background:color-mix(in srgb,var(--warn,#f0a020) 16%,transparent);color:var(--warn,#f0a020)}
+.plan-badge.approved{background:color-mix(in srgb,var(--ok,#3fb96a) 16%,transparent);color:var(--ok,#3fb96a)}
+.plan-badge.changes_requested{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.plan-versions{flex:none;display:flex;gap:4px;flex-wrap:wrap;padding:0 12px 8px}
+.plan-ver{border:1px solid var(--line);background:none;color:var(--fg2);font:11px var(--sans);border-radius:8px;padding:3px 9px;cursor:pointer}
+.plan-ver.on{background:var(--hov);color:var(--fg);border-color:color-mix(in srgb,var(--accent) 38%,transparent)}
+.plan-body{flex:1;min-height:0;overflow:auto;padding:4px 12px 10px;font:var(--fs-body) var(--sans)}
+.plan-empty{color:var(--fg2);font:var(--fs-caption) var(--sans);padding:8px 2px}
+.plan-feedback{flex:none;margin:0 12px 8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--hov) 40%,transparent)}
+.plan-feedback-label{font:600 11px var(--sans);color:var(--accent);margin-bottom:4px}
+.plan-feedback-text{font:12.5px/1.5 var(--sans);color:var(--fg2);white-space:pre-wrap}
+.plan-actions{flex:none;padding:8px 12px 12px;border-top:.5px solid var(--line)}
+.plan-feedback-in{width:100%;box-sizing:border-box;resize:vertical;background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--fg);font:12.5px var(--sans);padding:8px 10px;margin-bottom:8px}
+.plan-act-row{display:flex;gap:8px;flex-wrap:wrap}
+.pb{border:1px solid var(--line);background:var(--hov);color:var(--fg);font:12px var(--sans);border-radius:10px;padding:7px 12px;cursor:pointer}
+.pb.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.pb.ghost{background:none;color:var(--fg2)}
+.pb:hover{opacity:.88}
+
 /* —— 左：工作区文件树 + 预览 —— */
 .r2-ws-head{flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px 8px}
 .r2-ws-head .r2-root{flex:1;min-width:0;font:11px var(--mono);color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -3129,6 +3215,7 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
 
   /* ---- 输入区：贴底 + 安全区，控件给足指头面积 ---- */
   #comp{padding:0 10px calc(8px + env(safe-area-inset-bottom,0px))}
+  .spsc{padding:0 10px}
   .box{border-radius:18px;padding:12px 10px 8px 12px}
   .tools{margin-top:6px;gap:2px}
   .ms{padding:6px 6px}
@@ -3148,6 +3235,9 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
   #spbody .box .tools .ms>span{max-width:none}
   .disc{font-size:10.5px;max-height:20px}
   body.chat .disc{margin-top:6px;max-height:20px}
+  /* 项目切换 chip：窄屏收窄间距（主对话与侧聊同一份 .projbar 规则） */
+  .projbar,#projbar{margin-bottom:6px;gap:6px}
+  .pb-chip{height:26px;padding:0 8px}
 
   /* ---- 设置页：标签与控件竖排，分段控件铺满一行 ---- */
   .sr{grid-template-columns:1fr;gap:8px;align-items:start;padding:13px 0}
@@ -3354,6 +3444,7 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
     <button class="ib" id="spbtn" data-ic="panel" title="侧边栏"></button>
     <button class="ib" id="r2-ws-btn" data-ic="folder" title="工作区面板" aria-expanded="false" aria-controls="r2-ws"></button>
     <button class="ib" id="r2-env-btn" data-ic="monitor" title="Environment 面板" aria-expanded="false" aria-controls="r2-env"></button>
+    <button class="ib" id="plan-btn" data-ic="plan" title="计划审阅面板" aria-expanded="false" aria-controls="planpanel" hidden></button>
   </header>
   <div id="body">
     <div id="scr"></div>
@@ -3402,6 +3493,28 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
       </div>
       <div id="r2-ws-drag" role="separator" aria-orientation="vertical" aria-label="调整工作区面板宽度" tabindex="0" title="拖动调整宽度 · 双击复位 · ←/→ 微调"></div>
     </aside>
+    <aside id="planpanel" aria-label="计划审阅面板" hidden>
+      <div class="plan-head">
+        <span class="r2-title" data-i="plan_title">计划审阅</span>
+        <span id="plan-badge" class="plan-badge" hidden></span>
+        <button class="ib" id="plan-x" data-ic="x" title="关闭" aria-label="关闭"></button>
+      </div>
+      <div class="plan-versions" id="plan-versions" hidden></div>
+      <div class="plan-body ab" id="plan-body"></div>
+      <div class="plan-feedback" id="plan-feedback" hidden>
+        <div class="plan-feedback-label" data-i="plan_changes">要求修改</div>
+        <div class="plan-feedback-text" id="plan-feedback-text"></div>
+      </div>
+      <div class="plan-actions" id="plan-actions">
+        <textarea id="plan-feedback-in" class="plan-feedback-in" rows="2" hidden></textarea>
+        <div class="plan-act-row">
+          <button class="pb primary" id="plan-approve" data-i="plan_approve">批准并执行</button>
+          <button class="pb" id="plan-changes-btn" data-i="plan_changes_btn">要求修改</button>
+          <button class="pb primary" id="plan-changes-send" data-i="plan_submit_changes" hidden>提交修改意见</button>
+          <button class="pb ghost" id="plan-exit" data-i="plan_exit">退出计划模式</button>
+        </div>
+      </div>
+    </aside>
     <main id="main">
     <div id="dock">
       <div class="dbar">
@@ -3427,6 +3540,17 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
         <div id="qdock" hidden>
           <div class="qhd"><span class="qdot"></span><span id="qtitle"></span><span id="qmode" class="qmode"></span><button id="qresume" hidden></button></div>
           <div id="qlist"></div>
+        </div>
+        <div id="projbar" hidden>
+          <button id="pb-chip" type="button" class="pb-chip" aria-haspopup="true" aria-expanded="false">
+            <span class="pb-ic" data-ic="folder"></span><span class="pb-name"></span><span class="pb-chev" data-ic="chev"></span>
+          </button>
+          <button id="pb-git" type="button" class="pb-git" hidden title=""></button>
+        </div>
+        <div id="pb-pop" class="pop" role="menu">
+          <div class="pb-search"><span data-ic="search"></span><input id="pb-q" type="text" autocomplete="off" spellcheck="false" placeholder=""></div>
+          <div id="pb-list" class="pb-list"></div>
+          <div class="pb-foot"><button id="pb-new" type="button"><span data-ic="plus"></span><span></span></button></div>
         </div>
         <div class="box">
           <div id="sl"></div>
@@ -4018,17 +4142,39 @@ const L = {
     sk_er_name:'名称只能包含小写字母、数字和连字符', sk_dup:'已有同名技能',
     sk_er_desc:'请填写描述', sk_created:'已创建', sk_saved:'已保存', sk_deleted:'已删除',
     sk_del_n:'确定删除技能 “{n}”？', sk_enabled:'启用',
+    s_skhub:'技能社区',
+    hub_desc:'从 ClawHub、SkillHub 浏览并一键安装社区技能。',
+    hub_clawhub:'ClawHub', hub_skillhub:'SkillHub',
+    hub_search_ph:'搜索社区技能…',
+    hub_loading:'正在加载社区技能…',
+    hub_empty:'没有匹配的技能',
+    hub_error:'社区暂时不可用，请检查网络后重试',
+    hub_degraded:'部分社区暂时不可用，已展示可访问的结果',
+    hub_install:'安装', hub_uninstall:'卸载', hub_update:'更新', hub_open:'查看源站',
+    hub_installed:'已安装', hub_newer:'有更新',
+    hub_installing:'安装中…', hub_uninstalling:'卸载中…', hub_updating:'更新中…',
+    hub_install_ok:'已安装', hub_uninstall_ok:'已卸载', hub_update_ok:'已更新',
+    hub_busy:'请稍候', hub_ver:'版本', hub_author:'作者', hub_downloads:'下载量',
+    hub_refresh:'刷新',
     rulesT:'权限规则', rulesH:'命中允许规则就放行，命中拒绝规则就拒绝；规则优先于上面的权限模式。',
     wsT:'工作区', wsH:'Parable 读写文件的根目录。开始新对话前必须选定工作区，或明确选择「不在项目中」。',
     wsPick:'选择工作区', wsChange:'更改', wsNone:'不在项目中', wsNoneOn:'已选择：不在项目中工作',
     wsCur:'当前工作区', wsEmpty:'尚未选择工作区（将回退到服务启动目录）',
     wsGate:'开始对话前请先选择工作区，或选择「不在项目中工作」。',
+    goalUsage:'用法：/goal <目标>；/goal pause｜resume｜clear',
+    goalNoneSet:'当前还没有会话或目标，先用 /goal <目标> 设置',
+    goalNewTitle:'新目标', goalCreateFailed:'创建会话失败',
+    goalNone:'当前没有持久目标。用 /goal <目标> 设置',
+    goalCleared:'目标已清除', goalPaused:'目标已暂停', goalResumed:'目标已恢复',
+    goalSet:'目标已设置，完成前会自动续跑',
     wsTitle:'选择工作区', wsRoots:'快捷入口', wsUp:'上级目录', wsChoose:'选择此目录',
     // 工作区栏目（v2）：多工作区的增删切换。
     wsListT:'我的工作区', wsListH:'Parable 读写文件的根目录。可以添加多个目录，随时切换当前使用的那个。',
     wsAdd:'添加工作区', wsAddPick:'用系统对话框选择文件夹', wsAddPickH:'打开系统自带的文件夹选择窗口，可以新建文件夹。',
     wsCur2:'正在使用', wsSetCur:'设为当前', wsRemove:'移除', wsRemoveConfirm:'从列表里移除这个工作区？',
     wsNoneBtn:'不在项目中工作', wsNoneBtnH:'不绑定任何目录，Parable 回退到服务启动目录工作。',
+    pb_nonrepo:'非 Git 仓库', pb_dirty:'{n} 改动', pb_open_git:'打开 Git 管理面板',
+    pb_search:'搜索项目', pb_new:'新建项目', pb_empty:'没有匹配的项目',
     wsEmptyList:'还没有添加工作区。点上面的按钮选一个文件夹开始。',
     wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
     wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
@@ -4214,6 +4360,11 @@ const L = {
     att_uploading:'上传中…', att_fail:'附件上传失败：', att_reveal:'点击打开文件所在位置',
     sysprev_empty:'（空 — 下一轮会话将没有 system 提示词）', sysprev_fail:'预览失败：',
     plan_mode:'计划模式', plan_mode_h:'先制定计划，经确认后再执行', plan_badge:'计划',
+    plan_title:'计划审阅', plan_empty:'暂无计划。开启计划模式后，agent 会先探索环境并提交计划。',
+    plan_pending:'待批准', plan_approved:'已批准', plan_changes:'要求修改', plan_exit:'退出计划模式',
+    plan_approve:'批准并执行', plan_changes_btn:'要求修改', plan_feedback_ph:'写下修改意见（agent 将在计划模式内修订并提交新版本）…',
+    plan_submit_changes:'提交修改意见', plan_version:'版本', plan_submitted:'计划已提交，等待批准',
+    plan_active:'计划模式中', plan_closed:'已退出计划模式',
     r2_ws:'工作区', r2_host:'主机', r2_wsdir:'工作区', r2_ctx:'上下文', r2_mcp:'连接器', r2_mcp0:'0 个服务器', r2_model:'模型',
     r2_nofile:'从左侧选择文件查看', r2_loading:'加载中…',
     r2_env_local:'本机', r2_env_idle:'未开始会话', r2_env_nomodel:'未配置模型', r2_env_off:'服务未连接',
@@ -4467,17 +4618,39 @@ const L = {
     sk_er_name:'Name may only contain lowercase letters, digits and dashes', sk_dup:'A skill with that name already exists',
     sk_er_desc:'Please fill in a description', sk_created:'Created', sk_saved:'Saved', sk_deleted:'Deleted',
     sk_del_n:'Delete skill “{n}”?', sk_enabled:'Enabled',
+    s_skhub:'Skill community',
+    hub_desc:'Browse and install community skills from ClawHub and SkillHub.',
+    hub_clawhub:'ClawHub', hub_skillhub:'SkillHub',
+    hub_search_ph:'Search community skills…',
+    hub_loading:'Loading community skills…',
+    hub_empty:'No matching skills',
+    hub_error:'Community unavailable — check your network and retry',
+    hub_degraded:'Some sources are temporarily unavailable; showing what loaded',
+    hub_install:'Install', hub_uninstall:'Uninstall', hub_update:'Update', hub_open:'Open source',
+    hub_installed:'Installed', hub_newer:'Update available',
+    hub_installing:'Installing…', hub_uninstalling:'Uninstalling…', hub_updating:'Updating…',
+    hub_install_ok:'Installed', hub_uninstall_ok:'Uninstalled', hub_update_ok:'Updated',
+    hub_busy:'Please wait', hub_ver:'Version', hub_author:'Author', hub_downloads:'Downloads',
+    hub_refresh:'Refresh',
     rulesT:'Permission rules', rulesH:'A matching allow rule wins, a matching deny rule wins; rules override the permission mode above.',
     wsT:'Workspace', wsH:'The root directory Parable reads and writes. Pick a workspace or explicitly choose "Not in a project" before starting a chat.',
     wsPick:'Choose workspace', wsChange:'Change', wsNone:'Not in a project', wsNoneOn:'Set: working outside a project',
     wsCur:'Current workspace', wsEmpty:'No workspace selected (falls back to the service start directory)',
     wsGate:'Choose a workspace or select "Not in a project" before starting a chat.',
+    goalUsage:'Usage: /goal <objective>; /goal pause | resume | clear',
+    goalNoneSet:'No session or goal yet. Set one with /goal <objective>',
+    goalNewTitle:'New goal', goalCreateFailed:'Failed to create session',
+    goalNone:'No goal. Use /goal <objective>',
+    goalCleared:'Goal cleared', goalPaused:'Goal paused', goalResumed:'Goal resumed',
+    goalSet:'Goal set — it will keep working on it',
     wsTitle:'Choose workspace', wsRoots:'Shortcuts', wsUp:'Parent folder', wsChoose:'Choose this folder',
     // Workspaces section (v2): add / switch / remove among several workspaces.
     wsListT:'My workspaces', wsListH:'The root directory Parable reads and writes. Add several folders and switch between them at any time.',
     wsAdd:'Add workspace', wsAddPick:'Pick a folder with the system dialog', wsAddPickH:'Opens the system folder picker, where you can also create new folders.',
     wsCur2:'In use', wsSetCur:'Use this one', wsRemove:'Remove', wsRemoveConfirm:'Remove this workspace from the list?',
     wsNoneBtn:'Work outside a project', wsNoneBtnH:'Bind no directory; Parable falls back to the service start directory.',
+    pb_nonrepo:'Not a Git repo', pb_dirty:'{n} changes', pb_open_git:'Open Git panel',
+    pb_search:'Search projects', pb_new:'New project', pb_empty:'No matching projects',
     wsEmptyList:'No workspaces yet. Pick a folder with the button above.',
     wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
     wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
@@ -4666,6 +4839,11 @@ const L = {
     att_uploading:'Uploading…', att_fail:'Attachment upload failed: ', att_reveal:'Open file location',
     sysprev_empty:'(empty — the next turn will have no system prompt)', sysprev_fail:'Preview failed: ',
     plan_mode:'Plan mode', plan_mode_h:'Draft a plan first and wait for approval before running', plan_badge:'Plan',
+    plan_title:'Plan review', plan_empty:'No plan yet. In plan mode the agent explores first and submits a plan.',
+    plan_pending:'Pending approval', plan_approved:'Approved', plan_changes:'Changes requested', plan_exit:'Exit plan mode',
+    plan_approve:'Approve & run', plan_changes_btn:'Request changes', plan_feedback_ph:'Type feedback (the agent revises and resubmits in plan mode)…',
+    plan_submit_changes:'Submit feedback', plan_version:'Version', plan_submitted:'Plan submitted, awaiting approval',
+    plan_active:'In plan mode', plan_closed:'Plan mode exited',
     r2_ws:'Workspace', r2_host:'Host', r2_wsdir:'Workspace', r2_ctx:'Context', r2_mcp:'Connectors', r2_mcp0:'0 servers', r2_model:'Model',
     r2_nofile:'Select a file from the left to preview', r2_loading:'Loading…',
     r2_env_local:'This machine', r2_env_idle:'No active session', r2_env_nomodel:'No model configured', r2_env_off:'Service offline',
@@ -5073,6 +5251,11 @@ function apply(pushToServer) {
   const cj = t('chips').map((c, i) => '<button data-p="' + i + '">' + c + '</button>').join('');
   if (apply.cj !== cj) { apply.cj = cj; $('#chips').innerHTML = cj; }
   if (!gAnim) $('#gt').textContent = greet();
+  // 辅助对话打开时跟随刷新占位 / 建议 chips / 胶囊 / 项目条（语言、主题切换同步）。
+  try {
+    const spTab = SP.tabs.find(x => x.kind === 'sidechat' && x.id === SP.active);
+    if (spTab) { const host = $('#spbody'); if (host) { spSideChrome(host, spTab); spSideSync(host, spTab); } }
+  } catch (e) {}
 
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -11120,6 +11303,8 @@ function dispatch(ev) {
     // 本轮已结束：任何还没停的数字盘立即定格，不能「已工作 N 秒」了还在跳。
     settleAllRolls();
     INFLIGHT[ev.sessionId] = false;
+    // 轮次结束后文件落盘：节流刷新上方项目/Git 信息条。
+    pbRefresh();
     delete INFLIGHT_TURN[ev.sessionId];
     // 记下「这一轮在哪个会话跑完、跑了多久」。当前会话走下面的正常收尾
     // 路径（stopSpin 定格计时条并隐藏时间戳）；别的会话没有可定格的气泡，
@@ -11485,6 +11670,16 @@ function dispatch(ev) {
       // 目标状态变化（judge 判定、续跑、暂停）时刷新输入框上方的徽标
       refreshGoalBadge();
       break;
+
+    case 'plan.update': {
+      // 计划草稿/版本/状态变化：刷新侧栏；有待批准的新计划时自动打开面板。
+      if (ev.plan) PLAN = ev.plan;
+      PLAN_VER = null;
+      renderPlan();
+      const cur = planCurrent();
+      if (cur && cur.status === 'pending' && !PLAN_OPEN) openPlan();
+      break;
+    }
 
     case 'team.task':
     case 'team.mode':
@@ -12252,32 +12447,70 @@ function goalStatusLabel(s) {
     : (z ? '进行中' : 'active');
 }
 
+/* /goal 建会话/提交期间的防抖令牌：连点两次回车不会建出两个空会话。 */
+let GOAL_BUSY = false;
+
 async function runGoal(arg) {
-  const z = S.lang === 'zh';
-  if (!conv || !conv.id) { toast(z ? '先发一条消息建立会话' : 'Start a chat first'); return; }
+  const hasConv = !!(conv && conv.id);
+  // 无会话时：无参只给用法帮助；pause/resume/clear 也没有可操作的目标，
+  // 两种情况都不创建空会话。
+  if (!hasConv) {
+    if (!arg) { toast(t('goalUsage')); refreshGoalBadge(); return; }
+    if (['pause', 'resume', 'clear'].includes(arg.toLowerCase())) {
+      toast(t('goalNoneSet')); return;
+    }
+  }
+  if (GOAL_BUSY) return;
+  // 无会话时同步占坑：把建会话的 guard 放在任何 await 之前，
+  // 否则并发的两次调用会一起穿透到下面各自建出一个会话。
+  if (!hasConv) GOAL_BUSY = true;
+  let sid = hasConv ? conv.id : null;
   try {
+    if (!hasConv) {
+      // 与首条消息同一道工作区门禁：没选工作区、也没说「不在项目中」先拦下，
+      // 不绕过 wsGate/wsNone。
+      if (!(await wsGate())) { toast(t('wsGate')); return; }
+      const title = arg.slice(0, 28) || t('goalNewTitle');
+      // 复用既有 POST /session/new 落盘会话，不另造一套存储。
+      const res = await api('/session/new', {
+        method: 'POST',
+        body: { title, workspace: WS.workspace || '' }
+      });
+      const meta = res && res.session;
+      if (!meta || !meta.id) throw new Error(t('goalCreateFailed'));
+      sid = meta.id;
+      // 绑定新会话到当前界面：与首条消息拿到回执后的界面状态保持一致。
+      conv = { id: meta.id, title: meta.title || title, workspace: meta.workspace || WS.workspace || '', pendingText: '' };
+      document.body.classList.add('chat');
+      $('#ttl').textContent = noEmoji(conv.title);
+      apply();
+      addRc({ id: conv.id, t: conv.title, ts: Date.now() });
+      loadSessions(true);
+      refreshGoalBadge();
+    }
     if (!arg) {
-      const r = await api('/sessions/' + conv.id + '/goal');
+      const r = await api('/sessions/' + sid + '/goal');
       if (r.goal) {
         toast('◎ ' + goalStatusLabel(r.goal.status) + ' · ' + r.goal.objective.slice(0, 60) +
           ' · 第 ' + (r.goal.rounds + 1) + '/' + r.goal.max_rounds + ' 轮');
       } else {
-        toast(z ? '当前没有持久目标。用 /goal <目标> 设置' : 'No goal. Use /goal <objective>');
+        toast(t('goalNone'));
       }
       refreshGoalBadge();
       return;
     }
     const action = ['pause', 'resume', 'clear'].includes(arg) ? arg : 'set';
-    await api('/sessions/' + conv.id + '/goal', {
+    await api('/sessions/' + sid + '/goal', {
       method: 'POST',
       body: action === 'set' ? { action: 'set', objective: arg } : { action }
     });
-    toast(action === 'clear' ? (z ? '目标已清除' : 'Goal cleared')
-      : action === 'pause' ? (z ? '目标已暂停' : 'Goal paused')
-      : action === 'resume' ? (z ? '目标已恢复' : 'Goal resumed')
-      : (z ? '目标已设置，完成前会自动续跑' : 'Goal set — it will keep working on it'));
+    toast(action === 'clear' ? t('goalCleared')
+      : action === 'pause' ? t('goalPaused')
+      : action === 'resume' ? t('goalResumed')
+      : t('goalSet'));
     refreshGoalBadge();
   } catch (e) { toast(e.message); }
+  finally { GOAL_BUSY = false; }
 }
 
 /** 刷新输入框上方的持久目标徽标。 */
@@ -14857,6 +15090,8 @@ async function openSession(id, focusMsg) {
       if (my !== openTok) return;
     }
     conv = { id, title: (CONVS.find(c => c.id === id) || {}).t || '' };
+    // 计划模式草稿/版本：刷新、切会话后从后端恢复。
+    loadPlan();
     // 侧边栏绑定到对话：切到这个会话就换回它自己的那一套标签。
     spConvSync();
     // 切换即清零状态栏：否则在 r2SyncStatusBar 回填到达前，底部弹层里挂着
@@ -16101,6 +16336,7 @@ function newChat() {
   stopTurnProbe();
   sync();
   conv = null;
+  PLAN = null; PLAN_VER = null; closePlan(); renderPlan();
   // 新对话有自己的侧栏记录（__none__ 槽）；上一会话的那一套已经写盘。
   spConvSync();
   refreshGoalBadge();
@@ -17029,7 +17265,7 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'skhub', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
   // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
@@ -17038,7 +17274,7 @@ const TGRP = [
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
-  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'mcp', 'hk', 'bh'] },
+  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'skhub', 'mcp', 'hk', 'bh'] },
   { k: 's_data', tabs: ['u', 'd', 'arch'] },
   { k: 's_about', tabs: ['ab'] }
 ];
@@ -17199,6 +17435,7 @@ const TAB_KW = {
   arch:'归档 已归档 取消归档 恢复 archive archived restore unarchive',
   mem:'记忆 偏好 记住 memory pref project fact 添加 删除',
   sk:'技能 skill 安装 新建 诊断 SKILL.md 工作流 用户 项目',
+  skhub:'技能社区 市场 浏览 ClawHub SkillHub 下载 安装 卸载 更新 community marketplace hub install browse',
   u:'用量 统计 token 热力图 趋势 缓存 会话 活跃 usage'
 };
 /** 分类的可搜索文本（名称 + 说明 + 关键词），小写。 */
@@ -18232,6 +18469,7 @@ function panel() {
   if (tab === 'm') { renderModelPage(p); return; }
   if (tab === 'mem') { renderMemoryPage(p); return; }
   if (tab === 'sk') { renderSkillsPage(p); return; }
+  if (tab === 'skhub') { renderSkillHubPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
   if (tab === 'mcp') { renderMcpPage(p); return; }
@@ -19546,6 +19784,196 @@ function skDraw() {
 function skOpenDir() {
   const p = skScope === 'user' ? SKROOTS.user : SKROOTS.project;
   if (p) toast(p);
+}
+
+/* ==================================================================
+   技能社区页：ClawHub / SkillHub 浏览、搜索、安装、卸载、更新。
+   数据来自后端 GET /api/skills/hub/*；安装一律落到用户技能目录。
+   ================================================================== */
+let HUB = {
+  source: 'clawhub',
+  q: '',
+  items: [],
+  installed: {},
+  updatable: {},
+  detail: {},
+  open: {},
+  busy: '',
+  degraded: false
+};
+
+function renderSkillHubPage(host) {
+  host.innerHTML =
+    '<div class="skpg" style="' + SP_PAD + '">' +
+      spHead(t('s_skhub'), t('hub_desc')) +
+      '<div class="hb-top">' +
+        '<div class="seg">' +
+          '<button data-hbsrc="clawhub" class="' + (HUB.source === 'clawhub' ? ' on' : '') + '">' + esc(t('hub_clawhub')) + '</button>' +
+          '<button data-hbsrc="skillhub" class="' + (HUB.source === 'skillhub' ? ' on' : '') + '">' + esc(t('hub_skillhub')) + '</button>' +
+        '</div>' +
+        '<label class="skq2">' + ic('search') + '<input id="hbq" placeholder="' + esc(t('hub_search_ph')) +
+          '" value="' + esc(HUB.q) + '" spellcheck="false"></label>' +
+        '<button class="ib" id="hb-ref" title="' + esc(t('hub_refresh')) + '">' + ic('refresh') + '</button>' +
+      '</div>' +
+      '<div id="hb-list"></div>' +
+    '</div>';
+
+  hubLoad();
+
+  let timer = null;
+  host.oninput = e => {
+    if (e.target.id !== 'hbq') return;
+    HUB.q = e.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => hubLoad(), 350);
+  };
+  host.onclick = e => {
+    const g = k => e.target.closest('[' + k + ']');
+    const src = g('data-hbsrc');
+    if (src) { HUB.source = src.dataset.hbsrc; hubLoad(); return; }
+    if (e.target.closest('#hb-ref')) { hubLoad(); return; }
+    const act = g('data-hb');
+    if (!act) {
+      const card = e.target.closest('.hb-card');
+      if (card && !e.target.closest('.hb-acts')) hubToggleDetail(card.dataset.id);
+      return;
+    }
+    const id = act.dataset.id;
+    const what = act.dataset.hb;
+    if (what === 'open') { hubOpen(id); return; }
+    if (HUB.busy) return;
+    if (what === 'install') hubInstall(id);
+    else if (what === 'uninstall') hubUninstall(id);
+    else if (what === 'update') hubUpdate(id);
+  };
+}
+
+async function hubLoad() {
+  const box = document.getElementById('hb-list');
+  if (box) box.innerHTML = '<div class="hb-state">' + esc(t('hub_loading')) + '</div>';
+  HUB.degraded = false;
+  try {
+    const qs = new URLSearchParams();
+    qs.set('source', HUB.source);
+    if (HUB.q) qs.set('q', HUB.q);
+    const r = await api('/skills/hub/search?' + qs.toString());
+    HUB.items = r.items || [];
+    const sources = r.sources || {};
+    const bad = Object.keys(sources).filter(k => sources[k] !== 'ok');
+    HUB.degraded = bad.length > 0 && HUB.items.length > 0;
+    await hubLoadInstalled();
+    hubDraw();
+  } catch (e) {
+    HUB.items = [];
+    if (box) box.innerHTML = '<div class="hb-state">' + esc(e.message) + '</div>';
+  }
+}
+
+async function hubLoadInstalled() {
+  try {
+    const r = await api('/skills/hub/installed?check=1');
+    HUB.installed = {};
+    HUB.updatable = {};
+    (r.installed || []).forEach(x => {
+      HUB.installed[x.id] = true;
+      if (x.updatable === true) HUB.updatable[x.id] = true;
+    });
+  } catch (e) { /* 状态未知：按未安装渲染即可 */ }
+}
+
+function hubDraw() {
+  const box = document.getElementById('hb-list');
+  if (!box) return;
+  if (!HUB.items.length) {
+    box.innerHTML = '<div class="hb-state">' + esc(t('hub_empty')) + '</div>';
+    return;
+  }
+  const note = HUB.degraded ? '<div class="hb-state">' + esc(t('hub_degraded')) + '</div>' : '';
+  box.innerHTML = note + '<div class="hb-list">' + HUB.items.map(hubCard).join('') + '</div>';
+}
+
+function hubCard(x) {
+  const isIn = !!HUB.installed[x.id];
+  const newer = !!HUB.updatable[x.id];
+  const busy = HUB.busy === x.id;
+  const meta = [
+    x.author ? esc(x.author) : '',
+    x.downloads ? esc(x.downloads + ' ' + t('hub_downloads')) : '',
+    x.version && x.version !== '0.0.0' ? esc(t('hub_ver') + ' ' + x.version) : ''
+  ].filter(Boolean).join(' · ');
+
+  let acts;
+  if (isIn) {
+    acts = '<button class="btn" data-hb="open" data-id="' + esc(x.id) + '">' + ic('ext') + esc(t('hub_open')) + '</button>' +
+      (newer ? '<button class="btn" data-hb="update" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('hub_update')) + '</button>' : '') +
+      '<button class="btn danger" data-hb="uninstall" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('hub_uninstall')) + '</button>';
+  } else {
+    acts = '<button class="btn" data-hb="open" data-id="' + esc(x.id) + '">' + ic('ext') + esc(t('hub_open')) + '</button>' +
+      '<button class="btn pri" data-hb="install" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' +
+      (busy ? esc(t('hub_installing')) : esc(t('hub_install'))) + '</button>';
+  }
+  const badge = (isIn ? '<span class="hb-badge ok">' + esc(t('hub_installed')) + '</span>' : '') +
+    (newer ? '<span class="hb-badge new">' + esc(t('hub_newer')) + '</span>' : '');
+
+  return '<div class="hb-card' + (HUB.open[x.id] ? ' open' : '') + '" data-id="' + esc(x.id) + '">' +
+    '<span class="sktile n">' + ic('wand') + '</span>' +
+    '<div class="hb-main">' +
+      '<div class="hb-row1"><b>' + esc(x.name || x.id) + '</b>' + badge + '</div>' +
+      '<div class="hb-meta"><span>' + esc(x.source === 'clawhub' ? t('hub_clawhub') : t('hub_skillhub')) + '</span>' +
+      (meta ? '<span>' + meta + '</span>' : '') + '<span class="fl"></span></div>' +
+      '<div class="hb-desc">' + esc(x.description || '') + '</div>' +
+      (HUB.open[x.id] ? '<div class="hb-detail">' + esc(HUB.detail[x.id] || '') + '</div>' : '') +
+    '</div>' +
+    '<div class="hb-acts">' + acts + '</div>' +
+  '</div>';
+}
+
+async function hubToggleDetail(id) {
+  HUB.open[id] = !HUB.open[id];
+  if (HUB.open[id] && !HUB.detail[id]) {
+    try {
+      const r = await api('/skills/hub/detail?id=' + encodeURIComponent(id));
+      HUB.detail[id] = r.detail || '';
+    } catch (e) { HUB.detail[id] = e.message; }
+  }
+  hubDraw();
+}
+
+function hubOpen(id) {
+  const it = HUB.items.find(x => x.id === id);
+  if (it && it.url) openExternal(it.url);
+}
+
+async function hubInstall(id) {
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/install', { method: 'POST', body: { id } });
+    toast(t('hub_install_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
+}
+
+async function hubUninstall(id) {
+  const ok = await confirmBox(t('sk_del_n').replace('{n}', id));
+  if (!ok) return;
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/uninstall', { method: 'POST', body: { id } });
+    toast(t('hub_uninstall_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
+}
+
+async function hubUpdate(id) {
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/update', { method: 'POST', body: { id } });
+    toast(t('hub_update_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
 }
 
 /* 新建 / 编辑技能：名称、描述、SKILL.md 正文 */
@@ -21557,6 +21985,9 @@ function ensureEvents() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureEvents(); });
 addEventListener('focus', ensureEvents);
+// 窗口重新聚焦 / 从后台回到前台：节流刷新项目/Git 信息条（外部改动了文件）。
+addEventListener('focus', () => pbRefresh());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pbRefresh(); });
 
 /**
  * 断线重连（以及 boot）后恢复：GET /api/pending 拿回挂起的权限请求，
@@ -21610,6 +22041,7 @@ async function loadServerStatus() {
     // 工作区列表另拉一次：/api/status 只给当前项，列表要走 /api/workspaces。
     wsRefresh();
     wsPaint();
+    pbRefresh(true);
     let dirty = false;
     if (r.model && r.model !== S.model) { S.model = r.model; dirty = true; }
     if (r.permissionMode && r.permissionMode !== S.perm) { S.perm = r.permissionMode; dirty = true; }
@@ -24823,6 +25255,35 @@ async function spSideChatInit(tab) {
   }
 }
 
+/** 侧聊顶部状态行：与主对话 wktop 同一套 class / 开合 / 折叠语义，复用主对话的
+ *  bindWkTop / wkSetLabel / shimSync / foldTurnProcess，不另起一套底部 .wk 行。 */
+function sideWkPaint(a, t0) {
+  const el = a.querySelector('.wktop');
+  if (!el) return;
+  el.classList.add('on');
+  el.classList.remove('done');
+  const tx = el.querySelector('.wkx');
+  if (tx) {
+    tx.textContent = t('working') + ' ' + fmtDur(Date.now() - (t0 || Date.now()));
+    if (!tx.classList.contains('shim')) { tx.classList.add('shim'); shimSync(tx); }
+  }
+}
+function sideWkStop(a, ms) {
+  const el = a.querySelector('.wktop');
+  if (!el) return;
+  el.classList.remove('on');
+  el.classList.add('done');
+  const tx = el.querySelector('.wkx');
+  if (tx) {
+    tx.classList.remove('shim');
+    tx.style.backgroundPosition = '';
+    tx.style.removeProperty('--spread');
+    if (ms != null) wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(ms)));
+  }
+  const folded = foldTurnProcess(a);
+  a.classList.toggle('nofold', !folded);
+}
+
 function spRenderSideChat(host, tab) {
   const st = tab.st;
   st.msgs = st.msgs || [];
@@ -24833,11 +25294,21 @@ function spRenderSideChat(host, tab) {
     host.dataset.sc = tab.id;
     host.innerHTML =
       '<div class="spsc">' +
+        '<div class="spc-empty" id="spc-empty" hidden>' +
+          '<div class="gr"><h1 id="spc-gt"></h1></div>' +
+          '<div class="chips" id="spc-chips"></div>' +
+        '</div>' +
         '<div class="msgs" id="spc-msgs"></div>' +
         '<div id="spc-perm"></div>' +
+        '<div class="projbar" id="spc-projbar" hidden>' +
+          '<button class="pb-chip" id="spc-chip" type="button" aria-haspopup="true" aria-expanded="false">' +
+            '<span class="pb-ic" data-ic="folder"></span><span class="pb-name"></span><span class="pb-chev" data-ic="chev"></span>' +
+          '</button>' +
+          '<button class="pb-git" id="spc-git" type="button" hidden title=""></button>' +
+        '</div>' +
         '<div class="box">' +
           '<div id="spc-atts"></div>' +
-          '<textarea id="spc-in" rows="1" placeholder="' + esc(S.lang === 'zh' ? '回复 Parable…' : 'Reply to Parable…') + '"></textarea>' +
+          '<textarea id="spc-in" rows="1" placeholder="' + esc(t('ph2')) + '"></textarea>' +
           '<div class="tools">' +
             '<button class="ib" id="spc-att" title="' + esc(S.lang === 'zh' ? '添加附件' : 'Add attachment') + '">' + ic('clip') + '</button>' +
             '<button class="ms" id="spc-pm">' + ic('tune') + '<span id="spc-pml"></span></button>' +
@@ -24890,78 +25361,89 @@ function spSideSync(host, tab) {
     // 就地编辑中：跳过这个节点，别把 textarea 和保存/取消按钮冲掉。
     if (n.dataset.editing === '1') return;
     if (m.role === 'assistant') {
-      // 骨架一次建好：工具卡片区 + 正文区（.ab 就是主对话的正文类）。
-      // 之后只增量更新，不再整块重画，否则每来一个 text.delta 都会把工具卡片
-      // 重建一遍。
+      // 骨架一次建好：顶部状态行 .wktop + 正文 .ab + 操作行 .arow，与主对话 aMsg
+      // 同一套 DOM/CSS 路径。之后只增量更新，不再整块重画，否则每来一个
+      // text.delta 都会把工具卡片重建一遍。
       // 也要检查子节点是否真的存在：spSideEdit 会清空 innerHTML，如果只信
       // dataset.init，后面 querySelector('.ab') 会拿到 null 并抛异常。
-      if (!n.dataset.init || !n.querySelector('.stools') || !n.querySelector('.ab')) {
-        n.innerHTML = '<div class="stools"></div><div class="ab"></div>';
+      if (!n.dataset.init || !n.querySelector('.wktop') || !n.querySelector('.ab') || !n.querySelector('.arow')) {
+        n.innerHTML =
+          '<div class="wktop on"><span class="wkd"></span><span class="wkx"></span>' +
+          '<span class="wkchev">' + ic('chev') + '</span></div>' +
+          '<div class="ab"></div>' +
+          '<div class="arow"><div class="acts"></div><span class="ts"></span></div>';
         n.dataset.init = '1';
         delete n.dataset.tx;
+        bindWkTop(n);
       }
-      const toolsBox = n.querySelector('.stools');
       const ab = n.querySelector('.ab');
-      // 工具卡片：按 callId 复用节点；结果到达后 fillToolCard 整体重写。
-      (m.tools || []).forEach(t => {
-        let card = [...toolsBox.querySelectorAll('[data-call]')]
-          .find(el => el.dataset.call === t.id);
-        if (!card) {
-          card = toolCard(toolsBox, t.id, t.name, toolDesc(t.name, t.args || {}));
-          card.dataset.args = JSON.stringify(t.args || {});
-          card.classList.remove('msg');
-        }
-        if (t.display) fillToolCard(card, t.display, t.ok !== false, t.title);
-      });
+      // 先写正文（整段重建会清空 .ab），再挂工具卡：顺序不能反，否则卡片会被
+      // 正文重建抹掉。工具卡按 callId 复用节点，直接挂进 .ab（与主对话同一 DOM 路径）。
       if (ab.dataset.tx !== m.text) {
         ab.dataset.tx = m.text;
         ab.innerHTML = '';
         renderBlocks(ab, m.text || '');
       }
-      // 用时行：生成中「工作中 x 秒」，结束后定格「已工作 x 秒」
-      let wk = n.querySelector('.wk');
-      if (st.streaming && m === st.msgs[st.msgs.length - 1]) {
-        if (!wk) { wk = document.createElement('div'); wk.className = 'wk on'; wk.innerHTML = '<i class="wd"></i><span class="wtx"></span>'; n.append(wk); }
-        const tx = wk.querySelector('.wtx');
-        if (tx) tx.textContent = t('working') + ' ' + fmtDur(Date.now() - (st.t0 || Date.now()));
-        wk.classList.add('on');
-        wk.classList.remove('done');
-      } else if (m.doneMs) {
-        if (!wk) { wk = document.createElement('div'); wk.className = 'wk'; wk.innerHTML = '<i class="wd"></i><span class="wtx"></span>'; n.append(wk); }
-        const tx = wk.querySelector('.wtx');
-        if (tx) tx.textContent = t('worked').replace('{t}', fmtDur(m.doneMs));
-        wk.classList.add('done');
-        wk.classList.remove('on');
+      (m.tools || []).forEach(t => {
+        let card = [...ab.querySelectorAll('[data-call]')]
+          .find(el => el.dataset.call === t.id);
+        if (!card) {
+          card = toolCard(ab, t.id, t.name, toolDesc(t.name, t.args || {}));
+          card.dataset.args = JSON.stringify(t.args || {});
+          card.classList.remove('msg');
+        }
+        if (t.display) fillToolCard(card, t.display, t.ok !== false, t.title);
+      });
+      // 顶部状态行：生成中「工作中 x 秒」走光，结束后定格「已工作 x 秒」开合头。
+      const running = st.streaming && m === st.msgs[st.msgs.length - 1];
+      if (running) {
+        sideWkPaint(n, st.t0);
+      } else {
+        // 收尾后再分组（与主对话 stopSpin 同序：分组 → 组头重绘 → 过程收壳）。
+        compactToolRuns(ab);
+        tgSettle(n);
+        sideWkStop(n, m.doneMs);
       }
-      // 操作行：按钮靠左、时间靠右（和主对话一致），只有结束后的消息才有
+      // 操作行：按钮靠左、时间靠右（与主对话一致）；生成中先藏起按钮与时间，
+      // 收尾后再显形（主对话 setActs 同语义）。侧聊消息不带逐条用量，故不画
+      // 主对话的 costwrap 用量按钮，避免出现空按钮。
       let ar = n.querySelector('.arow');
-      if (m.ts) {
-        if (!ar) {
-          ar = document.createElement('div');
-          ar.className = 'arow';
-          ar.innerHTML = '<div class="acts show">' +
-            '<button class="ib" data-sa="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
-            '<button class="ib" data-sa="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
-            '<button class="ib" data-sa="edit" title="' + t('editmsg') + '">' + ic('edit') + '</button>' +
-            '<button class="ib danger" data-sa="del" title="' + t('delmsg') + '">' + ic('trash') + '</button>' +
-            '</div>' +
-            '<span class="ts">' + esc(fmtWhen(m.ts)) + '</span>';
-          // 四按钮的语义和主对话一致：复制 / 重新生成 / 编辑正文 / 删除。
-          // 侧聊会话是 fork 出来的，服务端下标 = fork 前历史条数 + 本地非错误消息序号。
-          ar.onclick = ev => {
-            const b = ev.target.closest('[data-sa]');
-            if (!b) return;
-            const k = b.dataset.sa;
-            if (k === 'copy') { copyText(m.text || ''); return; }
-            const at = spSideIdx(tab, i);
-            if (k === 're') spSideRegen(tab, i, at);
-            else if (k === 'edit') spSideEdit(tab, i, at, n, m);
-            else if (k === 'del') spSideDel(tab, i, at);
-          };
-          n.append(ar);
-        } else {
-          const ts = ar.querySelector('.ts');
-          if (ts) ts.textContent = fmtWhen(m.ts);
+      if (!ar) {
+        ar = document.createElement('div');
+        ar.className = 'arow';
+        ar.innerHTML = '<div class="acts"></div><span class="ts"></span>';
+        // 四按钮语义和主对话一致：复制 / 重新生成 / 编辑正文 / 删除。
+        // 侧聊会话是 fork 出来的，服务端下标 = fork 前历史条数 + 本地非错误消息序号。
+        ar.onclick = ev => {
+          const b = ev.target.closest('[data-sa]');
+          if (!b) return;
+          const k = b.dataset.sa;
+          if (k === 'copy') { copyText(m.text || ''); return; }
+          const at = spSideIdx(tab, i);
+          if (k === 're') spSideRegen(tab, i, at);
+          else if (k === 'edit') spSideEdit(tab, i, at, n, m);
+          else if (k === 'del') spSideDel(tab, i, at);
+        };
+        n.append(ar);
+      }
+      const acts = ar.querySelector('.acts');
+      if (acts && !acts.dataset.built) {
+        acts.dataset.built = '1';
+        acts.innerHTML =
+          '<button class="ib" data-sa="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
+          '<button class="ib" data-sa="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
+          '<button class="ib" data-sa="edit" title="' + t('editmsg') + '">' + ic('edit') + '</button>' +
+          '<button class="ib danger" data-sa="del" title="' + t('delmsg') + '">' + ic('trash') + '</button>';
+      }
+      const ts = ar.querySelector('.ts');
+      if (running) {
+        acts && acts.classList.remove('show');
+        if (ts) ts.classList.add('hide');
+      } else {
+        acts && acts.classList.add('show');
+        if (ts) {
+          if (m.ts) ts.textContent = fmtWhen(m.ts);
+          ts.classList.remove('hide');
         }
       }
     } else if (m.role === 'error') {
@@ -24976,6 +25458,21 @@ function spSideSync(host, tab) {
       if (ub.textContent !== m.text) ub.textContent = m.text;
     }
   });
+  // 空态：无消息时渲染与主对话同构的问候 + 建议 chips（点击填入输入框）。
+  const empty = host.querySelector('#spc-empty');
+  if (empty) {
+    empty.hidden = list.length > 0;
+    if (!empty.hidden) {
+      const gt = host.querySelector('#spc-gt');
+      if (gt) gt.textContent = greet();
+      const chips = host.querySelector('#spc-chips');
+      const cj = S.lang + '|' + t('chips').join('|');
+      if (chips && chips.dataset.cj !== cj) {
+        chips.dataset.cj = cj;
+        chips.innerHTML = t('chips').map((c, i) => '<button data-p="' + i + '">' + esc(c) + '</button>').join('');
+      }
+    }
+  }
   spSidePending(host, tab);
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
   if (atBottom || st.streaming) box.scrollTop = box.scrollHeight;
@@ -24986,6 +25483,8 @@ function spSideChrome(host, tab) {
   if (!host || !tab) return;
   if (host.id === 'spbody' && tab.id !== SP.active) return;   // 别写到别的标签上
   const st = tab.st;
+  // 项目条：与主对话同一份 pbRenderBar 填充，仅挂在侧聊自己的 DOM 上。
+  pbRenderBar(host.querySelector('#spc-projbar'), host.querySelector('#spc-chip'), host.querySelector('#spc-git'));
   const pml = host.querySelector('#spc-pml');
   if (pml) pml.textContent = t('p_' + S.perm);
   const mtx = host.querySelector('#spc-mltx');
@@ -24997,6 +25496,7 @@ function spSideChrome(host, tab) {
   if (lvx) lvx.textContent = t('l' + S.lvl);
   const sd = host.querySelector('#spc-send');
   const inp = host.querySelector('#spc-in');
+  if (inp) inp.placeholder = t('ph2');
   if (sd && inp) {
     sd.innerHTML = ic(st.streaming ? 'stop' : 'send');
     sd.disabled = !st.streaming && !inp.value.trim() && !(st.atts || []).length;
@@ -25010,7 +25510,8 @@ function spSideBind(host, tab) {
     // 用 0 作基线量：先设 auto 再读 scrollHeight，在 flex 容器里量到的是被拉伸
     // 后的高度（实测空输入框也能量出 150px，composer 就变成一个大气球）。
     inp.style.height = '0px';
-    inp.style.height = Math.max(24, Math.min(112, inp.scrollHeight || 24)) + 'px';
+    // 高度上限与主对话 textarea 一致（200px）。
+    inp.style.height = Math.max(24, Math.min(200, inp.scrollHeight || 24)) + 'px';
   };
   inp.addEventListener('input', () => { fit(); spSideChrome(host, tab); });
   // 首次挂载时也要量一次：面板刚插入 DOM 时量到的 scrollHeight 是被拉伸过的，
@@ -25059,6 +25560,19 @@ function spSideBind(host, tab) {
   host.append(fi);
   host.querySelector('#spc-att').onclick = () => fi.click();
   fi.onchange = () => { spSideAddFiles(host, tab, fi.files); fi.value = ''; };
+  // 项目条：chip 打开主对话同款项目浮层（复用 pbOpen/pbClose），Git 徽标跳 Git 面板。
+  const chipEl = host.querySelector('#spc-chip'), gitEl = host.querySelector('#spc-git');
+  if (chipEl) chipEl.onclick = ev => { ev.stopPropagation(); if (PB_open) pbClose(); else pbOpen(chipEl); };
+  if (gitEl) gitEl.onclick = ev => { ev.stopPropagation(); pbOpenGit(); };
+  // 建议 chips：点击填入输入框（与主对话 chips 同语义，不直接发送）。
+  const chips = host.querySelector('#spc-chips');
+  if (chips) chips.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-p]');
+    if (!b) return;
+    const inp2 = host.querySelector('#spc-in');
+    inp2.value = (t('cp')[+b.dataset.p] || '');
+    fit(); inp2.focus(); spSideChrome(host, tab);
+  });
   fit();
 }
 
@@ -25674,7 +26188,7 @@ function spSideEdit(tab, i, at, node, m) {
   bar.style.cssText = 'opacity:1;transform:none;justify-content:flex-start';
   bar.innerHTML = '<button class="btn" data-save>' + t('save') + '</button>' +
                   '<button class="btn" data-cancel>' + t('close') + '</button>';
-  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .stools/.ab 还在，
+  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .wktop/.ab/.arow 还在，
   // 直接去取 ab.dataset.tx 时抛 TypeError，整个侧聊从此不再刷新。
   node.innerHTML = '';
   delete node.dataset.init;
@@ -26408,7 +26922,208 @@ function wsApplyCurrent(path) {
     r2WsLoad(''); r2GitLoad(); r2LoadEnv();
   }
   wsPaint();
+  // 切换 / 添加 / 移除工作区后，信息条立即按新项目强制刷新。
+  pbRefresh(true);
 }
+
+/* ==================================================================
+   输入框上方：项目切换 chip + 次要 Git 徽标（对标 MeowCode）
+   ------------------------------------------------------------------
+   chip 打开浮层：搜索 / 切换已有工作区 / 「不在项目中」/ 新建项目，复用
+   既有 wsSelect / wsAdd / wsPickSystem 流程；Git 状态压缩成右侧小徽标，
+   点击仍跳侧栏 Git 管理。数据复用既有 /api/git/status（branch / dirty），
+   刷新带 3s 节流、单飞并发控制。
+   ================================================================== */
+const PB_MIN_GAP = 3000;
+const PB_cache = { st: null, err: false };
+let PB_pending = false;
+let PB_lastAt = 0;
+let PB_timer = null;
+let PB_open = false;
+
+/** 已绑定工作区，或明确选了「不在项目中」才算在项目上下文内；未选择则隐藏。 */
+function pbVisible() { return !!(WS.workspace || WS.explicitNone); }
+
+function pbName(path) {
+  if (!path) return '';
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : path;
+}
+
+/** 点击 Git 徽标：跳到侧栏 Git 管理面板（复用已有 Git 标签，没有再新开）。 */
+function pbOpenGit() {
+  const ex = SP.tabs.find(x => x.kind === 'git');
+  if (ex) spSelect(ex.id);
+  else spOpen('git');
+}
+
+/** 项目条渲染（共享）：主对话 #projbar 与侧聊 #spc-projbar 走同一份填充逻辑，
+ *  只是挂在不同 DOM 上，不绑错 id。 */
+function pbRenderBar(bar, chip, git) {
+  if (!bar || !chip || !git) return;
+  if (!pbVisible()) { bar.hidden = true; return; }
+  const ws = WS.workspace;
+  const name = ws ? pbName(ws) : t('wsNoneBtn');
+  chip.querySelector('.pb-name').textContent = name;
+  chip.title = ws || t('wsNoneBtnH');
+  chip.classList.toggle('none', !ws);
+  const st = PB_cache.st;
+  if (st && st.is_repo) {
+    const dirty = Array.isArray(st.files) ? st.files.length : 0;
+    const br = st.detached ? 'HEAD' : (st.branch || 'HEAD');
+    git.hidden = false;
+    git.innerHTML = '<span data-ic="git"></span><b>' + esc(br) + '</b>' +
+      (dirty > 0 ? '<span class="pb-dirty">' + dirty + '</span>' : '');
+    git.querySelectorAll('[data-ic]').forEach(e => e.innerHTML = ic(e.dataset.ic));
+    git.title = t('pb_open_git');
+  } else {
+    git.hidden = true;
+  }
+  bar.hidden = false;
+}
+
+function pbRender() {
+  const bar = $('#projbar'), chip = $('#pb-chip'), git = $('#pb-git');
+  if (!bar || !chip || !git) return;
+  const q = $('#pb-q'), nw = $('#pb-new');
+  if (q) q.placeholder = t('pb_search');
+  if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
+  if (!pbVisible()) { bar.hidden = true; pbClose(); return; }
+  pbRenderBar(bar, chip, git);
+  // 辅助对话侧聊里的项目条走同一份填充，工作区切换后同步刷新。
+  const sBar = document.querySelector('#spbody .spsc .projbar');
+  if (sBar) pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'));
+  if (PB_open) pbListRender();
+}
+
+/** 浮层列表：按名称/路径实时过滤，当前项带 ✓，末尾附「不在项目中」。 */
+function pbListRender() {
+  const list = $('#pb-list');
+  if (!list) return;
+  const q = ($('#pb-q').value || '').trim().toLowerCase();
+  const cur = (WS.workspace || '').toLowerCase();
+  const rows = [];
+  WS.workspaces.forEach(w => {
+    const nm = pbName(w);
+    if (q && !(nm.toLowerCase().includes(q) || w.toLowerCase().includes(q))) return;
+    const isCur = w.toLowerCase() === cur;
+    rows.push('<button type="button" class="pb-row' + (isCur ? ' on' : '') + '" data-ws="' + esc(w) + '">' +
+      '<span class="pb-ic" data-ic="folder"></span>' +
+      '<span class="pb-row-main"><span class="pb-row-name">' + esc(nm) + '</span><span class="pb-row-path">' + esc(w) + '</span></span>' +
+      (isCur ? '<span class="pb-check" data-ic="check"></span>' : '') + '</button>');
+  });
+  const noneMatch = !q || t('wsNoneBtn').toLowerCase().includes(q);
+  if (noneMatch) {
+    const isNone = !WS.workspace;
+    rows.push('<button type="button" class="pb-row' + (isNone ? ' on' : '') + '" data-ws="">' +
+      '<span class="pb-ic" data-ic="folder"></span>' +
+      '<span class="pb-row-main"><span class="pb-row-name">' + esc(t('wsNoneBtn')) + '</span></span>' +
+      (isNone ? '<span class="pb-check" data-ic="check"></span>' : '') + '</button>');
+  }
+  list.innerHTML = rows.length ? rows.join('') : '<div class="pb-empty">' + esc(t('pb_empty')) + '</div>';
+  list.querySelectorAll('[data-ws]').forEach(b => {
+    b.onclick = async ev => {
+      ev.stopPropagation();
+      const p = b.dataset.ws;
+      if (p) { await wsSelect(p); }
+      else { await wsSelect(''); wsNone(true); }
+      pbClose();
+    };
+  });
+  list.querySelectorAll('[data-ic]').forEach(e => e.innerHTML = ic(e.dataset.ic));
+}
+
+/** 视口夹取：优先贴 chip 上方，空间不够再向下；横向不越界。 */
+let pbAnchor = null;   // 浮层锚点：主对话 chip 或侧聊 chip 点击时记录
+function pbPlace() {
+  const pop = $('#pb-pop'), chip = pbAnchor || $('#pb-chip');
+  if (!pop || !chip) return;
+  const r = chip.getBoundingClientRect();
+  const w = Math.min(300, innerWidth - 16);
+  pop.style.width = w + 'px';
+  const h = pop.offsetHeight || 240;
+  let left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+  let top = r.top - 8 - h;
+  if (top < 8) top = r.bottom + 8;
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function pbOpen(anchor) {
+  const pop = $('#pb-pop');
+  if (!pop) return;
+  pbAnchor = anchor || $('#pb-chip');
+  // #comp 带 transform，fixed 子元素会被锚定到 #comp；挂到 body 才按视口定位。
+  if (pop.parentElement !== document.body) document.body.append(pop);
+  document.querySelectorAll('.pop.open').forEach(p => p.classList.remove('open'));
+  pbListRender();
+  pop.classList.add('open');
+  const mc = $('#pb-chip');
+  if (mc) mc.setAttribute('aria-expanded', 'true');
+  PB_open = true;
+  pbPlace();
+  setTimeout(() => { const q = $('#pb-q'); if (q) { q.value = ''; q.focus(); } }, 30);
+}
+
+function pbClose() {
+  if (!PB_open) return;
+  const pop = $('#pb-pop');
+  if (pop) pop.classList.remove('open');
+  const chip = $('#pb-chip');
+  if (chip) chip.setAttribute('aria-expanded', 'false');
+  PB_open = false;
+}
+
+async function pbFetch() {
+  if (!pbVisible()) { PB_cache.st = null; PB_cache.err = false; pbRender(); return; }
+  if (PB_pending) return;
+  PB_pending = true;
+  try {
+    const res = await api('/git/status', { timeout: 10000 });
+    PB_cache.st = (res && res.status) || null;
+    PB_cache.err = false;
+  } catch (e) {
+    // 非仓库 / 离线 / 后端异常：保留上一次渲染，徽标隐藏，不崩界面。
+    PB_cache.err = true;
+  } finally {
+    PB_pending = false;
+    PB_lastAt = Date.now();
+    pbRender();
+  }
+}
+
+/** 节流刷新：force=true（工作区切换）立即拉；否则 ≥3s 间隔，单飞，期间合并到一次。 */
+function pbRefresh(force) {
+  if (!pbVisible()) { pbRender(); return; }
+  clearTimeout(PB_timer);
+  PB_timer = null;
+  if (PB_pending) return;
+  if (!force && Date.now() - PB_lastAt < PB_MIN_GAP) {
+    PB_timer = setTimeout(() => pbRefresh(true), PB_MIN_GAP - (Date.now() - PB_lastAt));
+    return;
+  }
+  pbFetch();
+}
+
+/* ---- 项目切换浮层事件绑定（静态 DOM，脚本在 body 末尾执行） ---- */
+(function pbBind() {
+  const chip = $('#pb-chip'), git = $('#pb-git'), pop = $('#pb-pop');
+  if (!chip || !git || !pop) return;
+  chip.onclick = e => { e.stopPropagation(); if (PB_open) pbClose(); else pbOpen(); };
+  git.onclick = e => { e.stopPropagation(); pbOpenGit(); };
+  pop.onclick = e => e.stopPropagation();
+  const q = $('#pb-q');
+  if (q) q.oninput = pbListRender;
+  const nw = $('#pb-new');
+  if (nw) nw.onclick = async e => {
+    e.stopPropagation();
+    const p = await wsPickSystem();
+    if (p) await wsAdd(p);
+    pbClose();
+  };
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && PB_open) pbClose(); });
+  addEventListener('resize', () => { if (PB_open) pbPlace(); });
+})();
 
 /** 从服务端拉工作区列表与当前项。 */
 async function wsRefresh() {
@@ -27384,6 +28099,143 @@ function r2WsDragStart(e) {
   addEventListener('mousemove', move);
   addEventListener('mouseup', up);
 }
+
+/* ==================================================================
+   计划模式侧栏：提交计划 → 审阅（批准/要求修改/退出）→ 执行。
+   草稿与版本来自后端 /api/sessions/{id}/plan，SSE `plan.update` 实时同步。 */
+let PLAN = null;
+let PLAN_OPEN = false;
+let PLAN_VER = null; // 当前查看的版本号（null = 跟随后端 current）
+
+function planCurrent() {
+  if (!PLAN || !PLAN.versions || !PLAN.versions.length) return null;
+  let idx = PLAN.current || 0;
+  if (PLAN_VER != null) {
+    const f = PLAN.versions.findIndex(v => v.version === PLAN_VER);
+    if (f >= 0) idx = f;
+  }
+  return PLAN.versions[idx] || PLAN.versions[0] || null;
+}
+
+function planHasData() { return !!(PLAN && PLAN.versions && PLAN.versions.length); }
+
+function planBadgeText(status) {
+  if (status === 'approved') return t('plan_approved');
+  if (status === 'changes_requested') return t('plan_changes');
+  return t('plan_pending');
+}
+
+async function loadPlan() {
+  if (!conv || !conv.id) { PLAN = null; PLAN_VER = null; renderPlan(); return; }
+  try {
+    const res = await api('/sessions/' + conv.id + '/plan');
+    PLAN = res && res.plan ? res.plan : null;
+    PLAN_VER = null;
+  } catch (e) { PLAN = null; }
+  renderPlan();
+}
+
+function renderPlan() {
+  const panel = $('#planpanel'), body = $('#plan-body'), badge = $('#plan-badge');
+  if (!panel || !body) return;
+  const btn = $('#plan-btn');
+  const has = planHasData();
+  if (btn) btn.hidden = !has;
+
+  if (!has) {
+    body.innerHTML = '<div class="plan-empty">' + esc(t('plan_empty')) + '</div>';
+    badge.hidden = true;
+    $('#plan-versions').hidden = true;
+    $('#plan-feedback').hidden = true;
+    return;
+  }
+  const cur = planCurrent();
+  // 版本切换行
+  const vrow = $('#plan-versions');
+  vrow.hidden = PLAN.versions.length <= 1;
+  vrow.innerHTML = PLAN.versions.map(v =>
+    '<button class="plan-ver' + (v.version === cur.version ? ' on' : '') + '" data-v="' + v.version + '">' +
+    t('plan_version') + ' ' + v.version + '</button>'
+  ).join('');
+  vrow.querySelectorAll('.plan-ver').forEach(b => b.onclick = () => {
+    PLAN_VER = +b.dataset.v; renderPlan();
+  });
+  // 计划正文（复用对话的 markdown 渲染）
+  body.innerHTML = '';
+  renderBlocks(body, cur.markdown || '');
+  // 状态徽标
+  badge.hidden = false;
+  badge.className = 'plan-badge ' + cur.status;
+  badge.textContent = planBadgeText(cur.status);
+  // 修改意见
+  const fb = $('#plan-feedback');
+  if (cur.status === 'changes_requested' && cur.feedback) {
+    fb.hidden = false;
+    $('#plan-feedback-text').textContent = cur.feedback;
+  } else { fb.hidden = true; }
+  // 操作按钮：仅待批准版本可批准/要求修改
+  const pending = cur.status === 'pending';
+  $('#plan-approve').style.display = pending ? '' : 'none';
+  $('#plan-changes-btn').style.display = pending ? '' : 'none';
+  $('#plan-changes-send').hidden = true;
+  $('#plan-feedback-in').hidden = true;
+}
+
+function planApplyOpen() {
+  const panel = $('#planpanel');
+  if (panel) panel.hidden = !PLAN_OPEN;
+  document.body.classList.toggle('plan-open', PLAN_OPEN);
+  const btn = $('#plan-btn');
+  if (btn) { btn.classList.toggle('on', PLAN_OPEN); btn.setAttribute('aria-expanded', String(PLAN_OPEN)); }
+}
+
+function openPlan() { PLAN_OPEN = true; planApplyOpen(); renderPlan(); }
+function closePlan() { PLAN_OPEN = false; planApplyOpen(); }
+
+async function planApprove() {
+  if (!conv || !conv.id) return;
+  try {
+    const res = await api('/sessions/' + conv.id + '/plan/approve', { method: 'POST', body: {} });
+    if (res && res.plan) PLAN = res.plan;
+    PLAN_VER = null; renderPlan();
+  } catch (e) { toast(e.message); }
+}
+
+async function planSubmitChanges() {
+  const inp = $('#plan-feedback-in');
+  const feedback = (inp.value || '').trim();
+  if (!feedback) { toast(t('plan_feedback_ph')); return; }
+  if (!conv || !conv.id) return;
+  try {
+    const res = await api('/sessions/' + conv.id + '/plan/changes', { method: 'POST', body: { feedback } });
+    if (res && res.plan) PLAN = res.plan;
+    PLAN_VER = null; inp.value = ''; renderPlan();
+  } catch (e) { toast(e.message); }
+}
+
+async function planExitPlan() {
+  if (!conv || !conv.id) return;
+  try {
+    const res = await api('/sessions/' + conv.id + '/plan/exit', { method: 'POST', body: {} });
+    if (res && res.plan) PLAN = res.plan;
+    PLAN_VER = null; renderPlan();
+  } catch (e) { toast(e.message); }
+}
+
+$('#plan-btn').onclick = () => { PLAN_OPEN ? closePlan() : openPlan(); };
+$('#plan-x').onclick = closePlan;
+$('#plan-approve').onclick = planApprove;
+$('#plan-changes-btn').onclick = () => {
+  const inp = $('#plan-feedback-in'), send = $('#plan-changes-send');
+  const show = inp.hidden;
+  inp.hidden = !show; send.hidden = !show;
+  if (show) inp.focus();
+};
+$('#plan-changes-send').onclick = planSubmitChanges;
+$('#plan-feedback-in').onkeydown = e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) planSubmitChanges();
+};
+$('#plan-exit').onclick = planExitPlan;
 
 $('#r2-ws-btn').onclick = () => r2Toggle('ws');
 $('#r2-env-btn').onclick = () => r2Toggle('env');

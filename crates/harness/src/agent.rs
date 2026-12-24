@@ -4721,7 +4721,7 @@ fn build_system_prompt(cfg: &Config, workspace: &PathBuf, opts: &TurnOptions) ->
         };
         let mut raw = expand_placeholders(&cfg.system_prompt_raw, &ctx);
         if opts.plan_mode {
-            raw.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. Produce a plan and use todo_write to track it.\n");
+            raw.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. After exploring, submit your plan with the submit_plan tool and wait for approval.\n");
         }
         return raw;
     }
@@ -4739,7 +4739,7 @@ fn build_system_prompt(cfg: &Config, workspace: &PathBuf, opts: &TurnOptions) ->
     let ctx = PlaceholderCtx { cfg, workspace, opts, session_id: "" };
     let mut s = expand_placeholders(tpl, &ctx);
     if opts.plan_mode {
-        s.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. Produce a plan and use todo_write to track it.\n");
+        s.push_str("\n\nPLAN MODE IS ON. You may only read and plan. Do not write files or run commands. After exploring, submit your plan with the submit_plan tool and wait for approval.\n");
     }
     if !cfg.prefs.is_empty() {
         s.push_str("\n\n# User preferences\n");

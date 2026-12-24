@@ -680,6 +680,57 @@ pub(crate) struct SessionRef {
 
 ---
 
+### 3.5b Plan mode (explore → submit plan → review/approve/revise → execute)
+
+Plan drafts and versions are persisted per session. The agent explores read-only,
+submits a Markdown plan via the `submit_plan` tool, then waits. The client reviews
+the plan in the side panel and approves it, requests changes, or exits plan mode.
+
+**PlanState shape:**
+```rust
+pub struct PlanState {
+    pub active: bool,                 // still in plan mode (false after approve/exit)
+    pub versions: Vec<PlanVersion>,
+    pub current: usize,               // index into `versions`
+}
+pub struct PlanVersion {
+    pub version: u32,
+    pub markdown: String,
+    pub status: String,               // pending | approved | changes_requested
+    pub feedback: String,             // user feedback when status == changes_requested
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+```
+
+#### `GET /api/sessions/{id}/plan`
+Returns the current plan state (or `plan: null` when no draft exists).
+```json
+{ "plan": { "active": true, "current": 0,
+  "versions": [{ "version": 1, "markdown": "# ...", "status": "pending",
+    "feedback": "", "created_at": 1767229200000, "updated_at": 1767229200000 }] } }
+```
+
+#### `POST /api/sessions/{id}/plan/approve`
+Approves the current pending version, exits plan mode, and the backend internally
+starts an execution turn with the approved plan as context. Empty body allowed.
+`200`: `{ "plan": PlanState, "turnId": "t_..." }`; `409` if a turn is running or
+the turn failed to start; `400` if there is no pending plan.
+
+#### `POST /api/sessions/{id}/plan/changes`
+Body: `{ "feedback": "..." }` (required, ≤4000 chars). Marks the current version
+`changes_requested`, stores the feedback, and starts a revision turn that stays in
+plan mode; the agent revises and resubmits via `submit_plan` (new version, old kept).
+`200`: `{ "plan": PlanState, "turnId": "t_..." }`; `409` if busy; `400` if no
+pending plan / feedback empty.
+
+#### `POST /api/sessions/{id}/plan/exit`
+Exits plan mode without approving. History versions are kept. `200`: `{ "plan": PlanState }`.
+
+SSE: `plan.update` carries `{ "plan": PlanState }` (optionally `version: u32`); see §4.5.
+
+---
+
 ### 3.6 Permissions
 
 #### `POST /api/permission`
@@ -1145,6 +1196,152 @@ answers, the request stays pending — which is exactly why the UI checks
 `true` when this process owns a visible main window (the desktop shell), so
 the native dialog is usable. `false` for a browser talking to the server
 directly — the UI must then fall back to the in-app directory browser.
+
+### 3.16 Skill communities — ClawHub / SkillHub (`/api/skills/hub/*`)
+
+Browsing, search, detail, install, uninstall and update for the two
+third-party skill communities. All six endpoints share the same auth /
+Host / Origin guards as the rest of the API (token header or `?token=`),
+and proxy the upstream calls server-side — the client never talks to the
+community directly.
+
+Community skills are installed into the **user** skills root only
+(`~/.parable/skills/<id>`, overridable via `PARABLE_HOME`); they are never
+written into a project directory. A sidecar metadata file
+`<skills-root>/.hub/<id>.json` records source, slug, version and install
+time.
+
+**Community id format** (`<id>` below): `clawhub-<slug>` or `skillhub-<slug>`.
+The slug is restricted to `[a-z0-9._-]`, must start with an alphanumeric,
+and must not contain `..`; anything else returns `400`.
+
+#### Unified item object
+
+`Item` (both sources normalized to the same shape; optional numeric /
+text fields are omitted when the upstream does not provide them):
+
+```json
+{
+  "id": "clawhub-self-improving-agent",
+  "source": "clawhub",
+  "slug": "self-improving-agent",
+  "name": "Self-Improving Agent",
+  "description": "One-line summary, whitespace-collapsed",
+  "author": "pskoett",
+  "version": "4.0.5",
+  "downloads": 12345,
+  "installs": 120,
+  "stars": 12,
+  "updatedAt": 1792672635457,
+  "url": "https://clawhub.ai/pskoett/skills/self-improving-agent"
+}
+```
+
+`iconUrl` may appear on SkillHub items; `installed: true|false` is added
+by the search/browse endpoint.
+
+#### `GET /api/skills/hub/search`
+
+Browse or search both communities.
+
+Query:
+
+| Param | Required | Notes |
+|---|---|---|
+| `source` | optional | `clawhub` or `skillhub`; omitted → both sources |
+| `q` | optional | free-text keyword; omitted → trending/latest list |
+
+Response:
+
+```json
+{
+  "items": [ /* Item[], each with `installed` */ ],
+  "sources": { "clawhub": "ok", "skillhub": "failed" },
+  "nextCursors": { "clawhub": "<opaque cursor>" }
+}
+```
+
+One source failing only marks that entry `"failed"`; the other source's
+items still return. `500` only when **every** requested source is
+unreachable.
+
+#### `GET /api/skills/hub/detail?id=<id>`
+
+Full metadata plus the SKILL.md body.
+
+Response:
+
+```json
+{ "item": { /* Item */ }, "detail": "SKILL.md body, frontmatter stripped" }
+```
+
+`detail` is omitted when the upstream exposes no readable body. `404`
+when the slug does not exist upstream; `400` on an invalid id.
+
+#### `GET /api/skills/hub/installed?check=1`
+
+Skills already installed from a community, read from the local skills
+root.
+
+- `check=1` (optional): reach each community to compare the latest
+  version; `updatable` is `true` when the local version differs from the
+  latest, `false` when it matches, `null` when the check could not run.
+
+Response:
+
+```json
+{
+  "installed": [
+    { "id": "clawhub-self-improving-agent", "source": "clawhub",
+      "name": "Self-Improving Agent", "version": "4.0.5", "updatable": false }
+  ]
+}
+```
+
+#### `POST /api/skills/hub/install`
+
+Install a community skill.
+
+Body:
+
+```json
+{ "id": "clawhub-self-improving-agent", "overwrite": false }
+```
+
+`overwrite` defaults to `false`; a target directory that already exists
+is rejected with `400` unless `overwrite: true` (the update flow sets it).
+Files are downloaded one-by-one from the upstream manifest, verified by
+SHA256 when declared, staged in a temp directory and atomically renamed
+into place.
+
+Response: `{ "ok": true, "skill": { /* Item */ } }`.
+
+Errors: `400` invalid id / already installed / manifest violates the
+size or file-count limits; `404` manifest has no file list or no
+`SKILL.md`; `500` upstream unreachable.
+
+#### `POST /api/skills/hub/update`
+
+Force-reinstall the latest version of an installed skill (equivalent to
+install with `overwrite: true`).
+
+Body: `{ "id": "<id>" }` → same response shape as install.
+
+#### `POST /api/skills/hub/uninstall`
+
+Remove the skill directory and its sidecar.
+
+Body: `{ "id": "<id>" }` → `{ "ok": true, "removed": true }`.
+
+#### Server-side safety limits
+
+- Host allowlist: exact `clawhub.ai`, `www.clawhub.ai`, `api.skillhub.cn`,
+  `skillhub.cn`, plus suffixes `.clawhub.ai` and `.myqcloud.com` (SkillHub
+  COS CDN). Redirect targets are re-validated against the same allowlist.
+- Per-file 2 MiB, whole skill 20 MiB, at most 200 files; 15 s request
+  timeout; transient 429 / 5xx / transport errors retried twice.
+- Manifest paths are rejected for absolute paths, Windows drive letters,
+  `..` traversal, or NUL bytes.
 
 ---
 
@@ -1827,6 +2024,22 @@ auto-timeout path publishes it.)
 
 **A client must handle all three shapes** — check for the presence of a `goal` key vs `status`.
 
+#### Plan events
+
+**`plan.update`** — `server/routes/sessions.rs` (approve/changes/exit) and
+`tools/mod.rs` (`submit_plan`):
+```rust
+state.hub.publish(&id, "plan.update", json!({"plan": plan}));
+```
+```json
+{ "type":"plan.update", "sessionId":"s_...", "seq":93, "ts":1767229200300,
+  "plan": { "active": true, "current": 0, "versions": [
+    { "version": 1, "markdown": "# ...", "status": "pending",
+      "feedback": "", "created_at": 1767229200000, "updated_at": 1767229200000 } ] } }
+```
+`submit_plan` also sends `version: <u32>` alongside `plan`. The client re-renders
+the plan side panel and opens it when a `pending` version arrives.
+
 #### Schedule / automation events
 
 **`schedule.updated`** — `schedule.rs:783`
@@ -2082,6 +2295,7 @@ queue.error
 steer.drained
 steer.fallback
 goal
+plan.update
 schedule.updated
 term.start
 term.end

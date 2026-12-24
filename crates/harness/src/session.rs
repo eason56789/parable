@@ -145,6 +145,10 @@ pub struct Session {
     /// cost popover (model name, speed, TTFT, token breakdown, cost).
     #[serde(default)]
     pub turn_stats: std::collections::BTreeMap<String, TurnStats>,
+    /// 计划模式状态（探索 → 提交计划 → 审阅/批准/修改 → 执行）。
+    /// 老会话没有此字段，默认 None，读取时按空计划处理。
+    #[serde(default)]
+    pub plan: Option<PlanState>,
 }
 
 /// Per-turn usage snapshot persisted alongside the session so every assistant
@@ -211,6 +215,62 @@ pub struct GoalState {
 
 fn goal_max_rounds() -> u32 {
     32
+}
+
+/// 计划模式里提交的一份计划（版本化保留：修订后旧版本不删除）。
+///
+/// `status` 语义：
+/// - `pending`：已提交，等待用户批准；
+/// - `approved`：用户已批准，随后退出计划模式进入执行；
+/// - `changes_requested`：用户要求修改，反馈写在 `feedback`，agent 在计划
+///   模式内修订并提交下一个版本。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PlanVersion {
+    pub version: u32,
+    pub markdown: String,
+    pub status: String,
+    #[serde(default)]
+    pub feedback: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+/// 会话级计划模式状态：草稿/版本都跟着会话落盘，刷新、重启、切会话可恢复。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PlanState {
+    /// 是否仍处于计划模式（批准/退出后置 false）。
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub versions: Vec<PlanVersion>,
+    /// `versions` 中当前版本的下标。
+    #[serde(default)]
+    pub current: usize,
+}
+
+impl PlanState {
+    /// 当前版本引用（无版本时返回 None）。
+    pub fn current_version(&self) -> Option<&PlanVersion> {
+        self.versions.get(self.current)
+    }
+
+    /// 追加一个新版本，状态 pending，返回新版本号。
+    pub fn push_version(&mut self, markdown: String) -> u32 {
+        let now = crate::event::now_ms();
+        let version = (self.versions.len() as u32) + 1;
+        self.versions.push(PlanVersion {
+            version,
+            markdown,
+            status: "pending".into(),
+            feedback: String::new(),
+            created_at: now,
+            updated_at: now,
+        });
+        self.current = self.versions.len() - 1;
+        version
+    }
 }
 
 impl GoalState {
@@ -526,6 +586,7 @@ impl SessionStore {
             goal: None,
             team: None,
             turn_stats: Default::default(),
+            plan: None,
         };
         if let Err(e) = self.persist(&s).await {
             tracing::error!("session {}: persist failed: {e}", s.meta.id);
@@ -1669,6 +1730,34 @@ impl SessionStore {
         Ok(())
     }
 
+    /// 读取会话的计划模式状态（无草稿时返回 None）。
+    pub async fn get_plan(&self, id: &str) -> Option<PlanState> {
+        self.load(id).await.and_then(|s| s.plan)
+    }
+
+    /// 持久化计划模式状态（`None` 清空计划草稿与版本）。
+    pub async fn set_plan(
+        &self,
+        id: &str,
+        plan: Option<PlanState>,
+    ) -> Result<(), HarnessError> {
+        // cache 未命中先回源磁盘（照 set_goal 的兜底模式）。
+        if !self.cache.lock().await.contains_key(id) {
+            self.load(id)
+                .await
+                .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        }
+        let mut cache = self.cache.lock().await;
+        let s = cache
+            .get_mut(id)
+            .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        s.plan = plan;
+        s.meta.updated_at = crate::event::now_ms();
+        let snapshot = s.clone();
+        self.persist(&snapshot).await?;
+        Ok(())
+    }
+
     /// Search every session's message text for `query`.
     ///
     /// Returns one hit per matching message: the session id/title plus a
@@ -2152,6 +2241,7 @@ mod tests {
             goal: None,
             team: None,
             turn_stats: Default::default(),
+            plan: None,
         };
         store.insert_full(s.clone()).await.expect("first insert ok");
         let back = store.load("s_import1").await.expect("reload");
@@ -2171,6 +2261,7 @@ mod tests {
             goal: None,
             team: None,
             turn_stats: Default::default(),
+            plan: None,
         };
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
@@ -2283,6 +2374,7 @@ mod tests {
             goal: None,
             team: None,
             turn_stats: Default::default(),
+            plan: None,
         };
         assert!(store.insert_full(evil.clone()).await.is_err());
         evil.meta.id = "s_import_ok".into();
@@ -2482,6 +2574,7 @@ mod tests {
             goal: None,
             team: Some(team),
             turn_stats: Default::default(),
+            plan: None,
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Session = serde_json::from_str(&json).expect("deserialize");
@@ -2616,6 +2709,7 @@ mod tests {
                 goal: None,
                 team: None,
                 turn_stats: Default::default(),
+                plan: None,
             })
             .await
             .expect("seed messages");
@@ -2772,6 +2866,7 @@ mod tests {
             goal: None,
             team: None,
             turn_stats: Default::default(),
+            plan: None,
         }
     }
 
