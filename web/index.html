@@ -761,6 +761,21 @@ body.chat .chips{max-height:0;opacity:0;margin-top:0}
 .disc{text-align:center;color:var(--fg2);font-size:12px;max-height:0;opacity:0;overflow:hidden;transition:max-height calc(.7s * var(--animd)),opacity calc(.7s * var(--animd)),margin calc(.7s * var(--animd))}
 body.chat .disc{max-height:30px;opacity:1;margin-top:8px}
 
+/* —— 输入框上方：项目 / Git 信息条（对标 MeowCode） —— */
+#projbar{display:flex;align-items:center;gap:6px;max-width:var(--w);margin:0 auto 8px;padding:0 10px;height:28px;min-width:0;background:var(--input);border:.5px solid var(--line);border-radius:12px;color:var(--fg2);font:500 12px/1 var(--sans);cursor:pointer;transition:background-color calc(.2s * var(--animd)),border-color calc(.2s * var(--animd)),color calc(.2s * var(--animd));overflow:hidden}
+#projbar:hover{background:var(--hov);color:var(--fg)}
+#projbar[hidden]{display:none}
+#projbar svg{width:14px;height:14px;flex:none}
+#projbar .pb-proj{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
+#projbar .pb-proj .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#projbar .pb-git{display:flex;align-items:center;gap:6px;flex:none;min-width:0}
+#projbar .pb-sep{width:1px;height:12px;background:var(--line);flex:none}
+#projbar .pb-chip{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:8px;background:var(--hov);white-space:nowrap}
+#projbar .pb-chip b{font-weight:600;font-variant-numeric:tabular-nums}
+#projbar .pb-dirty.hot{color:var(--accent)}
+#projbar .pb-muted{opacity:.7}
+#projbar .pb-upstream{opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 /* —— 底部状态栏 —— */
 #sbar{display:flex;justify-content:center;gap:8px;margin-top:0;opacity:0;transform:translateY(8px);pointer-events:none;transition:margin calc(.5s * var(--animd)),opacity calc(.4s * var(--animd)),transform calc(.4s * var(--animd))}
 body.chat #sbar{margin-top:10px;opacity:1;transform:none;pointer-events:auto}
@@ -3148,6 +3163,9 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
   #spbody .box .tools .ms>span{max-width:none}
   .disc{font-size:10.5px;max-height:20px}
   body.chat .disc{margin-top:6px;max-height:20px}
+  /* 项目/Git 信息条：窄屏收窄间距，隐藏 upstream 次要信息 */
+  #projbar{margin-bottom:6px;height:26px;padding:0 8px;gap:5px}
+  #projbar .pb-upstream{display:none}
 
   /* ---- 设置页：标签与控件竖排，分段控件铺满一行 ---- */
   .sr{grid-template-columns:1fr;gap:8px;align-items:start;padding:13px 0}
@@ -3178,6 +3196,7 @@ body.kbopen{height:var(--vvh,100%)}
 @media(max-width:420px){
   #tb>.ib{width:40px;height:40px}
   .ub{max-width:90%}
+  #projbar .pb-up{display:none}
 }
 /* 横过来的手机（高 390~430）：竖向空间比宽度更紧，顶栏和问候语都收一档 */
 @media(max-height:520px) and (max-width:1024px){
@@ -3428,6 +3447,7 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
           <div class="qhd"><span class="qdot"></span><span id="qtitle"></span><span id="qmode" class="qmode"></span><button id="qresume" hidden></button></div>
           <div id="qlist"></div>
         </div>
+        <div id="projbar" hidden role="button" tabindex="0" aria-label=""></div>
         <div class="box">
           <div id="sl"></div>
           <div id="atref" role="listbox" aria-label="文件引用"></div>
@@ -4029,6 +4049,7 @@ const L = {
     wsAdd:'添加工作区', wsAddPick:'用系统对话框选择文件夹', wsAddPickH:'打开系统自带的文件夹选择窗口，可以新建文件夹。',
     wsCur2:'正在使用', wsSetCur:'设为当前', wsRemove:'移除', wsRemoveConfirm:'从列表里移除这个工作区？',
     wsNoneBtn:'不在项目中工作', wsNoneBtnH:'不绑定任何目录，Parable 回退到服务启动目录工作。',
+    pb_nonrepo:'非 Git 仓库', pb_dirty:'{n} 改动', pb_open_git:'打开 Git 管理面板',
     wsEmptyList:'还没有添加工作区。点上面的按钮选一个文件夹开始。',
     wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
     wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
@@ -4478,6 +4499,7 @@ const L = {
     wsAdd:'Add workspace', wsAddPick:'Pick a folder with the system dialog', wsAddPickH:'Opens the system folder picker, where you can also create new folders.',
     wsCur2:'In use', wsSetCur:'Use this one', wsRemove:'Remove', wsRemoveConfirm:'Remove this workspace from the list?',
     wsNoneBtn:'Work outside a project', wsNoneBtnH:'Bind no directory; Parable falls back to the service start directory.',
+    pb_nonrepo:'Not a Git repo', pb_dirty:'{n} changes', pb_open_git:'Open Git panel',
     wsEmptyList:'No workspaces yet. Pick a folder with the button above.',
     wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
     wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
@@ -11120,6 +11142,8 @@ function dispatch(ev) {
     // 本轮已结束：任何还没停的数字盘立即定格，不能「已工作 N 秒」了还在跳。
     settleAllRolls();
     INFLIGHT[ev.sessionId] = false;
+    // 轮次结束后文件落盘：节流刷新上方项目/Git 信息条。
+    pbRefresh();
     delete INFLIGHT_TURN[ev.sessionId];
     // 记下「这一轮在哪个会话跑完、跑了多久」。当前会话走下面的正常收尾
     // 路径（stopSpin 定格计时条并隐藏时间戳）；别的会话没有可定格的气泡，
@@ -21557,6 +21581,9 @@ function ensureEvents() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureEvents(); });
 addEventListener('focus', ensureEvents);
+// 窗口重新聚焦 / 从后台回到前台：节流刷新项目/Git 信息条（外部改动了文件）。
+addEventListener('focus', () => pbRefresh());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pbRefresh(); });
 
 /**
  * 断线重连（以及 boot）后恢复：GET /api/pending 拿回挂起的权限请求，
@@ -21610,6 +21637,7 @@ async function loadServerStatus() {
     // 工作区列表另拉一次：/api/status 只给当前项，列表要走 /api/workspaces。
     wsRefresh();
     wsPaint();
+    pbRefresh(true);
     let dirty = false;
     if (r.model && r.model !== S.model) { S.model = r.model; dirty = true; }
     if (r.permissionMode && r.permissionMode !== S.perm) { S.perm = r.permissionMode; dirty = true; }
@@ -26408,6 +26436,108 @@ function wsApplyCurrent(path) {
     r2WsLoad(''); r2GitLoad(); r2LoadEnv();
   }
   wsPaint();
+  // 切换 / 添加 / 移除工作区后，信息条立即按新项目强制刷新。
+  pbRefresh(true);
+}
+
+/* ==================================================================
+   输入框上方：项目 / Git 信息条（对标 MeowCode）
+   ------------------------------------------------------------------
+   仅在已绑定工作区（在项目中工作）时显示；非 Git 仓库时退化为项目名 +
+   「非 Git 仓库」标记；接口失败保持上一次渲染、不崩界面。
+   数据复用既有 /api/git/status：branch / detached / files(dirty) /
+   upstream / ahead / behind。刷新带 3s 节流、单飞并发控制与工作区去重。
+   ================================================================== */
+const PB_MIN_GAP = 3000;
+const PB_cache = { ws: '', st: null, err: false };
+let PB_pending = false;
+let PB_lastAt = 0;
+let PB_timer = null;
+
+/** 有绑定工作区才算「在项目中工作」；明确选「不在项目中」或未选都隐藏。 */
+function pbVisible() { return !!WS.workspace; }
+
+function pbName(path) {
+  if (!path) return '';
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : path;
+}
+
+/** 点击信息条：跳到侧栏 Git 管理面板（复用已有 Git 标签，没有再新开）。 */
+function pbOpenGit() {
+  const ex = SP.tabs.find(x => x.kind === 'git');
+  if (ex) spSelect(ex.id);
+  else spOpen('git');
+}
+
+function pbRender() {
+  const bar = $('#projbar');
+  if (!bar) return;
+  if (!pbVisible()) { bar.hidden = true; bar.innerHTML = ''; bar.removeAttribute('title'); return; }
+  const ws = WS.workspace;
+  const st = PB_cache.st;
+  let html = '<span class="pb-proj"><span data-ic="folder"></span><span class="nm">' + esc(pbName(ws)) + '</span></span>';
+  if (st && st.is_repo) {
+    const dirty = Array.isArray(st.files) ? st.files.length : 0;
+    const ahead = +st.ahead || 0, behind = +st.behind || 0;
+    let git = '<span class="pb-sep"></span><span class="pb-git">';
+    git += '<span class="pb-chip"><span data-ic="git"></span><b>' + esc(st.detached ? 'HEAD' : (st.branch || 'HEAD')) + '</b></span>';
+    if (dirty > 0) git += '<span class="pb-chip pb-dirty hot">' + esc(t('pb_dirty').replace('{n}', dirty)) + '</span>';
+    if (ahead > 0 || behind > 0) {
+      git += '<span class="pb-chip pb-up"><span class="pb-muted">↑' + ahead + '</span><span class="pb-muted">↓' + behind + '</span></span>';
+    }
+    if (st.upstream) git += '<span class="pb-chip pb-upstream">' + esc(st.upstream) + '</span>';
+    git += '</span>';
+    html += git;
+    bar.title = ws + '\n' + t('pb_open_git');
+  } else if (!PB_cache.err) {
+    html += '<span class="pb-sep"></span><span class="pb-git"><span class="pb-chip pb-muted">' + esc(t('pb_nonrepo')) + '</span></span>';
+    bar.title = ws;
+  } else {
+    bar.title = ws;
+  }
+  bar.innerHTML = html;
+  bar.querySelectorAll('[data-ic]').forEach(e => e.innerHTML = ic(e.dataset.ic));
+  if (!bar._pbBound) {
+    bar._pbBound = true;
+    bar.addEventListener('click', pbOpenGit);
+    bar.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pbOpenGit(); }
+    });
+  }
+  bar.hidden = false;
+}
+
+async function pbFetch() {
+  if (!pbVisible()) { PB_cache.ws = ''; PB_cache.st = null; PB_cache.err = false; pbRender(); return; }
+  if (PB_pending) return;
+  PB_pending = true;
+  try {
+    const res = await api('/git/status', { timeout: 10000 });
+    PB_cache.st = (res && res.status) || null;
+    PB_cache.err = false;
+    PB_cache.ws = WS.workspace;
+  } catch (e) {
+    // 非仓库 / 离线 / 后端异常：保留上一次渲染，仅标记错误，不再显示非仓库段。
+    PB_cache.err = true;
+  } finally {
+    PB_pending = false;
+    PB_lastAt = Date.now();
+    pbRender();
+  }
+}
+
+/** 节流刷新：force=true（工作区切换）立即拉；否则 ≥3s 间隔，单飞，期间合并到一次。 */
+function pbRefresh(force) {
+  if (!pbVisible()) { pbRender(); return; }
+  clearTimeout(PB_timer);
+  PB_timer = null;
+  if (PB_pending) return;
+  if (!force && Date.now() - PB_lastAt < PB_MIN_GAP) {
+    PB_timer = setTimeout(() => pbRefresh(true), PB_MIN_GAP - (Date.now() - PB_lastAt));
+    return;
+  }
+  pbFetch();
 }
 
 /** 从服务端拉工作区列表与当前项。 */
