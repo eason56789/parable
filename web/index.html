@@ -258,6 +258,8 @@ body.chat #main::after{opacity:1}
 .uatt{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;justify-content:flex-end}
 .uatt .att{background:var(--input);border:.5px solid var(--line)}
 .a{margin:14px 0 18px;font-family:var(--chat);font-size:var(--fs);line-height:var(--lh,1.5)}
+/* 助手正文长不可断 token / 长 URL 在窄屏必须断行，不能把整条 .ab/.a 顶出横向滚动 */
+.ab{overflow-wrap:anywhere}
 /* 密度：只动消息之间的留白，不动字号——ZCode 的 compact 也是这样。 */
 .dens-compact .a{margin:8px 0 17px}
 .dens-airy .a{margin:20px 0 34px}
@@ -459,9 +461,11 @@ body.chat #main::after{opacity:1}
 .pickm .mi.on>div>div{color:var(--fg)}
 .cnote .sp{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--fg2);border-top-color:transparent;animation:skspin .8s linear infinite;flex:none}
 #spbody .box{max-width:none;margin:0}
-#spbody .spsc .box{width:calc(100% - 40px);max-width:var(--w);margin:0 auto 4px;
-  flex:none;padding:14px 12px 10px 14px;border-radius:20px}
-#spbody .spsc .box textarea{height:24px;max-height:110px;font:16px/1.5 var(--sans)}
+/* 辅助对话输入框：与主对话 .box 同一套规则（max-width var(--w)、居中、20px 中缝、
+   20px 圆角、内距、focus-within 行为由主对话 .box 提供）；这里只做容器宽度兜底，
+   不再覆盖字号/行高/圆角/内距等排版属性。 */
+#spbody .spsc .box{width:100%;max-width:var(--w);margin:0 auto;flex:none}
+#spbody .spsc .box textarea{height:24px;max-height:200px;font:16px/1.5 var(--sans)}
 /* /goal 持久目标徽标（输入框上方） */
 #goalbar{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:5px 10px;border:.5px solid var(--line);border-radius:9px;background:var(--side);font:12px var(--sans);color:var(--fg2);overflow:hidden;white-space:nowrap}
 #goalbar.on{display:flex}
@@ -503,18 +507,8 @@ body.chat #main::after{opacity:1}
 .qeditact button:hover{background:var(--hov);color:var(--fg)}
 .steerline{margin:8px 0;padding:6px 9px;border-left:2px solid var(--warn);border-radius:0 7px 7px 0;background:color-mix(in srgb,var(--warn) 7%,transparent);color:var(--fg2);font:12px var(--sans);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 @keyframes spin{to{transform:rotate(360deg)}}
-/* 生成中计时条（替代原 Claude 风格小球）：回答下方一行「工作中 x 秒」 */
-.wk{display:flex;align-items:center;gap:7px;font:12px var(--sans);color:var(--fg2);margin-top:2px;
-    opacity:0;transform:translateY(3px);
-    transition:opacity calc(.4s * var(--animd)),transform calc(.4s * var(--animd))}
-.wk.on{opacity:1;transform:none}
-.wk .wd{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none;
-    animation:wdp calc(1.6s * var(--animd)) ease-in-out infinite}
-@keyframes wdp{0%,100%{opacity:.35;transform:scale(.75)}50%{opacity:1;transform:scale(1)}}
-.wk.done{opacity:1;transform:none}
-/* 收尾后计时条会被移进「已工作」折叠条，这里必须整行撤掉，不能只设透明 */
-.wk:not(.on):not(.done){display:none}
-.wk.done .wd{animation:none;opacity:.55;transform:none}
+/* 旧式底部计时条 .wk 已移除：生成中/收尾状态统一走顶部 .wktop（ZCode 式开合头），
+   与主对话同一条代码路径，不再维护两套计时行样式。 */
 /* ---- 顶部状态行（ZCode 式）：运行中「工作中 x 秒」钉在消息最上方不收起；
    完成后变「已工作 x 秒」开合头，点击折叠过程、只留最后一条消息 ---- */
 /* 下边距 10px 与 .th / .tgrp 的节奏一致：思考块自带 4px 上下内边距，
@@ -773,8 +767,8 @@ body.chat .chips{max-height:0;opacity:0;margin-top:0}
 body.chat .disc{max-height:30px;opacity:1;margin-top:8px}
 
 /* —— 输入框上方：项目切换 chip + 次要 Git 徽标（对标 MeowCode） —— */
-#projbar{display:flex;align-items:center;gap:8px;max-width:var(--w);margin:0 auto 8px;min-width:0}
-#projbar[hidden]{display:none}
+.projbar,#projbar{display:flex;align-items:center;gap:8px;max-width:var(--w);margin:0 auto 8px;min-width:0}
+.projbar[hidden],#projbar[hidden]{display:none}
 .pb-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:28px;padding:0 10px;border:.5px solid var(--line);background:var(--input);border-radius:10px;color:var(--fg);font:500 12px/1 var(--sans);cursor:pointer;transition:background-color calc(.2s * var(--animd)),border-color calc(.2s * var(--animd)),color calc(.2s * var(--animd));min-width:0}
 .pb-chip:hover{background:var(--hov)}
 .pb-chip .pb-ic{width:14px;height:14px;flex:none;color:var(--fg2)}
@@ -2212,25 +2206,22 @@ body.desktop #iv-close{top:calc(46px + 12px)}
    覆盖字号或间距，两边就会再次走偏。
    内边距与主对话 #chat 的左右 20px 对齐，输入框 .box 也是 calc(100% - 40px)，
    三者同一条中缝。 */
-.spsc{padding:0;display:flex;flex-direction:column;height:100%}
-.spsc .msgs{flex:1;min-height:0;overflow:auto;padding:20px 20px 4px;display:flex;flex-direction:column}
+.spsc{padding:0 20px;display:flex;flex-direction:column;height:100%}
+/* 消息列与主对话 #chat > .col 同一套：max-width var(--w)、居中、自身 padding 0；
+   左右 20px 中缝由 .spsc 容器提供（对齐 #chat 的左右内距）。
+   用户气泡的 max-width 仍归主对话 .ub 管（85%），这里不能改成 100%，
+   否则长消息会从「收缩气泡」变成整条横杠。 */
+.spsc .msgs{flex:1;min-height:0;overflow:auto;width:100%;max-width:var(--w);margin:0 auto;
+  padding:0;display:flex;flex-direction:column}
 .spsc .msgs>.msg{flex:none;min-width:0;max-width:100%}
 .spsc .msgs>.msg.err{color:var(--uch4);font:13px/1.6 var(--sans);white-space:pre-wrap;word-break:break-word}
-/* 窄栏兜底：正文不许溢出；用户气泡的 max-width 仍归主对话的 .ub 管（85%），
-   这里不能改成 100%，否则长消息会从「收缩气泡」变成整条横杠。 */
 .spsc .msgs .ab{max-width:100%;overflow-wrap:anywhere}
-/* 工具卡区：间距跟主对话的 .tgrp 一致，空的时候整个收掉 */
-.spsc .stools{margin:.55em 0}
-.spsc .stools:empty{display:none}
-.spcbar{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;padding:8px 10px 10px}
-.spcbar .sbtn{padding:4px 9px;font-size:11.5px}
-.spsc .in{border-top:.5px solid var(--line);padding:9px 10px;display:flex;gap:8px;align-items:flex-end}
-.spsc .in textarea{flex:1;min-width:0;resize:none;max-height:110px;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--input);color:var(--fg);font:13px var(--sans);outline:0}
-.spsc .in textarea:focus{border-color:var(--fg2)}
-.spsc .pm{padding:8px 12px;margin:0 12px 8px;border:.5px solid var(--line);border-radius:9px;background:var(--hov);font-size:12px}
-.spsc .pm .cmd{font:12px var(--mono);word-break:break-all;margin-bottom:6px}
-.spsc .pm button{border:1px solid var(--line);background:var(--input);color:var(--fg);border-radius:7px;padding:4px 10px;font:12px var(--sans);cursor:pointer;margin-right:6px}
-.spsc .pm button:hover{background:var(--fg);color:var(--bg)}
+/* 空态：复用主对话 .gr / .chips 构图，侧栏宽度下 chips 换行、不横向溢出 */
+.spc-empty{flex:none;width:100%;max-width:var(--w);margin:0 auto;padding:18px 0 0}
+.spc-empty .gr{font-size:26px;margin-bottom:16px}
+.spc-empty .chips{margin-top:0}
+/* 统计栏：复用主对话 #sbar / .sbtn 规则，仅保留上下留白 */
+.spcbar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:8px 0 10px}
 /* 后台智能体对话（侧栏只读视图） */
 .spag{display:flex;flex-direction:column;height:100%;min-height:0}
 .spagh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:11px 14px;border-bottom:.5px solid var(--line);background:var(--side)}
@@ -3224,6 +3215,7 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
 
   /* ---- 输入区：贴底 + 安全区，控件给足指头面积 ---- */
   #comp{padding:0 10px calc(8px + env(safe-area-inset-bottom,0px))}
+  .spsc{padding:0 10px}
   .box{border-radius:18px;padding:12px 10px 8px 12px}
   .tools{margin-top:6px;gap:2px}
   .ms{padding:6px 6px}
@@ -3243,8 +3235,8 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
   #spbody .box .tools .ms>span{max-width:none}
   .disc{font-size:10.5px;max-height:20px}
   body.chat .disc{margin-top:6px;max-height:20px}
-  /* 项目切换 chip：窄屏收窄间距 */
-  #projbar{margin-bottom:6px;gap:6px}
+  /* 项目切换 chip：窄屏收窄间距（主对话与侧聊同一份 .projbar 规则） */
+  .projbar,#projbar{margin-bottom:6px;gap:6px}
   .pb-chip{height:26px;padding:0 8px}
 
   /* ---- 设置页：标签与控件竖排，分段控件铺满一行 ---- */
@@ -5259,6 +5251,11 @@ function apply(pushToServer) {
   const cj = t('chips').map((c, i) => '<button data-p="' + i + '">' + c + '</button>').join('');
   if (apply.cj !== cj) { apply.cj = cj; $('#chips').innerHTML = cj; }
   if (!gAnim) $('#gt').textContent = greet();
+  // 辅助对话打开时跟随刷新占位 / 建议 chips / 胶囊 / 项目条（语言、主题切换同步）。
+  try {
+    const spTab = SP.tabs.find(x => x.kind === 'sidechat' && x.id === SP.active);
+    if (spTab) { const host = $('#spbody'); if (host) { spSideChrome(host, spTab); spSideSync(host, spTab); } }
+  } catch (e) {}
 
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -25258,6 +25255,35 @@ async function spSideChatInit(tab) {
   }
 }
 
+/** 侧聊顶部状态行：与主对话 wktop 同一套 class / 开合 / 折叠语义，复用主对话的
+ *  bindWkTop / wkSetLabel / shimSync / foldTurnProcess，不另起一套底部 .wk 行。 */
+function sideWkPaint(a, t0) {
+  const el = a.querySelector('.wktop');
+  if (!el) return;
+  el.classList.add('on');
+  el.classList.remove('done');
+  const tx = el.querySelector('.wkx');
+  if (tx) {
+    tx.textContent = t('working') + ' ' + fmtDur(Date.now() - (t0 || Date.now()));
+    if (!tx.classList.contains('shim')) { tx.classList.add('shim'); shimSync(tx); }
+  }
+}
+function sideWkStop(a, ms) {
+  const el = a.querySelector('.wktop');
+  if (!el) return;
+  el.classList.remove('on');
+  el.classList.add('done');
+  const tx = el.querySelector('.wkx');
+  if (tx) {
+    tx.classList.remove('shim');
+    tx.style.backgroundPosition = '';
+    tx.style.removeProperty('--spread');
+    if (ms != null) wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(ms)));
+  }
+  const folded = foldTurnProcess(a);
+  a.classList.toggle('nofold', !folded);
+}
+
 function spRenderSideChat(host, tab) {
   const st = tab.st;
   st.msgs = st.msgs || [];
@@ -25268,11 +25294,21 @@ function spRenderSideChat(host, tab) {
     host.dataset.sc = tab.id;
     host.innerHTML =
       '<div class="spsc">' +
+        '<div class="spc-empty" id="spc-empty" hidden>' +
+          '<div class="gr"><h1 id="spc-gt"></h1></div>' +
+          '<div class="chips" id="spc-chips"></div>' +
+        '</div>' +
         '<div class="msgs" id="spc-msgs"></div>' +
         '<div id="spc-perm"></div>' +
+        '<div class="projbar" id="spc-projbar" hidden>' +
+          '<button class="pb-chip" id="spc-chip" type="button" aria-haspopup="true" aria-expanded="false">' +
+            '<span class="pb-ic" data-ic="folder"></span><span class="pb-name"></span><span class="pb-chev" data-ic="chev"></span>' +
+          '</button>' +
+          '<button class="pb-git" id="spc-git" type="button" hidden title=""></button>' +
+        '</div>' +
         '<div class="box">' +
           '<div id="spc-atts"></div>' +
-          '<textarea id="spc-in" rows="1" placeholder="' + esc(S.lang === 'zh' ? '回复 Parable…' : 'Reply to Parable…') + '"></textarea>' +
+          '<textarea id="spc-in" rows="1" placeholder="' + esc(t('ph2')) + '"></textarea>' +
           '<div class="tools">' +
             '<button class="ib" id="spc-att" title="' + esc(S.lang === 'zh' ? '添加附件' : 'Add attachment') + '">' + ic('clip') + '</button>' +
             '<button class="ms" id="spc-pm">' + ic('tune') + '<span id="spc-pml"></span></button>' +
@@ -25325,78 +25361,89 @@ function spSideSync(host, tab) {
     // 就地编辑中：跳过这个节点，别把 textarea 和保存/取消按钮冲掉。
     if (n.dataset.editing === '1') return;
     if (m.role === 'assistant') {
-      // 骨架一次建好：工具卡片区 + 正文区（.ab 就是主对话的正文类）。
-      // 之后只增量更新，不再整块重画，否则每来一个 text.delta 都会把工具卡片
-      // 重建一遍。
+      // 骨架一次建好：顶部状态行 .wktop + 正文 .ab + 操作行 .arow，与主对话 aMsg
+      // 同一套 DOM/CSS 路径。之后只增量更新，不再整块重画，否则每来一个
+      // text.delta 都会把工具卡片重建一遍。
       // 也要检查子节点是否真的存在：spSideEdit 会清空 innerHTML，如果只信
       // dataset.init，后面 querySelector('.ab') 会拿到 null 并抛异常。
-      if (!n.dataset.init || !n.querySelector('.stools') || !n.querySelector('.ab')) {
-        n.innerHTML = '<div class="stools"></div><div class="ab"></div>';
+      if (!n.dataset.init || !n.querySelector('.wktop') || !n.querySelector('.ab') || !n.querySelector('.arow')) {
+        n.innerHTML =
+          '<div class="wktop on"><span class="wkd"></span><span class="wkx"></span>' +
+          '<span class="wkchev">' + ic('chev') + '</span></div>' +
+          '<div class="ab"></div>' +
+          '<div class="arow"><div class="acts"></div><span class="ts"></span></div>';
         n.dataset.init = '1';
         delete n.dataset.tx;
+        bindWkTop(n);
       }
-      const toolsBox = n.querySelector('.stools');
       const ab = n.querySelector('.ab');
-      // 工具卡片：按 callId 复用节点；结果到达后 fillToolCard 整体重写。
-      (m.tools || []).forEach(t => {
-        let card = [...toolsBox.querySelectorAll('[data-call]')]
-          .find(el => el.dataset.call === t.id);
-        if (!card) {
-          card = toolCard(toolsBox, t.id, t.name, toolDesc(t.name, t.args || {}));
-          card.dataset.args = JSON.stringify(t.args || {});
-          card.classList.remove('msg');
-        }
-        if (t.display) fillToolCard(card, t.display, t.ok !== false, t.title);
-      });
+      // 先写正文（整段重建会清空 .ab），再挂工具卡：顺序不能反，否则卡片会被
+      // 正文重建抹掉。工具卡按 callId 复用节点，直接挂进 .ab（与主对话同一 DOM 路径）。
       if (ab.dataset.tx !== m.text) {
         ab.dataset.tx = m.text;
         ab.innerHTML = '';
         renderBlocks(ab, m.text || '');
       }
-      // 用时行：生成中「工作中 x 秒」，结束后定格「已工作 x 秒」
-      let wk = n.querySelector('.wk');
-      if (st.streaming && m === st.msgs[st.msgs.length - 1]) {
-        if (!wk) { wk = document.createElement('div'); wk.className = 'wk on'; wk.innerHTML = '<i class="wd"></i><span class="wtx"></span>'; n.append(wk); }
-        const tx = wk.querySelector('.wtx');
-        if (tx) tx.textContent = t('working') + ' ' + fmtDur(Date.now() - (st.t0 || Date.now()));
-        wk.classList.add('on');
-        wk.classList.remove('done');
-      } else if (m.doneMs) {
-        if (!wk) { wk = document.createElement('div'); wk.className = 'wk'; wk.innerHTML = '<i class="wd"></i><span class="wtx"></span>'; n.append(wk); }
-        const tx = wk.querySelector('.wtx');
-        if (tx) tx.textContent = t('worked').replace('{t}', fmtDur(m.doneMs));
-        wk.classList.add('done');
-        wk.classList.remove('on');
+      (m.tools || []).forEach(t => {
+        let card = [...ab.querySelectorAll('[data-call]')]
+          .find(el => el.dataset.call === t.id);
+        if (!card) {
+          card = toolCard(ab, t.id, t.name, toolDesc(t.name, t.args || {}));
+          card.dataset.args = JSON.stringify(t.args || {});
+          card.classList.remove('msg');
+        }
+        if (t.display) fillToolCard(card, t.display, t.ok !== false, t.title);
+      });
+      // 顶部状态行：生成中「工作中 x 秒」走光，结束后定格「已工作 x 秒」开合头。
+      const running = st.streaming && m === st.msgs[st.msgs.length - 1];
+      if (running) {
+        sideWkPaint(n, st.t0);
+      } else {
+        // 收尾后再分组（与主对话 stopSpin 同序：分组 → 组头重绘 → 过程收壳）。
+        compactToolRuns(ab);
+        tgSettle(n);
+        sideWkStop(n, m.doneMs);
       }
-      // 操作行：按钮靠左、时间靠右（和主对话一致），只有结束后的消息才有
+      // 操作行：按钮靠左、时间靠右（与主对话一致）；生成中先藏起按钮与时间，
+      // 收尾后再显形（主对话 setActs 同语义）。侧聊消息不带逐条用量，故不画
+      // 主对话的 costwrap 用量按钮，避免出现空按钮。
       let ar = n.querySelector('.arow');
-      if (m.ts) {
-        if (!ar) {
-          ar = document.createElement('div');
-          ar.className = 'arow';
-          ar.innerHTML = '<div class="acts show">' +
-            '<button class="ib" data-sa="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
-            '<button class="ib" data-sa="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
-            '<button class="ib" data-sa="edit" title="' + t('editmsg') + '">' + ic('edit') + '</button>' +
-            '<button class="ib danger" data-sa="del" title="' + t('delmsg') + '">' + ic('trash') + '</button>' +
-            '</div>' +
-            '<span class="ts">' + esc(fmtWhen(m.ts)) + '</span>';
-          // 四按钮的语义和主对话一致：复制 / 重新生成 / 编辑正文 / 删除。
-          // 侧聊会话是 fork 出来的，服务端下标 = fork 前历史条数 + 本地非错误消息序号。
-          ar.onclick = ev => {
-            const b = ev.target.closest('[data-sa]');
-            if (!b) return;
-            const k = b.dataset.sa;
-            if (k === 'copy') { copyText(m.text || ''); return; }
-            const at = spSideIdx(tab, i);
-            if (k === 're') spSideRegen(tab, i, at);
-            else if (k === 'edit') spSideEdit(tab, i, at, n, m);
-            else if (k === 'del') spSideDel(tab, i, at);
-          };
-          n.append(ar);
-        } else {
-          const ts = ar.querySelector('.ts');
-          if (ts) ts.textContent = fmtWhen(m.ts);
+      if (!ar) {
+        ar = document.createElement('div');
+        ar.className = 'arow';
+        ar.innerHTML = '<div class="acts"></div><span class="ts"></span>';
+        // 四按钮语义和主对话一致：复制 / 重新生成 / 编辑正文 / 删除。
+        // 侧聊会话是 fork 出来的，服务端下标 = fork 前历史条数 + 本地非错误消息序号。
+        ar.onclick = ev => {
+          const b = ev.target.closest('[data-sa]');
+          if (!b) return;
+          const k = b.dataset.sa;
+          if (k === 'copy') { copyText(m.text || ''); return; }
+          const at = spSideIdx(tab, i);
+          if (k === 're') spSideRegen(tab, i, at);
+          else if (k === 'edit') spSideEdit(tab, i, at, n, m);
+          else if (k === 'del') spSideDel(tab, i, at);
+        };
+        n.append(ar);
+      }
+      const acts = ar.querySelector('.acts');
+      if (acts && !acts.dataset.built) {
+        acts.dataset.built = '1';
+        acts.innerHTML =
+          '<button class="ib" data-sa="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
+          '<button class="ib" data-sa="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
+          '<button class="ib" data-sa="edit" title="' + t('editmsg') + '">' + ic('edit') + '</button>' +
+          '<button class="ib danger" data-sa="del" title="' + t('delmsg') + '">' + ic('trash') + '</button>';
+      }
+      const ts = ar.querySelector('.ts');
+      if (running) {
+        acts && acts.classList.remove('show');
+        if (ts) ts.classList.add('hide');
+      } else {
+        acts && acts.classList.add('show');
+        if (ts) {
+          if (m.ts) ts.textContent = fmtWhen(m.ts);
+          ts.classList.remove('hide');
         }
       }
     } else if (m.role === 'error') {
@@ -25411,6 +25458,21 @@ function spSideSync(host, tab) {
       if (ub.textContent !== m.text) ub.textContent = m.text;
     }
   });
+  // 空态：无消息时渲染与主对话同构的问候 + 建议 chips（点击填入输入框）。
+  const empty = host.querySelector('#spc-empty');
+  if (empty) {
+    empty.hidden = list.length > 0;
+    if (!empty.hidden) {
+      const gt = host.querySelector('#spc-gt');
+      if (gt) gt.textContent = greet();
+      const chips = host.querySelector('#spc-chips');
+      const cj = S.lang + '|' + t('chips').join('|');
+      if (chips && chips.dataset.cj !== cj) {
+        chips.dataset.cj = cj;
+        chips.innerHTML = t('chips').map((c, i) => '<button data-p="' + i + '">' + esc(c) + '</button>').join('');
+      }
+    }
+  }
   spSidePending(host, tab);
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
   if (atBottom || st.streaming) box.scrollTop = box.scrollHeight;
@@ -25421,6 +25483,8 @@ function spSideChrome(host, tab) {
   if (!host || !tab) return;
   if (host.id === 'spbody' && tab.id !== SP.active) return;   // 别写到别的标签上
   const st = tab.st;
+  // 项目条：与主对话同一份 pbRenderBar 填充，仅挂在侧聊自己的 DOM 上。
+  pbRenderBar(host.querySelector('#spc-projbar'), host.querySelector('#spc-chip'), host.querySelector('#spc-git'));
   const pml = host.querySelector('#spc-pml');
   if (pml) pml.textContent = t('p_' + S.perm);
   const mtx = host.querySelector('#spc-mltx');
@@ -25432,6 +25496,7 @@ function spSideChrome(host, tab) {
   if (lvx) lvx.textContent = t('l' + S.lvl);
   const sd = host.querySelector('#spc-send');
   const inp = host.querySelector('#spc-in');
+  if (inp) inp.placeholder = t('ph2');
   if (sd && inp) {
     sd.innerHTML = ic(st.streaming ? 'stop' : 'send');
     sd.disabled = !st.streaming && !inp.value.trim() && !(st.atts || []).length;
@@ -25445,7 +25510,8 @@ function spSideBind(host, tab) {
     // 用 0 作基线量：先设 auto 再读 scrollHeight，在 flex 容器里量到的是被拉伸
     // 后的高度（实测空输入框也能量出 150px，composer 就变成一个大气球）。
     inp.style.height = '0px';
-    inp.style.height = Math.max(24, Math.min(112, inp.scrollHeight || 24)) + 'px';
+    // 高度上限与主对话 textarea 一致（200px）。
+    inp.style.height = Math.max(24, Math.min(200, inp.scrollHeight || 24)) + 'px';
   };
   inp.addEventListener('input', () => { fit(); spSideChrome(host, tab); });
   // 首次挂载时也要量一次：面板刚插入 DOM 时量到的 scrollHeight 是被拉伸过的，
@@ -25494,6 +25560,19 @@ function spSideBind(host, tab) {
   host.append(fi);
   host.querySelector('#spc-att').onclick = () => fi.click();
   fi.onchange = () => { spSideAddFiles(host, tab, fi.files); fi.value = ''; };
+  // 项目条：chip 打开主对话同款项目浮层（复用 pbOpen/pbClose），Git 徽标跳 Git 面板。
+  const chipEl = host.querySelector('#spc-chip'), gitEl = host.querySelector('#spc-git');
+  if (chipEl) chipEl.onclick = ev => { ev.stopPropagation(); if (PB_open) pbClose(); else pbOpen(chipEl); };
+  if (gitEl) gitEl.onclick = ev => { ev.stopPropagation(); pbOpenGit(); };
+  // 建议 chips：点击填入输入框（与主对话 chips 同语义，不直接发送）。
+  const chips = host.querySelector('#spc-chips');
+  if (chips) chips.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-p]');
+    if (!b) return;
+    const inp2 = host.querySelector('#spc-in');
+    inp2.value = (t('cp')[+b.dataset.p] || '');
+    fit(); inp2.focus(); spSideChrome(host, tab);
+  });
   fit();
 }
 
@@ -26109,7 +26188,7 @@ function spSideEdit(tab, i, at, node, m) {
   bar.style.cssText = 'opacity:1;transform:none;justify-content:flex-start';
   bar.innerHTML = '<button class="btn" data-save>' + t('save') + '</button>' +
                   '<button class="btn" data-cancel>' + t('close') + '</button>';
-  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .stools/.ab 还在，
+  // 关键：骨架标记必须一起清掉。否则 spSideSync 会以为 .wktop/.ab/.arow 还在，
   // 直接去取 ab.dataset.tx 时抛 TypeError，整个侧聊从此不再刷新。
   node.innerHTML = '';
   delete node.dataset.init;
@@ -26878,13 +26957,11 @@ function pbOpenGit() {
   else spOpen('git');
 }
 
-function pbRender() {
-  const bar = $('#projbar'), chip = $('#pb-chip'), git = $('#pb-git');
+/** 项目条渲染（共享）：主对话 #projbar 与侧聊 #spc-projbar 走同一份填充逻辑，
+ *  只是挂在不同 DOM 上，不绑错 id。 */
+function pbRenderBar(bar, chip, git) {
   if (!bar || !chip || !git) return;
-  const q = $('#pb-q'), nw = $('#pb-new');
-  if (q) q.placeholder = t('pb_search');
-  if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
-  if (!pbVisible()) { bar.hidden = true; pbClose(); return; }
+  if (!pbVisible()) { bar.hidden = true; return; }
   const ws = WS.workspace;
   const name = ws ? pbName(ws) : t('wsNoneBtn');
   chip.querySelector('.pb-name').textContent = name;
@@ -26903,6 +26980,19 @@ function pbRender() {
     git.hidden = true;
   }
   bar.hidden = false;
+}
+
+function pbRender() {
+  const bar = $('#projbar'), chip = $('#pb-chip'), git = $('#pb-git');
+  if (!bar || !chip || !git) return;
+  const q = $('#pb-q'), nw = $('#pb-new');
+  if (q) q.placeholder = t('pb_search');
+  if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
+  if (!pbVisible()) { bar.hidden = true; pbClose(); return; }
+  pbRenderBar(bar, chip, git);
+  // 辅助对话侧聊里的项目条走同一份填充，工作区切换后同步刷新。
+  const sBar = document.querySelector('#spbody .spsc .projbar');
+  if (sBar) pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'));
   if (PB_open) pbListRender();
 }
 
@@ -26944,8 +27034,9 @@ function pbListRender() {
 }
 
 /** 视口夹取：优先贴 chip 上方，空间不够再向下；横向不越界。 */
+let pbAnchor = null;   // 浮层锚点：主对话 chip 或侧聊 chip 点击时记录
 function pbPlace() {
-  const pop = $('#pb-pop'), chip = $('#pb-chip');
+  const pop = $('#pb-pop'), chip = pbAnchor || $('#pb-chip');
   if (!pop || !chip) return;
   const r = chip.getBoundingClientRect();
   const w = Math.min(300, innerWidth - 16);
@@ -26958,15 +27049,17 @@ function pbPlace() {
   pop.style.top = top + 'px';
 }
 
-function pbOpen() {
+function pbOpen(anchor) {
   const pop = $('#pb-pop');
   if (!pop) return;
+  pbAnchor = anchor || $('#pb-chip');
   // #comp 带 transform，fixed 子元素会被锚定到 #comp；挂到 body 才按视口定位。
   if (pop.parentElement !== document.body) document.body.append(pop);
   document.querySelectorAll('.pop.open').forEach(p => p.classList.remove('open'));
   pbListRender();
   pop.classList.add('open');
-  $('#pb-chip').setAttribute('aria-expanded', 'true');
+  const mc = $('#pb-chip');
+  if (mc) mc.setAttribute('aria-expanded', 'true');
   PB_open = true;
   pbPlace();
   setTimeout(() => { const q = $('#pb-q'); if (q) { q.value = ''; q.focus(); } }, 30);
