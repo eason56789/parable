@@ -1940,6 +1940,122 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spdiff .dl.nowrap{white-space:pre;overflow-x:auto}
 
 .spdiff .dl.m .sg{color:var(--uch4)}
+/* Git 管理面板 */
+.gwrap{display:flex;flex-direction:column;min-height:100%;font-family:var(--sans)}
+.gbar{padding:8px 10px 6px;border-bottom:.5px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:6px}
+.gbar-top{display:flex;align-items:center;gap:6px;min-width:0}
+.gbranch{flex:1;min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--fg);font:12px var(--mono);outline:0}
+.gbranch:focus{border-color:var(--fg2)}
+.gup{font:10.5px var(--mono);color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.gab{font:10.5px var(--mono);color:var(--fg2);display:flex;gap:4px;align-items:center;white-space:nowrap}
+.gab b{color:var(--accent);font-weight:600}
+.gbar-acts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.gbtn{border:1px solid var(--line);background:var(--input);color:var(--fg);border-radius:7px;padding:4px 8px;font:11.5px var(--sans);cursor:pointer;white-space:nowrap;line-height:1.35;transition:background-color calc(.15s * var(--animd)),border-color calc(.15s * var(--animd))}
+.gbtn:hover{background:var(--hov)}
+.gbtn:disabled{opacity:.45;cursor:default}
+.gbtn.pri{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.gbtn.pri:hover{opacity:.88;background:var(--fg)}
+.gbtn.danger{color:#d9534f;border-color:color-mix(in srgb,#d9534f 35%,var(--line))}
+.gbtn.danger:hover{background:color-mix(in srgb,#d9534f 12%,transparent)}
+.gbtn.sm{padding:2px 6px;font-size:11px;border-radius:6px}
+.giconb{width:27px;height:27px;display:grid;place-items:center;padding:0;flex:none}
+.giconb svg{width:14px;height:14px}
+.gnav{display:flex;gap:2px;padding:6px 8px 0;border-bottom:.5px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--bg)}
+.gnav::-webkit-scrollbar{display:none}
+.gtab{flex:none;border:0;background:transparent;color:var(--fg2);font:11.5px var(--sans);padding:6px 8px 7px;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.gtab:hover{color:var(--fg)}
+.gtab.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.gcnt{font:10px var(--mono);color:var(--fg2);background:var(--hov);border-radius:999px;padding:0 5px;line-height:1.55}
+.gcnt.warn{color:#d9534f;background:color-mix(in srgb,#d9534f 12%,transparent)}
+.gnotice{margin:8px 10px 0;padding:7px 9px;border-radius:8px;font:11px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;border:1px solid var(--line);display:flex;gap:6px;align-items:flex-start}
+.gnotice.ok{border-color:color-mix(in srgb,var(--uch2) 40%,var(--line));background:color-mix(in srgb,var(--uch2) 8%,transparent)}
+.gnotice.err{border-color:color-mix(in srgb,#d9534f 40%,var(--line));background:color-mix(in srgb,#d9534f 8%,transparent);color:#c0392b}
+.gnotice .gntx{flex:1;min-width:0}
+.gnotice .gnx{border:0;background:transparent;color:var(--fg2);cursor:pointer;padding:0 2px;font-size:12px;line-height:1.2;flex:none}
+.gmain{padding:10px 10px 34px;min-width:0}
+.gsec-t{font:600 11px var(--sans);color:var(--fg2);letter-spacing:.03em;margin:12px 0 6px;display:flex;align-items:center;gap:6px;min-height:22px}
+.gsec-t:first-child{margin-top:0}
+.gsec-t .gsp{flex:1}
+.gsec-t .gbtn{font-weight:400}
+.gcommit{border:1px solid var(--line);border-radius:10px;background:var(--input);padding:8px;margin-bottom:10px}
+.gcommit textarea{width:100%;box-sizing:border-box;min-height:58px;max-height:180px;resize:vertical;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);font:12px/1.5 var(--mono);padding:7px 8px;outline:0}
+.gcommit textarea:focus{border-color:var(--fg2)}
+.gcommit-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.gchk{display:inline-flex;align-items:center;gap:4px;font:11px var(--sans);color:var(--fg2);cursor:pointer;user-select:none}
+.gchk input{accent-color:var(--accent);margin:0}
+.gcommit-row .gmeta{flex:1;min-width:0;font:10.5px var(--mono);color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gop{border:1px solid color-mix(in srgb,#d97706 45%,var(--line));background:color-mix(in srgb,#d97706 8%,transparent);border-radius:10px;padding:8px;margin-bottom:10px}
+.gop-h{display:flex;align-items:center;gap:6px;font:600 12px var(--sans);color:#b45309;margin-bottom:4px}
+.gop-h .gsp{flex:1}
+.gconf-list{margin:4px 0 0;display:flex;flex-direction:column;gap:4px}
+.gconf-row{display:flex;flex-direction:column;gap:4px;padding:5px 6px;border-radius:6px;background:var(--bg);border:.5px solid var(--line)}
+.gconf-row .gpath{font:11.5px var(--mono);word-break:break-all}
+.gdots{display:flex;gap:4px;flex-wrap:wrap}
+.gfile{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;font:12px var(--mono);cursor:pointer;min-width:0}
+.gfile:hover{background:var(--hov)}
+.gfile.picked{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.gfile .gpick{flex:none;width:13px;height:13px;margin:0;accent-color:var(--accent);cursor:pointer}
+.gfile .gst{flex:none;width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font:700 10px var(--sans);color:#fff;background:var(--fg2)}
+.gfile .gst.M{background:var(--uch3)}.gfile .gst.A{background:var(--uch2)}.gfile .gst.D{background:var(--uch4)}.gfile .gst.R{background:var(--uch5)}.gfile .gst.U{background:#d97706}.gfile .gst.T{background:#8b5cf6}
+.gfile .gnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gfile .gorig{flex:none;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2);font-size:10.5px}
+.gfile .gacts{display:flex;gap:2px;flex:none;margin-left:auto}
+.gmini{border:0;background:transparent;color:var(--fg2);cursor:pointer;padding:2px 4px;border-radius:5px;font:10.5px var(--sans);white-space:nowrap}
+.gmini:hover{background:var(--hov);color:var(--fg)}
+.gmini.pri{color:var(--accent)}
+.gmini.danger:hover{color:#d9534f}
+.gempty{padding:26px 12px;text-align:center;color:var(--fg2);font-size:12px;line-height:1.7}
+.gempty .gic{font-size:23px;display:block;margin-bottom:4px;opacity:.65}
+.gdhdr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.gdhdr .gpath{flex:1;min-width:80px;font:12px var(--mono);word-break:break-all}
+.gdhdr .gbtns{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.gblock{margin-bottom:10px;border:.5px solid var(--line);border-radius:9px;overflow:hidden}
+.ghunk-h{display:flex;align-items:center;gap:6px;padding:4px 8px;background:var(--hov);font:10.5px var(--mono);color:var(--fg2)}
+.ghunk-h .ghh{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghunk-h .gbtns{display:flex;gap:2px;flex:none}
+.gl{display:flex;padding:0 8px;white-space:pre-wrap;word-break:break-word;font:11.5px/1.55 var(--mono)}
+.gl .gsg{flex:none;width:13px;color:var(--fg2);user-select:none}
+.gl.p{background:color-mix(in srgb,var(--uch2) 14%,transparent)}
+.gl.p .gsg{color:var(--uch2)}
+.gl.m{background:color-mix(in srgb,var(--uch4) 14%,transparent)}
+.gl.m .gsg{color:var(--uch4)}
+.gnote{padding:8px 10px;color:var(--fg2);font:11.5px var(--sans)}
+.gpre{margin:0;padding:8px 10px;background:var(--input);border:1px solid var(--line);border-radius:8px;font:11.5px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;color:var(--fg)}
+.glist{border:.5px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.grow{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:.5px solid var(--line);font:12px var(--sans);min-width:0}
+.grow:last-child{border-bottom:0}
+.grow.gclick{cursor:pointer}
+.grow.gclick:hover{background:var(--hov)}
+.grow .gmain-txt{flex:1;min-width:0}
+.gsubj{font:12.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gmeta{font:10.5px var(--mono);color:var(--fg2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gchev{color:var(--fg2);font-size:15px;flex:none}
+.grow .gbtn{align-self:center}
+.gbadge{display:inline-flex;align-items:center;font:10px var(--sans);padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--fg2);white-space:nowrap;flex:none}
+.gbadge.cur{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--accent)}
+.gbadge.warn{border-color:color-mix(in srgb,#d97706 45%,var(--line));color:#b45309}
+.grow .gname{font:12px var(--mono);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.gform{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:7px;border:1px dashed var(--line);border-radius:9px;margin-bottom:9px;background:var(--bg)}
+.gform input[type=text],.gform input:not([type]){flex:1;min-width:90px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--input);color:var(--fg);font:11.5px var(--mono);outline:0}
+.gform input:focus{border-color:var(--fg2)}
+.gform input.gsm{flex:0 1 110px;min-width:70px}
+.gdetail{border:.5px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--bg)}
+.gdetail .gdsubj{font:600 13px/1.4 var(--sans);margin:0 0 4px}
+.gdetail .gdbody{white-space:pre-wrap;word-break:break-word;font:11.5px/1.55 var(--mono);color:var(--fg2);margin:4px 0 8px;max-height:180px;overflow:auto}
+.gfilestat{display:flex;align-items:center;gap:6px;padding:3px 0;font:11.5px var(--mono)}
+.gfilestat .gnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gfilestat .ga{color:var(--diff-add);font-weight:600}.gfilestat .gd{color:var(--diff-del);font-weight:600}
+.gblame{display:flex;flex-direction:column;font:11.5px/1.5 var(--mono)}
+.gblame-row{display:grid;grid-template-columns:36px 62px 88px minmax(0,1fr);gap:6px;padding:2px 6px;border-bottom:.5px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.gblame-row:hover{background:var(--hov)}
+.gblame-row .gln{color:var(--fg2);text-align:right;user-select:none}
+.gblame-row .ghash{color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gblame-row .gauth{color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gblame-row .gtxt{white-space:pre-wrap;word-break:break-word}
+.gpathline{font:11px var(--mono);color:var(--fg2);word-break:break-all;margin-bottom:4px}
+.gwrap.busy{opacity:.86}
+.gwrap.busy .gbtn{pointer-events:none;opacity:.55}
+@media(max-width:560px){.gblame-row{grid-template-columns:30px 54px 72px minmax(0,1fr);font-size:10.5px}.gup{max-width:90px}}
 /* 终端面板 */
 .spterm{padding:0;display:flex;flex-direction:column;height:100%}
 .spterm .log{padding:10px 14px;font:12px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;flex:1;min-height:0;overflow:auto;color:var(--fg)}
@@ -4149,6 +4265,7 @@ const L = {
     sp_browser:'内置浏览器', sp_browser_h:'Parable 自有浏览器——地址栏导航/后退/前进/刷新/点击截图皆与 agent 操作共用同一视图，实况刷新。',
     sp_term:'终端', sp_term_h:'运行命令和查看输出。',
     sp_review:'审查', sp_review_h:'查看代码变更与差异。',
+  sp_git:'Git 管理', sp_git_h:'暂存、提交、分支、历史、远端、标签、贮藏与工作树。',
     sp_deploy:'部署', sp_deploy_h:'查看站点、部署记录和用量。',
     sp_sidechat:'辅助对话', sp_sidechat_h:'在侧边面板中继续对话。',
     sp_open:'打开', sp_close:'关闭', sp_max:'全屏', sp_unmax:'退出全屏',
@@ -4602,6 +4719,7 @@ const L = {
     sp_browser:'Built-in browser', sp_browser_h:'A Parable-owned browser — address bar, back/forward/reload and click-on-screenshot all share the same view with the agent, live-refreshed.',
     sp_term:'Terminal', sp_term_h:'Run commands and see their output.',
     sp_review:'Review', sp_review_h:'Inspect code changes and diffs.',
+  sp_git:'Git', sp_git_h:'Stage, commit, branches, history, remotes, tags, stashes and worktrees.',
     sp_deploy:'Deploy', sp_deploy_h:'Review sites, deploy records and usage.',
     sp_sidechat:'Side conversation', sp_sidechat_h:'Keep chatting in the side panel.',
     sp_open:'Open', sp_close:'Close', sp_max:'Expand', sp_unmax:'Exit full screen',
@@ -21553,6 +21671,7 @@ function spSnapSt(tb) {
   else if (k === 'agent') { out.sid = s.sid || ''; out.name = s.name || ''; out.task = s.task || ''; out.status = s.status || ''; }
   else if (k === 'changes') { out.sid = s.sid || ''; out.turn = s.turn || ''; out.path = s.path || ''; }
   else if (k === 'terminal') { out.tid = s.tid || ''; out.title = s.title || ''; }
+  else if (k === 'git') { out.view = s.view || 'changes'; }
   // review / deploy：内容全部在服务端，恢复时渲染函数自己会重拉。
   return out;
 }
@@ -21727,6 +21846,7 @@ const SP_KIND = {
   browser:  { ic: 'globe',    t: 'sp_browser',  d: 'sp_browser_h' },
   terminal: { ic: 'terminal', t: 'sp_term',     d: 'sp_term_h' },
   review:   { ic: 'git',      t: 'sp_review',   d: 'sp_review_h' },
+  git:      { ic: 'git',      t: 'sp_git',      d: 'sp_git_h' },
   deploy:   { ic: 'art',      t: 'sp_deploy',   d: 'sp_deploy_h' },
   sidechat: { ic: 'chat',     t: 'sp_sidechat', d: 'sp_sidechat_h' },
   agent:    { ic: 'user',     t: 'sp_agent',    d: 'sp_agent_h' },
@@ -22266,6 +22386,7 @@ const spRenderers = {
   browser: (host, tab) => spRenderBrowser(host, tab),
   terminal: (host, tab) => spRenderTerminal(host, tab),
   review: (host, tab) => spRenderReview(host, tab),
+  git: (host, tab) => spRenderGit(host, tab),
   deploy: (host, tab) => spRenderDeploy(host, tab),
   sidechat: (host, tab) => spRenderSideChat(host, tab),
   agent: (host, tab) => spRenderAgent(host, tab)
@@ -22273,7 +22394,7 @@ const spRenderers = {
 
 /** 启动器：新标签页的卡片网格。 */
 function spRenderLauncher(host) {
-  const kinds = ['files', 'browser', 'terminal', 'review', 'deploy', 'sidechat'];
+  const kinds = ['files', 'browser', 'terminal', 'review', 'git', 'deploy', 'sidechat'];
   host.innerHTML = '<div class="spl"><h2>' + esc(t('sp_title')) + '</h2>' +
     '<p>' + esc(t('sp_title_h')) + '</p><div class="splg">' +
     kinds.map(k => {
@@ -22721,6 +22842,1062 @@ async function spGitDiff(tab, path) {
       h.lines.map(l => '<div class="dl ' + (l.sign === '+' ? 'p' : l.sign === '-' ? 'm' : '') + '">' +
         '<span class="sg">' + esc(l.sign) + '</span><span>' + esc(l.text) + '</span></div>').join('') +
       '</div>').join('');
+}
+
+/* ------------------------------------------------------------ Git 管理面板 */
+/* 完整 Git 客户端：暂存区（文件 + hunk）、提交/amend/选择性提交、分支
+   切换/创建/合并/变基/删除、cherry-pick、历史/show/blame、远端 fetch/pull/
+   push、标签、stash、冲突解决与 worktree 管理。 */
+
+function gz() { return S.lang === 'zh'; }
+function gl(zh, en) { return gz() ? zh : en; }
+function gDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+  const p = n => (n < 10 ? '0' : '') + n;
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function gStateInfo(f) {
+  const st = (f && f.state) || 'modified';
+  if (st === 'conflicted') return { l: '!', c: 'U' };
+  if (st === 'untracked') return { l: '?', c: 'U' };
+  const map = {
+    added: ['A', 'A'], deleted: ['D', 'D'], renamed: ['R', 'R'], copied: ['C', 'C'],
+    modified: ['M', 'M'], typechange: ['T', 'T'], ignored: ['I', 'I']
+  };
+  const m = map[st] || ['M', 'M'];
+  return { l: m[0], c: m[1] };
+}
+function gPickPaths(st) {
+  const files = (st.status && st.status.files) || [];
+  const have = new Set(files.map(f => f.path));
+  return Object.keys(st.pick || {}).filter(p => st.pick[p] && have.has(p));
+}
+
+function spGitInit(tab) {
+  const st = tab.st || (tab.st = {});
+  if (!st.view) st.view = 'changes';
+  if (!st.pick) st.pick = {};
+  if (st.commitMsg == null) st.commitMsg = '';
+  return st;
+}
+
+function spRenderGit(host, tab) {
+  spGitInit(tab);
+  host.innerHTML = '<div class="gwrap" id="git-wrap">' +
+    '<div class="gbar" id="git-bar"></div><div class="gnav" id="git-nav"></div><div id="git-notice"></div>' +
+    '<div class="gmain" id="git-main"><div class="spempty">…</div></div></div>';
+  spGitPaintAll(tab);
+  spGitRefresh(tab);
+}
+
+async function spGitRefresh(tab) {
+  if (!SP.tabs.includes(tab)) return;
+  const st = spGitInit(tab);
+  const seq = st._seq = (st._seq || 0) + 1;
+  st.loading = true;
+  spGitPaintBar(tab);
+  try {
+    const sr = await api('/git/status');
+    if (seq !== st._seq || !SP.tabs.includes(tab)) return;
+    st.status = sr.status || { is_repo: false, files: [] };
+    st.error = null;
+    if (!st.status.is_repo) {
+      st.loading = false;
+      if (SP.active === tab.id) spGitPaintAll(tab);
+      return;
+    }
+    // 先用 status 立即渲染，分支/历史等附属数据随后补齐，避免暂存等操作看起来迟钝。
+    if (SP.active === tab.id) spGitPaintAll(tab);
+    const rs = await Promise.allSettled([
+      api('/git/branches'), api('/git/remotes'), api('/git/log?limit=80'),
+      api('/git/stash'), api('/git/worktrees')
+    ]);
+    if (seq !== st._seq || !SP.tabs.includes(tab)) return;
+    if (rs[0].status === 'fulfilled') st.branches = rs[0].value.branches || null;
+    if (rs[1].status === 'fulfilled') st.remotes = rs[1].value.remotes || [];
+    if (rs[2].status === 'fulfilled') st.commits = rs[2].value.commits || [];
+    if (rs[3].status === 'fulfilled') st.stashes = rs[3].value.stashes || [];
+    if (rs[4].status === 'fulfilled') st.worktrees = rs[4].value.worktrees || [];
+    const have = new Set((st.status.files || []).map(f => f.path));
+    Object.keys(st.pick).forEach(p => { if (st.pick[p] && !have.has(p)) delete st.pick[p]; });
+  } catch (e) {
+    if (seq !== st._seq) return;
+    st.error = (e && e.message) ? e.message : String(e);
+  } finally {
+    if (seq === st._seq) {
+      st.loading = false;
+      if (SP.tabs.includes(tab) && SP.active === tab.id) spGitPaintAll(tab);
+    }
+  }
+}
+
+function spGitPaintAll(tab) {
+  if (!SP.tabs.includes(tab) || SP.active !== tab.id) return;
+  spGitPaintBar(tab);
+  spGitPaintNav(tab);
+  spGitPaintNotice(tab);
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const wrap = $('#git-wrap');
+  if (wrap) wrap.classList.toggle('busy', !!st.busy);
+  if (st.loading && !st.status) { main.innerHTML = '<div class="spempty">…</div>'; return; }
+  if (!st.status) {
+    main.innerHTML = '<div class="gempty">' + esc(st.error || gl('加载失败', 'Failed to load')) + '</div>';
+    return;
+  }
+  if (!st.status.is_repo) { spGitPaintNotRepo(main, tab); return; }
+  if (st.diff) { spGitPaintDiff(tab); return; }
+  if (st.commitDetail) { spGitPaintCommitDetail(tab); return; }
+  if (st.blame) { spGitPaintBlame(tab); return; }
+  if (st.view === 'history') return spGitPaintHistory(tab);
+  if (st.view === 'branches') return spGitPaintBranches(tab);
+  if (st.view === 'remotes') return spGitPaintRemotes(tab);
+  if (st.view === 'stash') return spGitPaintStash(tab);
+  if (st.view === 'worktrees') return spGitPaintWorktrees(tab);
+  spGitPaintChanges(tab);
+}
+
+function spGitPaintBar(tab) {
+  const bar = $('#git-bar');
+  if (!bar) return;
+  const st = spGitInit(tab);
+  const s = st.status;
+  if (!s || !s.is_repo) {
+    bar.innerHTML = '<div class="gbar-top"><span class="gup">' + esc(gl('Git', 'Git')) + '</span></div>';
+    return;
+  }
+  const local = (st.branches && st.branches.local) || [];
+  const remote = (st.branches && st.branches.remote) || [];
+  let opts = '';
+  if (s.detached) opts += '<option value="__detached" selected>' + esc(gl('(分离 HEAD)', '(detached HEAD)')) + '</option>';
+  local.forEach(b => {
+    const cur = !s.detached && b.name === s.branch;
+    opts += '<option value="b:' + esc(b.name) + '"' + (cur ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+  });
+  if (!local.some(b => b.name === s.branch) && !s.detached) {
+    opts += '<option value="b:' + esc(s.branch) + '" selected>' + esc(s.branch) + '</option>';
+  }
+  remote.forEach(b => {
+    opts += '<option value="r:' + esc(b.name) + '">' + esc(b.name) + '</option>';
+  });
+  const ab = (s.ahead || s.behind) ? '<span class="gab">' +
+    (s.ahead ? '<b>↑' + s.ahead + '</b>' : '') + (s.behind ? '<span>↓' + s.behind + '</span>' : '') + '</span>' : '';
+  const up = s.upstream ? '<span class="gup" title="' + esc(s.upstream) + '">' + esc(s.upstream) + '</span>'
+    : '<span class="gup">' + esc(gl('无上游', 'no upstream')) + '</span>';
+  const opTxt = s.operation ? ({ merge: gl('合并中', 'merging'), rebase: gl('变基中', 'rebasing'),
+    'cherry-pick': gl('cherry-pick 中', 'cherry-picking'), revert: gl('revert 中', 'reverting'), bisect: 'bisect' }[s.operation] || s.operation) : '';
+  bar.innerHTML =
+    '<div class="gbar-top">' +
+      '<select class="gbranch" id="git-branch-sel" title="' + esc(gl('切换分支', 'Switch branch')) + '">' + opts + '</select>' +
+      '<button class="gbtn giconb" id="git-refresh" title="' + esc(gl('刷新', 'Refresh')) + '"' + (st.loading ? ' disabled' : '') + '>↻</button>' +
+    '</div>' +
+    '<div class="gbar-acts">' +
+      '<span class="gbadge cur" title="' + esc(gl('当前分支', 'Current branch')) + '">' + esc(s.branch || 'HEAD') + '</span>' +
+      up + ab + (opTxt ? '<span class="gbadge warn">' + esc(opTxt) + '</span>' : '') +
+      '<span style="flex:1"></span>' +
+      '<button class="gbtn sm" id="git-new-branch-btn">＋ ' + esc(gl('分支', 'Branch')) + '</button>' +
+      '<button class="gbtn sm" id="git-fetch-btn">' + esc(gl('抓取', 'Fetch')) + '</button>' +
+      '<button class="gbtn sm" id="git-pull-btn">' + esc(gl('拉取', 'Pull')) + '</button>' +
+      '<button class="gbtn sm pri" id="git-push-btn">' + esc(gl('推送', 'Push')) + '</button>' +
+    '</div>';
+  const sel = bar.querySelector('#git-branch-sel');
+  if (sel) sel.onchange = () => {
+    const v = sel.value || '';
+    if (!v || v === '__detached') return;
+    if (v.startsWith('b:')) {
+      const name = v.slice(2);
+      if (name === s.branch) return;
+      spGitRun(tab, '/git/branch/switch', { name: name }, { okMsg: gl('已切换到 ', 'Switched to ') + name });
+    } else if (v.startsWith('r:')) {
+      const name = v.slice(2);
+      spGitRun(tab, '/git/branch/switch', { name: name }, { okMsg: gl('已切换到 ', 'Switched to ') + name });
+    }
+  };
+  bar.querySelector('#git-refresh').onclick = () => spGitRefresh(tab);
+  bar.querySelector('#git-new-branch-btn').onclick = () => {
+    st.view = 'branches'; st.diff = null; st.commitDetail = null; st.blame = null;
+    spGitPaintAll(tab);
+    const inp = $('#git-new-branch'); if (inp) inp.focus();
+  };
+  bar.querySelector('#git-fetch-btn').onclick = () => spGitNet(tab, 'fetch');
+  bar.querySelector('#git-pull-btn').onclick = () => spGitNet(tab, 'pull');
+  bar.querySelector('#git-push-btn').onclick = () => spGitNet(tab, 'push');
+}
+
+function spGitNet(tab, kind) {
+  const st = spGitInit(tab);
+  const s = st.status || {};
+  if (!s.is_repo) return;
+  const up = s.upstream || '';
+  const slash = up.indexOf('/');
+  let remote = slash > 0 ? up.slice(0, slash) : '';
+  let branch = slash > 0 ? up.slice(slash + 1) : '';
+  const remotes = st.remotes || [];
+  if (!remote && remotes.length) {
+    const orig = remotes.find(r => r.name === 'origin');
+    remote = (orig || remotes[0]).name;
+  }
+  if (kind !== 'fetch' && s.detached) {
+    toast(gl('分离 HEAD 状态无法拉取或推送', 'Cannot pull/push on detached HEAD'));
+    return;
+  }
+  let body = {};
+  if (kind === 'fetch') body = { remote: remote || '' };
+  if (kind === 'pull') {
+    if (up) body = {};
+    else {
+      if (!remote) { toast(gl('尚未配置远端', 'No remote configured')); return; }
+      body = { remote: remote, branch: s.branch };
+    }
+  }
+  if (kind === 'push') {
+    if (!remote) { toast(gl('尚未配置远端', 'No remote configured')); return; }
+    if (up) body = { remote: remote, branch: branch || s.branch, set_upstream: false };
+    else body = { remote: remote, branch: s.branch, set_upstream: true };
+  }
+  const okMsg = kind === 'fetch' ? gl('抓取完成', 'Fetched') : kind === 'pull' ? gl('拉取完成', 'Pulled') : gl('推送完成', 'Pushed');
+  spGitRun(tab, '/git/' + kind, body, { okMsg: okMsg });
+}
+
+function spGitPaintNav(tab) {
+  const nav = $('#git-nav');
+  if (!nav) return;
+  const st = spGitInit(tab);
+  if (!st.status || !st.status.is_repo) { nav.innerHTML = ''; return; }
+  const files = st.status.files || [];
+  const conf = files.filter(f => f.conflicted).length;
+  const tabs = [
+    ['changes', gl('变更', 'Changes'), files.length, conf ? 'warn' : ''],
+    ['history', gl('历史', 'History'), '', ''],
+    ['branches', gl('分支', 'Branches'), '', ''],
+    ['remotes', gl('远端', 'Remotes'), '', ''],
+    ['stash', gl('贮藏', 'Stash'), (st.stashes && st.stashes.length) || '', ''],
+    ['worktrees', gl('工作树', 'Worktrees'), '', '']
+  ];
+  nav.innerHTML = tabs.map(t => {
+    const on = st.view === t[0] && !st.diff && !st.commitDetail && !st.blame;
+    return '<button class="gtab' + (on ? ' on' : '') + '" data-gview="' + t[0] + '">' +
+      esc(t[1]) + (t[2] !== '' && t[2] != null ? '<span class="gcnt' + (t[3] ? ' ' + t[3] : '') + '">' + esc(String(t[2])) + '</span>' : '') + '</button>';
+  }).join('');
+  nav.querySelectorAll('[data-gview]').forEach(b => {
+    b.onclick = () => {
+      st.view = b.dataset.gview;
+      st.diff = null; st.commitDetail = null; st.blame = null;
+      if (st.view === 'history' && !st.commits) spGitRefresh(tab); else spGitPaintAll(tab);
+    };
+  });
+}
+
+function spGitPaintNotice(tab) {
+  const box = $('#git-notice');
+  if (!box) return;
+  const st = spGitInit(tab);
+  if (!st.notice || !st.notice.text) { box.innerHTML = ''; return; }
+  const n = st.notice;
+  box.innerHTML = '<div class="gnotice ' + (n.ok ? 'ok' : 'err') + '"><span class="gntx">' + esc(n.text) +
+    '</span><button class="gnx" title="' + esc(gl('关闭', 'Dismiss')) + '">×</button></div>';
+  const x = box.querySelector('.gnx');
+  if (x) x.onclick = () => { st.notice = null; spGitPaintNotice(tab); };
+}
+
+async function spGitRun(tab, path, body, opts) {
+  opts = opts || {};
+  const st = spGitInit(tab);
+  if (st.busy) return null;
+  st.busy = true;
+  const wrap = $('#git-wrap'); if (wrap) wrap.classList.add('busy');
+  let result = null;
+  try {
+    const r = await api(path, { method: 'POST', body: body || {}, timeout: opts.timeout || 180000 });
+    result = r;
+    if (r && typeof r.ok === 'boolean' && !r.ok) {
+      const msg = r.output || gl('操作失败', 'Operation failed');
+      st.notice = { ok: false, text: msg };
+      toast(msg.length > 220 ? msg.slice(0, 220) + '…' : msg);
+    } else {
+      const out = (r && r.output) ? r.output : '';
+      if (opts.okMsg) toast(opts.okMsg);
+      st.notice = out ? { ok: true, text: out } : (opts.okMsg ? { ok: true, text: opts.okMsg } : null);
+      if (opts.after) { try { await opts.after(r); } catch (e) {} }
+    }
+  } catch (e) {
+    const msg = (e && e.message) ? e.message : String(e);
+    st.notice = { ok: false, text: msg };
+    toast(msg.length > 220 ? msg.slice(0, 220) + '…' : msg);
+  } finally {
+    st.busy = false;
+    if (SP.tabs.includes(tab)) {
+      await spGitRefresh(tab);
+      if (SP.active === tab.id) {
+        const w = $('#git-wrap'); if (w) w.classList.remove('busy');
+      }
+    }
+  }
+  return result;
+}
+
+function spGitPaintNotRepo(main, tab) {
+  main.innerHTML = '<div class="gempty"><span class="gic">⎇</span>' +
+    esc(gl('当前工作区还不是 Git 仓库。', 'This workspace is not a Git repository yet.')) +
+    '<div style="margin-top:10px"><button class="gbtn pri" id="git-init-btn">' +
+    esc(gl('初始化 Git 仓库', 'Initialize repository')) + '</button></div></div>';
+  const b = main.querySelector('#git-init-btn');
+  if (b) b.onclick = async () => {
+    if (spGitInit(tab).busy) return;
+    try {
+      await api('/git/init', { method: 'POST', body: {} });
+      toast(gl('已初始化 Git 仓库', 'Repository initialized'));
+      await spGitRefresh(tab);
+    } catch (e) { toast((e && e.message) || String(e)); }
+  };
+}
+
+/* ------------------------------------------------------------ 变更 */
+
+function spGitPaintChanges(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const s = st.status || {};
+  const files = s.files || [];
+  const conflicts = files.filter(f => f.conflicted);
+  const staged = files.filter(f => f.staged && !f.conflicted);
+  const unstaged = files.filter(f => f.worktree && !f.conflicted);
+  let h = '';
+
+  if (s.operation || conflicts.length) {
+    const opName = ({ merge: gl('合并', 'Merge'), rebase: gl('变基', 'Rebase'),
+      'cherry-pick': 'Cherry-pick', revert: 'Revert', bisect: 'Bisect' }[s.operation] || s.operation || gl('Git', 'Git'));
+    h += '<div class="gop"><div class="gop-h"><span>' + esc(opName) + ' ' +
+      esc(gl(conflicts.length ? '遇到冲突' : '进行中', conflicts.length ? 'conflicted' : 'in progress')) + '</span><span class="gsp"></span>' +
+      '<button class="gbtn sm" data-gop="continue">' + esc(gl('继续', 'Continue')) + '</button>' +
+      '<button class="gbtn sm danger" data-gop="abort">' + esc(gl('中止', 'Abort')) + '</button></div>';
+    h += '<div class="gconf-list">' + conflicts.map(f => '<div class="gconf-row"><span class="gpath">' + esc(f.path) +
+      '</span><div class="gdots">' +
+      '<button class="gbtn sm" data-gres="ours" data-path="' + esc(f.path) + '">' + esc(gl('采用 HEAD', 'Take HEAD')) + '</button>' +
+      '<button class="gbtn sm" data-gres="theirs" data-path="' + esc(f.path) + '">' + esc(gl('采用对方', 'Take theirs')) + '</button>' +
+      '<button class="gbtn sm pri" data-gres="stage" data-path="' + esc(f.path) + '">' + esc(gl('标记已解决', 'Mark resolved')) + '</button>' +
+      '<button class="gbtn sm" data-gopen="' + esc(f.path) + '">' + esc(gl('查看', 'View')) + '</button>' +
+      '</div></div>').join('') + '</div></div>';
+  }
+
+  if (files.length || st.amend) {
+    const picks = gPickPaths(st);
+    const pickN = picks.length;
+    const label = pickN ? gl('提交选中 (' + pickN + ')', 'Commit selected (' + pickN + ')')
+      : st.addAll ? gl('暂存全部并提交', 'Stage all & commit')
+      : gl('提交已暂存 (' + staged.length + ')', 'Commit staged (' + staged.length + ')');
+    h += '<div class="gcommit">' +
+      '<textarea id="git-msg" placeholder="' + esc(gl('提交信息…（Ctrl+Enter 提交）', 'Commit message… (Ctrl+Enter)')) + '" spellcheck="false">' + esc(st.commitMsg || '') + '</textarea>' +
+      '<div class="gcommit-row">' +
+        '<label class="gchk"><input type="checkbox" id="git-amend"' + (st.amend ? ' checked' : '') + '> amend</label>' +
+        '<label class="gchk" title="' + esc(gl('提交前先暂存全部更改', 'Stage everything before committing')) + '"><input type="checkbox" id="git-addall"' + (st.addAll ? ' checked' : '') + '> ' + esc(gl('全部暂存', 'Add all')) + '</label>' +
+        '<span class="gmeta" id="git-commit-meta">' + esc(pickN ? gl('已选 ' + pickN + ' 个文件', pickN + ' selected') : gl('已暂存 ' + staged.length + ' 个文件', staged.length + ' staged')) + '</span>' +
+        '<button class="gbtn pri" id="git-commit-btn">' + esc(label) + '</button>' +
+      '</div></div>';
+  }
+
+  if (staged.length) {
+    h += '<div class="gsec-t"><span>' + esc(gl('已暂存更改', 'Staged Changes')) + '</span><span class="gcnt">' + staged.length + '</span>' +
+      '<span class="gsp"></span><button class="gbtn sm" data-gall="unstage">' + esc(gl('全部取消暂存', 'Unstage all')) + '</button></div>' +
+      '<div class="glist">' + staged.map(f => spGitFileRowHtml(st, f, 'staged')).join('') + '</div>';
+  }
+  if (unstaged.length) {
+    h += '<div class="gsec-t"><span>' + esc(gl('未暂存更改', 'Changes')) + '</span><span class="gcnt">' + unstaged.length + '</span>' +
+      '<span class="gsp"></span><button class="gbtn sm" data-gall="stage">' + esc(gl('全部暂存', 'Stage all')) + '</button></div>' +
+      '<div class="glist">' + unstaged.map(f => spGitFileRowHtml(st, f, 'unstaged')).join('') + '</div>';
+  }
+  if (!files.length) {
+    h += '<div class="gempty"><span class="gic">✓</span>' + esc(gl('工作区干净，没有待处理的更改。', 'Working tree clean. Nothing to commit.')) + '</div>';
+  }
+  main.innerHTML = h;
+
+  const ta = main.querySelector('#git-msg');
+  if (ta) {
+    ta.addEventListener('input', () => { st.commitMsg = ta.value; });
+    ta.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); spGitCommit(tab); }
+    });
+  }
+  const amend = main.querySelector('#git-amend');
+  if (amend) amend.addEventListener('change', () => {
+    st.amend = amend.checked;
+    if (st.amend && !st.commitMsg && st.lastMessage && ta) {
+      st.commitMsg = st.lastMessage; ta.value = st.commitMsg;
+    }
+    spGitSyncComposer(tab);
+  });
+  const addAll = main.querySelector('#git-addall');
+  if (addAll) addAll.addEventListener('change', () => { st.addAll = addAll.checked; spGitSyncComposer(tab); });
+  const cb = main.querySelector('#git-commit-btn');
+  if (cb) cb.onclick = () => spGitCommit(tab);
+
+  main.querySelectorAll('[data-gop]').forEach(b => {
+    b.onclick = async () => {
+      const act = b.dataset.gop;
+      if (act === 'abort') {
+        const ok = await confirmBox(gl('中止当前 Git 操作并回到操作前状态？', 'Abort the current Git operation?'), { danger: true, ok: gl('中止', 'Abort') });
+        if (!ok) return;
+      }
+      spGitRun(tab, '/git/operation/' + act, {}, { okMsg: act === 'continue' ? gl('操作继续完成', 'Operation continued') : gl('已中止操作', 'Operation aborted') });
+    };
+  });
+  main.querySelectorAll('[data-gres]').forEach(b => {
+    b.onclick = () => spGitRun(tab, '/git/resolve', { path: b.dataset.path, side: b.dataset.gres },
+      { okMsg: gl('冲突已处理', 'Resolution recorded') });
+  });
+  main.querySelectorAll('[data-gall]').forEach(b => {
+    b.onclick = () => {
+      const act = b.dataset.gall;
+      spGitRun(tab, act === 'stage' ? '/git/stage-all' : '/git/unstage-all', {}, {
+        okMsg: act === 'stage' ? gl('已全部暂存', 'All staged') : gl('已全部取消暂存', 'All unstaged')
+      });
+    };
+  });
+  main.querySelectorAll('.gfile').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('button,input')) return;
+      spGitOpenDiff(tab, row.dataset.gopen);
+    });
+  });
+  main.querySelectorAll('button[data-gopen]').forEach(b => {
+    b.addEventListener('click', e => { e.stopPropagation(); spGitOpenDiff(tab, b.dataset.gopen); });
+  });
+  main.querySelectorAll('.gpick').forEach(c => {
+    c.addEventListener('change', e => {
+      e.stopPropagation();
+      const p = c.dataset.gpick;
+      if (c.checked) st.pick[p] = true; else delete st.pick[p];
+      const row = c.closest('.gfile');
+      if (row) row.classList.toggle('picked', c.checked);
+      spGitSyncComposer(tab);
+    });
+  });
+  main.querySelectorAll('[data-gfact]').forEach(b => {
+    b.addEventListener('click', async e => {
+      e.stopPropagation();
+      const act = b.dataset.gfact;
+      const p = b.dataset.path;
+      const scope = b.dataset.scope;
+      if (act === 'stage') return spGitRun(tab, '/git/stage', { paths: [p] }, { okMsg: gl('已暂存', 'Staged') });
+      if (act === 'unstage') return spGitRun(tab, '/git/unstage', { paths: [p] }, { okMsg: gl('已取消暂存', 'Unstaged') });
+      if (act === 'discard') return spGitDiscardPath(tab, p, b.dataset.untracked === '1');
+    });
+  });
+}
+
+function spGitFileRowHtml(st, f, scope) {
+  const info = gStateInfo(f);
+  const picked = !!st.pick[f.path];
+  const acts = scope === 'staged'
+    ? '<button class="gmini" data-gfact="unstage" data-scope="staged" data-path="' + esc(f.path) + '">' + esc(gl('取消暂存', 'Unstage')) + '</button>'
+    : '<button class="gmini pri" data-gfact="stage" data-scope="unstaged" data-path="' + esc(f.path) + '">' + esc(gl('暂存', 'Stage')) + '</button>' +
+      '<button class="gmini danger" data-gfact="discard" data-scope="unstaged" data-untracked="' + (f.untracked ? '1' : '0') + '" data-path="' + esc(f.path) + '">' + esc(gl('丢弃', 'Discard')) + '</button>';
+  return '<div class="gfile' + (picked ? ' picked' : '') + '" data-gopen="' + esc(f.path) + '" data-scope="' + scope + '">' +
+    '<input type="checkbox" class="gpick" data-gpick="' + esc(f.path) + '"' + (picked ? ' checked' : '') + ' title="' + esc(gl('选择此文件提交', 'Select for commit')) + '">' +
+    '<span class="gst ' + info.c + '">' + esc(info.l) + '</span>' +
+    '<span class="gnm" title="' + esc(f.path) + '">' + esc(f.path) + '</span>' +
+    (f.orig ? '<span class="gorig">← ' + esc(f.orig) + '</span>' : '') +
+    '<span class="gacts">' + acts + '</span></div>';
+}
+
+function spGitSyncComposer(tab) {
+  const st = spGitInit(tab);
+  const btn = $('#git-commit-btn');
+  if (!btn) return;
+  const files = (st.status && st.status.files) || [];
+  const staged = files.filter(f => f.staged && !f.conflicted).length;
+  const picks = gPickPaths(st);
+  const n = picks.length;
+  btn.textContent = n ? gl('提交选中 (' + n + ')', 'Commit selected (' + n + ')')
+    : st.addAll ? gl('暂存全部并提交', 'Stage all & commit')
+    : gl('提交已暂存 (' + staged + ')', 'Commit staged (' + staged + ')');
+  const meta = $('#git-commit-meta');
+  if (meta) meta.textContent = n ? gl('已选 ' + n + ' 个文件', n + ' selected') : gl('已暂存 ' + staged + ' 个文件', staged + ' staged');
+}
+
+function spGitCommit(tab) {
+  const st = spGitInit(tab);
+  if (st.busy) return;
+  const msg = (st.commitMsg || '').trim();
+  if (!msg) {
+    toast(gl('请输入提交信息', 'Commit message required'));
+    const ta = $('#git-msg'); if (ta) ta.focus();
+    return;
+  }
+  const picks = gPickPaths(st);
+  const stagedN = ((st.status && st.status.files) || []).filter(f => f.staged && !f.conflicted).length;
+  if (!picks.length && !st.addAll && !st.amend && !stagedN) {
+    toast(gl('没有已暂存的更改', 'Nothing staged to commit'));
+    return;
+  }
+  const body = { message: msg, amend: !!st.amend, add_all: !!st.addAll && !picks.length };
+  if (picks.length) body.paths = picks;
+  spGitRun(tab, '/git/commit', body, {
+    okMsg: gl('提交成功', 'Committed'),
+    after: () => {
+      st.commitMsg = '';
+      st.pick = {};
+      st.amend = false;
+      st.addAll = false;
+    }
+  });
+}
+
+async function spGitDiscardPath(tab, path, untracked) {
+  const msg = untracked
+    ? gl('删除未跟踪文件 ' + path + '？', 'Delete untracked file ' + path + '?')
+    : gl('丢弃 ' + path + ' 的全部更改？此操作不可恢复。', 'Discard all changes to ' + path + '? This cannot be undone.');
+  const ok = await confirmBox(msg, { danger: true, ok: gl('丢弃', 'Discard') });
+  if (!ok) return;
+  spGitRun(tab, '/git/discard', { paths: [path] }, { okMsg: gl('已丢弃更改', 'Discarded') });
+}
+
+/* ------------------------------------------------------------ 文件 diff / hunk */
+
+function spGitOpenDiff(tab, path) {
+  const st = spGitInit(tab);
+  st.diff = { path: path };
+  st.commitDetail = null;
+  st.blame = null;
+  st.view = 'changes';
+  spGitPaintAll(tab);
+}
+
+function spGitPaintDiff(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const d = st.diff;
+  if (!d) return;
+  main.innerHTML = '<div class="gdhdr"><button class="gbtn" id="gdiff-back">← ' + esc(gl('返回', 'Back')) +
+    '</button><span class="gpath">' + esc(d.path) + '</span></div><div id="gdiff-body"><div class="spempty">…</div></div>';
+  const back = main.querySelector('#gdiff-back');
+  if (back) back.onclick = () => { st.diff = null; spGitPaintAll(tab); };
+  const seq = d._seq = (d._seq || 0) + 1;
+  const f = ((st.status && st.status.files) || []).find(x => x.path === d.path);
+  const q = encodeURIComponent(d.path);
+  const jobs = [
+    api('/git/diff?path=' + q + '&scope=staged'),
+    api('/git/diff?path=' + q + '&scope=unstaged'),
+    (f && f.conflicted) ? api('/fs/file?path=' + q) : Promise.resolve(null)
+  ];
+  Promise.allSettled(jobs).then(rs => {
+    if (st.diff !== d || d._seq !== seq || SP.active !== tab.id) return;
+    const body = main.querySelector('#gdiff-body');
+    if (!body) return;
+    if (rs[0].status === 'rejected' && rs[1].status === 'rejected') {
+      body.innerHTML = '<div class="gempty">' + esc((rs[0].reason && rs[0].reason.message) || String(rs[0].reason)) + '</div>';
+      return;
+    }
+    const stagedDiff = rs[0].status === 'fulfilled' ? (rs[0].value.diff || {}) : {};
+    const unstagedDiff = rs[1].status === 'fulfilled' ? (rs[1].value.diff || {}) : {};
+    const ftext = (rs[2] && rs[2].status === 'fulfilled' && rs[2].value && rs[2].value.file)
+      ? (rs[2].value.file.text || '') : '';
+    spGitPaintDiffBody(tab, body, d.path, f, stagedDiff, unstagedDiff, ftext);
+  });
+}
+
+function spGitPaintDiffBody(tab, body, path, f, stagedDiff, unstagedDiff, ftext) {
+  const st = spGitInit(tab);
+  let h = '<div class="gdhdr" style="margin-bottom:6px"><div class="gbtns">';
+  if (f && f.staged && !f.conflicted) h += '<button class="gbtn sm" data-gdiffact="unstage-file">' + esc(gl('取消暂存文件', 'Unstage file')) + '</button>';
+  if (f && f.worktree && !f.conflicted) h += '<button class="gbtn sm" data-gdiffact="stage-file">' + esc(gl('暂存文件', 'Stage file')) + '</button>';
+  if (f && !f.conflicted) h += '<button class="gbtn sm danger" data-gdiffact="discard-file">' + esc(gl(f.untracked ? '删除文件' : '丢弃更改', f.untracked ? 'Delete file' : 'Discard changes')) + '</button>';
+  if (f && !f.untracked && !f.conflicted) h += '<button class="gbtn sm" data-gdiffact="blame">Blame</button>';
+  h += '</div></div>';
+  if (f && f.conflicted) {
+    h += '<div class="gop"><div class="gop-h"><span>' + esc(gl('冲突文件', 'Conflicted file')) + '</span></div>' +
+      '<div class="gdots">' +
+      '<button class="gbtn sm" data-gres="ours" data-path="' + esc(path) + '">' + esc(gl('采用 HEAD (ours)', 'Take HEAD (ours)')) + '</button>' +
+      '<button class="gbtn sm" data-gres="theirs" data-path="' + esc(path) + '">' + esc(gl('采用对方 (theirs)', 'Take theirs')) + '</button>' +
+      '<button class="gbtn sm pri" data-gres="stage" data-path="' + esc(path) + '">' + esc(gl('标记已解决', 'Mark resolved')) + '</button></div></div>';
+    if (ftext) h += '<div class="gsec-t">' + esc(gl('文件内容', 'File contents')) + '</div><pre class="gpre">' + esc(ftext) + '</pre>';
+  }
+  const hasStagedHunks = (stagedDiff.hunks || []).length > 0;
+  if (hasStagedHunks || (f && f.staged && !f.conflicted)) {
+    h += '<div class="gsec-t">' + esc(gl('已暂存（index）', 'Staged (index)')) +
+      (hasStagedHunks ? ' · <span class="ga" style="color:var(--diff-add)">+' + (stagedDiff.added || 0) + '</span> <span style="color:var(--diff-del)">−' + (stagedDiff.removed || 0) + '</span>' : '') + '</div>';
+    if (hasStagedHunks) h += spGitHunksHtml(stagedDiff.hunks, 'staged');
+    else h += '<div class="gnote">' + esc(stagedDiff.note || gl('没有可显示的文本差异', 'No textual diff')) + '</div>';
+  }
+  const hasUnstagedHunks = (unstagedDiff.hunks || []).length > 0;
+  if (hasUnstagedHunks || (f && f.worktree && !f.conflicted)) {
+    h += '<div class="gsec-t">' + esc(gl('未暂存（工作区）', 'Unstaged (work tree)')) +
+      (hasUnstagedHunks ? ' · <span style="color:var(--diff-add)">+' + (unstagedDiff.added || 0) + '</span> <span style="color:var(--diff-del)">−' + (unstagedDiff.removed || 0) + '</span>' : '') + '</div>';
+    if (hasUnstagedHunks) h += spGitHunksHtml(unstagedDiff.hunks, 'unstaged');
+    else h += '<div class="gnote">' + esc(unstagedDiff.note || gl('没有可显示的文本差异', 'No textual diff')) + '</div>';
+  }
+  if (!h.includes('ghunk') && !(f && f.conflicted) && !hasStagedHunks && !hasUnstagedHunks) {
+    h += '<div class="gempty">' + esc(gl('没有可显示的差异。', 'No diff to show.')) + '</div>';
+  }
+  body.innerHTML = h;
+
+  body.querySelectorAll('[data-gdiffact]').forEach(b => {
+    b.onclick = async () => {
+      const a = b.dataset.gdiffact;
+      if (a === 'stage-file') return spGitRun(tab, '/git/stage', { paths: [path] }, { okMsg: gl('已暂存文件', 'File staged') });
+      if (a === 'unstage-file') return spGitRun(tab, '/git/unstage', { paths: [path] }, { okMsg: gl('已取消暂存', 'Unstaged') });
+      if (a === 'discard-file') return spGitDiscardPath(tab, path, !!(f && f.untracked));
+      if (a === 'blame') {
+        st.diff = null; st.view = 'history'; st.blame = { path: path };
+        spGitPaintAll(tab);
+      }
+    };
+  });
+  body.querySelectorAll('[data-gres]').forEach(b => {
+    b.onclick = () => spGitRun(tab, '/git/resolve', { path: b.dataset.path, side: b.dataset.gres },
+      { okMsg: gl('冲突已处理', 'Resolution recorded') });
+  });
+  body.querySelectorAll('[data-ghunk]').forEach(b => {
+    b.onclick = async () => {
+      const idx = Number(b.dataset.idx) || 0;
+      const action = b.dataset.ghunk;
+      if (action === 'discard') {
+        const ok = await confirmBox(gl('丢弃这个改动块？此操作不可恢复。', 'Discard this hunk? This cannot be undone.'), { danger: true, ok: gl('丢弃', 'Discard') });
+        if (!ok) return;
+      }
+      spGitRun(tab, '/git/hunk', {
+        path: path, scope: b.dataset.scope, hunk_index: idx, action: action
+      }, { okMsg: gl('已处理该块', 'Hunk updated') });
+    };
+  });
+}
+
+function spGitHunksHtml(hunks, scope) {
+  return (hunks || []).map((h, i) => {
+    const btn = scope === 'staged'
+      ? '<button class="gbtn sm" data-ghunk="unstage" data-scope="staged" data-idx="' + i + '">' + esc(gl('取消暂存', 'Unstage')) + '</button>'
+      : (scope === 'unstaged'
+        ? '<button class="gbtn sm" data-ghunk="stage" data-scope="unstaged" data-idx="' + i + '">' + esc(gl('暂存此块', 'Stage hunk')) + '</button>' +
+          '<button class="gbtn sm danger" data-ghunk="discard" data-scope="unstaged" data-idx="' + i + '">' + esc(gl('丢弃此块', 'Discard hunk')) + '</button>'
+        : '');
+    return '<div class="gblock"><div class="ghunk-h"><span class="ghh" title="' + esc(h.header) + '">' + esc(h.header) + '</span>' +
+      (btn ? '<span class="gbtns">' + btn + '</span>' : '') + '</div><div class="glines">' +
+      (h.lines || []).map(l => '<div class="gl ' + (l.sign === '+' ? 'p' : l.sign === '-' ? 'm' : '') + '">' +
+        '<span class="gsg">' + esc(l.sign) + '</span><span>' + esc(l.text) + '</span></div>').join('') +
+      '</div></div>';
+  }).join('');
+}
+
+/* ------------------------------------------------------------ 历史 / show / blame */
+
+function spGitPaintHistory(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const commits = st.commits || [];
+  let h = '<div class="gform"><input id="git-blame-path" placeholder="' + esc(gl('输入文件路径查看逐行 blame', 'File path for blame')) +
+    '" value="' + esc(st.blamePath || '') + '" spellcheck="false"><button class="gbtn" id="git-blame-go">Blame</button></div>';
+  h += '<div class="gsec-t"><span>' + esc(gl('提交历史', 'History')) + '</span><span class="gcnt">' + commits.length + '</span></div>';
+  if (!commits.length) h += '<div class="gempty">' + esc(gl('还没有提交记录。', 'No commits yet.')) + '</div>';
+  else {
+    h += '<div class="glist">' + commits.map(c =>
+      '<div class="grow gclick" data-gcommit="' + esc(c.hash) + '"><div class="gmain-txt">' +
+      '<div class="gsubj">' + esc(c.subject) + '</div>' +
+      '<div class="gmeta"><code>' + esc(c.short || String(c.hash).slice(0, 7)) + '</code> · ' + esc(c.author) + ' · ' + esc(gDate(c.date)) + '</div>' +
+      '</div><span class="gchev">›</span></div>').join('') + '</div>';
+  }
+  main.innerHTML = h;
+  const bi = main.querySelector('#git-blame-path');
+  if (bi) bi.oninput = () => { st.blamePath = bi.value; };
+  const bg = main.querySelector('#git-blame-go');
+  if (bg) bg.onclick = () => {
+    const p = (st.blamePath || '').trim();
+    if (!p) { toast(gl('请输入文件路径', 'File path required')); return; }
+    st.blame = { path: p };
+    spGitPaintAll(tab);
+  };
+  main.querySelectorAll('[data-gcommit]').forEach(r => {
+    r.onclick = () => { st.commitDetail = r.dataset.gcommit; spGitPaintAll(tab); };
+  });
+}
+
+function spGitPaintCommitDetail(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const hash = st.commitDetail;
+  main.innerHTML = '<div class="gdhdr"><button class="gbtn" id="gcommit-back">← ' + esc(gl('返回历史', 'Back to history')) +
+    '</button><span class="gpath">' + esc(String(hash).slice(0, 10)) + '</span></div><div id="gcommit-body"><div class="spempty">…</div></div>';
+  const back = main.querySelector('#gcommit-back');
+  if (back) back.onclick = () => { st.commitDetail = null; spGitPaintAll(tab); };
+  const seq = (st._cdSeq = (st._cdSeq || 0) + 1);
+  api('/git/show?hash=' + encodeURIComponent(hash)).then(r => {
+    if (st.commitDetail !== hash || st._cdSeq !== seq || SP.active !== tab.id) return;
+    const box = main.querySelector('#gcommit-body');
+    if (!box) return;
+    const c = r.commit || {};
+    const stMap = { A: ['A', 'A'], M: ['M', 'M'], D: ['D', 'D'], R: ['R', 'R'], C: ['C', 'C'], T: ['T', 'T'] };
+    let h = '<div class="gdetail"><div class="gdhdr" style="margin-bottom:4px">' +
+      '<span class="gpath" style="font-weight:600">' + esc(c.subject || '') + '</span>' +
+      '<span class="gbtns"><button class="gbtn sm" id="gcherry-btn">Cherry-pick</button></span></div>' +
+      '<div class="gmeta"><code>' + esc(c.hash || '') + '</code> · ' + esc(c.author || '') + ' · ' + esc(gDate(c.date)) + '</div>' +
+      (c.body && c.body.trim() !== (c.subject || '').trim() ? '<pre class="gdbody">' + esc(c.body) + '</pre>' : '') +
+      '</div>';
+    if ((c.files || []).length) {
+      h += '<div class="gsec-t">' + esc(gl('变更文件', 'Files changed')) + ' <span class="gcnt">' + c.files.length + '</span></div><div class="gdetail">' +
+        c.files.map(f => {
+          const info = gStateInfo({ state: ({ A: 'added', D: 'deleted', R: 'renamed', C: 'copied' }[f.status] || 'modified') });
+          return '<div class="gfilestat"><span class="gst ' + info.c + '" style="width:15px;height:15px;border-radius:4px;display:grid;place-items:center;font:700 10px var(--sans);color:#fff;background:var(--fg2)">' + esc(f.status || 'M') + '</span>' +
+            '<span class="gnm" title="' + esc(f.path) + '">' + esc(f.path) + '</span>' +
+            (f.added ? '<span class="ga">+' + f.added + '</span>' : '') +
+            (f.removed ? '<span class="gd">−' + f.removed + '</span>' : '') + '</div>';
+        }).join('') + '</div>';
+    }
+    if ((c.hunks || []).length) {
+      h += '<div class="gsec-t">' + esc(gl('补丁', 'Patch')) + '</div>' + spGitHunksHtml(c.hunks, null);
+    } else {
+      h += '<div class="gnote">' + esc(gl('该提交没有可显示的文本差异。', 'No textual diff for this commit.')) + '</div>';
+    }
+    box.innerHTML = h;
+    const cb = box.querySelector('#gcherry-btn');
+    if (cb) cb.onclick = () => spGitRun(tab, '/git/cherry-pick', { hash: c.hash || hash },
+      { okMsg: gl('已 cherry-pick', 'Cherry-picked') });
+  }).catch(e => {
+    const box = main.querySelector('#gcommit-body');
+    if (box) box.innerHTML = '<div class="gempty">' + esc((e && e.message) || String(e)) + '</div>';
+  });
+}
+
+function spGitPaintBlame(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const b = st.blame;
+  main.innerHTML = '<div class="gdhdr"><button class="gbtn" id="gblame-back">← ' + esc(gl('返回', 'Back')) +
+    '</button><span class="gpath">' + esc(b.path) + '</span></div><div id="gblame-body"><div class="spempty">…</div></div>';
+  const back = main.querySelector('#gblame-back');
+  if (back) back.onclick = () => { st.blame = null; spGitPaintAll(tab); };
+  const seq = (b._seq = (b._seq || 0) + 1);
+  api('/git/blame?path=' + encodeURIComponent(b.path)).then(r => {
+    if (st.blame !== b || b._seq !== seq || SP.active !== tab.id) return;
+    const box = main.querySelector('#gblame-body');
+    if (!box) return;
+    const lines = r.lines || [];
+    if (!lines.length) { box.innerHTML = '<div class="gempty">' + esc(gl('没有 blame 数据。', 'No blame data.')) + '</div>'; return; }
+    box.innerHTML = '<div class="gblame">' + lines.map(l =>
+      '<div class="gblame-row"><span class="gln">' + esc(String(l.line)) + '</span>' +
+      '<span class="ghash" title="' + esc(l.hash) + '">' + esc(l.hash) + '</span>' +
+      '<span class="gauth" title="' + esc(l.author) + '">' + esc(l.author) + '</span>' +
+      '<span class="gtxt">' + esc(l.content) + '</span></div>').join('') + '</div>';
+  }).catch(e => {
+    const box = main.querySelector('#gblame-body');
+    if (box) box.innerHTML = '<div class="gempty">' + esc((e && e.message) || String(e)) + '</div>';
+  });
+}
+
+/* ------------------------------------------------------------ 分支 / 标签 */
+
+function spGitRowActions(html) { return '<span class="gbtns" style="display:flex;gap:3px;flex:none">' + html + '</span>'; }
+
+function spGitPaintBranches(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const br = st.branches || { local: [], remote: [], tags: [] };
+  const local = br.local || [];
+  const remote = br.remote || [];
+  const tags = br.tags || [];
+  const cur = (st.status && st.status.branch) || br.current || '';
+  let h = '<div class="gform">' +
+    '<input id="git-new-branch" placeholder="' + esc(gl('新分支名', 'New branch name')) + '" value="' + esc(st.newBranch || '') + '" spellcheck="false">' +
+    '<input id="git-new-branch-start" class="gsm" placeholder="' + esc(gl('起点（默认 HEAD）', 'Start (default HEAD)')) + '" value="' + esc(st.newBranchStart || '') + '" spellcheck="false">' +
+    '<label class="gchk"><input type="checkbox" id="git-new-branch-co"' + (st.newBranchCo !== false ? ' checked' : '') + '> ' + esc(gl('创建并切换', 'Checkout')) + '</label>' +
+    '<button class="gbtn pri" id="git-branch-create">' + esc(gl('创建', 'Create')) + '</button></div>';
+
+  h += '<div class="gsec-t"><span>' + esc(gl('本地分支', 'Local branches')) + '</span><span class="gcnt">' + local.length + '</span></div>';
+  if (!local.length) h += '<div class="gempty">' + esc(gl('没有本地分支。', 'No local branches.')) + '</div>';
+  else {
+    h += '<div class="glist">' + local.map(b => {
+      const isCur = b.name === cur && !(st.status && st.status.detached);
+      const acts =
+        (!isCur ? '<button class="gbtn sm" data-gbact="switch" data-name="' + esc(b.name) + '">' + esc(gl('切换', 'Switch')) + '</button>' +
+          '<button class="gbtn sm" data-gbact="merge" data-name="' + esc(b.name) + '">' + esc(gl('合并', 'Merge')) + '</button>' +
+          '<button class="gbtn sm" data-gbact="rebase" data-name="' + esc(b.name) + '">' + esc(gl('变基', 'Rebase')) + '</button>' : '') +
+        (!isCur ? '<button class="gbtn sm danger" data-gbact="delete" data-name="' + esc(b.name) + '">' + esc(gl('删除', 'Delete')) + '</button>' : '');
+      return '<div class="grow"><div class="gmain-txt"><div style="display:flex;align-items:center;gap:5px;min-width:0">' +
+        '<span class="gname">' + esc(b.name) + '</span>' +
+        (isCur ? '<span class="gbadge cur">' + esc(gl('当前', 'current')) + '</span>' : '') +
+        (b.upstream ? '<span class="gmeta" style="margin:0">' + esc(b.upstream) + '</span>' : '') + '</div>' +
+        '<div class="gmeta"><code>' + esc(b.hash) + '</code> · ' + esc(gDate(b.date)) + ' · ' + esc(b.subject) + '</div></div>' +
+        (acts ? spGitRowActions(acts) : '') + '</div>';
+    }).join('') + '</div>';
+  }
+
+  if (remote.length) {
+    h += '<div class="gsec-t"><span>' + esc(gl('远端分支', 'Remote branches')) + '</span><span class="gcnt">' + remote.length + '</span></div>';
+    h += '<div class="glist">' + remote.map(b => {
+      const acts = '<button class="gbtn sm" data-gbact="switch" data-name="' + esc(b.name) + '">' + esc(gl('切换', 'Switch')) + '</button>' +
+        '<button class="gbtn sm" data-gbact="merge" data-name="' + esc(b.name) + '">' + esc(gl('合并', 'Merge')) + '</button>';
+      return '<div class="grow"><div class="gmain-txt"><div class="gname" style="font-weight:500">' + esc(b.name) + '</div>' +
+        '<div class="gmeta"><code>' + esc(b.hash) + '</code> · ' + esc(gDate(b.date)) + ' · ' + esc(b.subject) + '</div></div>' +
+        spGitRowActions(acts) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  h += '<div class="gsec-t"><span>' + esc(gl('标签', 'Tags')) + '</span><span class="gcnt">' + tags.length + '</span></div>';
+  h += '<div class="gform">' +
+    '<input id="git-new-tag" placeholder="' + esc(gl('标签名', 'Tag name')) + '" value="' + esc(st.newTag || '') + '" spellcheck="false">' +
+    '<input id="git-new-tag-commit" class="gsm" placeholder="' + esc(gl('提交（可选）', 'Commit (optional)')) + '" value="' + esc(st.newTagCommit || '') + '" spellcheck="false">' +
+    '<input id="git-new-tag-msg" placeholder="' + esc(gl('说明（可选，填了即附注标签）', 'Message (optional annotated)')) + '" value="' + esc(st.newTagMsg || '') + '">' +
+    '<button class="gbtn pri" id="git-tag-create">' + esc(gl('创建标签', 'Create tag')) + '</button></div>';
+  if (!tags.length) h += '<div class="gnote">' + esc(gl('还没有标签。', 'No tags yet.')) + '</div>';
+  else {
+    h += '<div class="glist">' + tags.map(t =>
+      '<div class="grow"><div class="gmain-txt"><div class="gname" style="font-weight:500">' + esc(t.name) + '</div>' +
+      '<div class="gmeta"><code>' + esc(t.hash) + '</code> · ' + esc(gDate(t.date)) + (t.subject ? ' · ' + esc(t.subject) : '') + '</div></div>' +
+      spGitRowActions('<button class="gbtn sm danger" data-gtagdel="' + esc(t.name) + '">' + esc(gl('删除', 'Delete')) + '</button>') + '</div>').join('') + '</div>';
+  }
+  main.innerHTML = h;
+
+  const bindIn = (id, key) => {
+    const el = main.querySelector('#' + id);
+    if (el) el.oninput = () => { st[key] = el.value; };
+  };
+  bindIn('git-new-branch', 'newBranch');
+  bindIn('git-new-branch-start', 'newBranchStart');
+  bindIn('git-new-tag', 'newTag');
+  bindIn('git-new-tag-commit', 'newTagCommit');
+  bindIn('git-new-tag-msg', 'newTagMsg');
+  const co = main.querySelector('#git-new-branch-co');
+  if (co) co.onchange = () => { st.newBranchCo = co.checked; };
+  const bc = main.querySelector('#git-branch-create');
+  if (bc) bc.onclick = () => {
+    const name = (st.newBranch || '').trim();
+    if (!name) { toast(gl('请输入分支名', 'Branch name required')); return; }
+    spGitRun(tab, '/git/branch/create', {
+      name: name, start: (st.newBranchStart || '').trim(), checkout: st.newBranchCo !== false
+    }, {
+      okMsg: gl('已创建分支', 'Branch created'),
+      after: () => { st.newBranch = ''; st.newBranchStart = ''; }
+    });
+  };
+  main.querySelectorAll('[data-gbact]').forEach(b => {
+    b.onclick = async () => {
+      const act = b.dataset.gbact;
+      const name = b.dataset.name;
+      if (act === 'switch') return spGitRun(tab, '/git/branch/switch', { name: name }, { okMsg: gl('已切换分支', 'Switched branch') });
+      if (act === 'merge') return spGitRun(tab, '/git/merge', { target: name }, { okMsg: gl('合并完成', 'Merged') });
+      if (act === 'rebase') {
+        const ok = await confirmBox(gl('将当前分支变基到 ' + name + '？会重写当前分支的历史。', 'Rebase current branch onto ' + name + '? This rewrites history.'), { danger: false, ok: gl('变基', 'Rebase') });
+        if (!ok) return;
+        return spGitRun(tab, '/git/rebase', { target: name }, { okMsg: gl('变基完成', 'Rebased') });
+      }
+      if (act === 'delete') return spGitDeleteBranch(tab, name);
+    };
+  });
+  const tc = main.querySelector('#git-tag-create');
+  if (tc) tc.onclick = () => {
+    const name = (st.newTag || '').trim();
+    if (!name) { toast(gl('请输入标签名', 'Tag name required')); return; }
+    spGitRun(tab, '/git/tag/create', {
+      name: name, commit: (st.newTagCommit || '').trim(), message: (st.newTagMsg || '').trim()
+    }, { okMsg: gl('已创建标签', 'Tag created'), after: () => { st.newTag = ''; st.newTagCommit = ''; st.newTagMsg = ''; } });
+  };
+  main.querySelectorAll('[data-gtagdel]').forEach(b => {
+    b.onclick = async () => {
+      const name = b.dataset.gtagdel;
+      const ok = await confirmBox(gl('删除标签 ' + name + '？', 'Delete tag ' + name + '?'), { danger: true, ok: gl('删除', 'Delete') });
+      if (!ok) return;
+      spGitRun(tab, '/git/tag/delete', { name: name }, { okMsg: gl('已删除标签', 'Tag deleted') });
+    };
+  });
+}
+
+async function spGitDeleteBranch(tab, name) {
+  const st = spGitInit(tab);
+  const ok = await confirmBox(gl('删除分支 ' + name + '？', 'Delete branch ' + name + '?'), { danger: true, ok: gl('删除', 'Delete') });
+  if (!ok) return;
+  try {
+    await api('/git/branch/delete', { method: 'POST', body: { name: name, force: false } });
+    st.notice = { ok: true, text: gl('已删除分支 ' + name, 'Deleted branch ' + name) };
+    toast(gl('已删除分支', 'Branch deleted'));
+  } catch (e) {
+    const msg = (e && e.message) || String(e);
+    if (/not fully merged|is not fully merged/i.test(msg)) {
+      const ok2 = await confirmBox(gl('分支 ' + name + ' 尚未完全合并，仍要强制删除？', 'Branch ' + name + ' is not fully merged. Force delete?'), { danger: true, ok: gl('强制删除', 'Force delete') });
+      if (!ok2) return;
+      try {
+        await api('/git/branch/delete', { method: 'POST', body: { name: name, force: true } });
+        st.notice = { ok: true, text: gl('已强制删除分支 ' + name, 'Force-deleted branch ' + name) };
+        toast(gl('已删除分支', 'Branch deleted'));
+      } catch (e2) {
+        const m2 = (e2 && e2.message) || String(e2);
+        st.notice = { ok: false, text: m2 }; toast(m2);
+      }
+    } else {
+      st.notice = { ok: false, text: msg }; toast(msg);
+    }
+  }
+  await spGitRefresh(tab);
+}
+
+/* ------------------------------------------------------------ 远端 */
+
+function spGitPaintRemotes(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const remotes = st.remotes || [];
+  let h = '<div class="gform">' +
+    '<input id="git-remote-name" class="gsm" placeholder="' + esc(gl('远端名（如 origin）', 'Remote name')) + '" value="' + esc(st.newRemoteName || '') + '" spellcheck="false">' +
+    '<input id="git-remote-url" placeholder="' + esc(gl('仓库 URL（https://… 或 git@…）', 'Repository URL')) + '" value="' + esc(st.newRemoteUrl || '') + '" spellcheck="false">' +
+    '<button class="gbtn pri" id="git-remote-add">' + esc(gl('添加远端', 'Add remote')) + '</button></div>';
+  h += '<div class="gsec-t"><span>' + esc(gl('远端仓库', 'Remotes')) + '</span><span class="gcnt">' + remotes.length + '</span>' +
+    '<span class="gsp"></span><button class="gbtn sm" id="git-fetch-all">' + esc(gl('抓取全部', 'Fetch all')) + '</button></div>';
+  if (!remotes.length) h += '<div class="gempty">' + esc(gl('尚未配置远端仓库。', 'No remotes configured.')) + '</div>';
+  else {
+    h += '<div class="glist">' + remotes.map(r =>
+      '<div class="grow" style="align-items:flex-start;flex-direction:column;gap:5px"><div style="display:flex;align-items:center;gap:6px;width:100%;min-width:0">' +
+      '<span class="gname" style="font-weight:600">' + esc(r.name) + '</span>' +
+      '<span class="gmeta" style="margin:0;flex:1" title="' + esc(r.url) + '">' + esc(r.url) + '</span></div>' +
+      '<div class="gdots">' +
+      '<button class="gbtn sm" data-gract="fetch" data-name="' + esc(r.name) + '">Fetch</button>' +
+      '<button class="gbtn sm" data-gract="pull" data-name="' + esc(r.name) + '">Pull</button>' +
+      '<button class="gbtn sm pri" data-gract="push" data-name="' + esc(r.name) + '">Push</button>' +
+      '<button class="gbtn sm" data-gract="tags" data-name="' + esc(r.name) + '">' + esc(gl('推送标签', 'Push tags')) + '</button>' +
+      '<button class="gbtn sm" data-gract="url" data-name="' + esc(r.name) + '">' + esc(gl('改 URL', 'Set URL')) + '</button>' +
+      '<button class="gbtn sm danger" data-gract="remove" data-name="' + esc(r.name) + '">' + esc(gl('删除', 'Remove')) + '</button>' +
+      '</div></div>').join('') + '</div>';
+  }
+  h += '<div class="gnote">' + esc(gl('提示：网络操作不会弹终端凭据框，需要凭据请使用带 token 的 HTTPS 远端或系统凭据管理器。', 'Network operations never open a terminal prompt; use a token-bearing HTTPS URL or the system credential helper.')) + '</div>';
+  main.innerHTML = h;
+  const rn = main.querySelector('#git-remote-name'); if (rn) rn.oninput = () => { st.newRemoteName = rn.value; };
+  const ru = main.querySelector('#git-remote-url'); if (ru) ru.oninput = () => { st.newRemoteUrl = ru.value; };
+  const add = main.querySelector('#git-remote-add');
+  if (add) add.onclick = () => {
+    const name = (st.newRemoteName || '').trim(), url = (st.newRemoteUrl || '').trim();
+    if (!name || !url) { toast(gl('请填写远端名和 URL', 'Remote name and URL required')); return; }
+    spGitRun(tab, '/git/remote/add', { name: name, url: url }, {
+      okMsg: gl('已添加远端', 'Remote added'),
+      after: () => { st.newRemoteName = ''; st.newRemoteUrl = ''; }
+    });
+  };
+  const fa = main.querySelector('#git-fetch-all');
+  if (fa) fa.onclick = () => spGitRun(tab, '/git/fetch', { remote: '' }, { okMsg: gl('抓取完成', 'Fetched') });
+  main.querySelectorAll('[data-gract]').forEach(b => {
+    b.onclick = async () => {
+      const act = b.dataset.gract, name = b.dataset.name;
+      const s = st.status || {};
+      if (act === 'fetch') return spGitRun(tab, '/git/fetch', { remote: name }, { okMsg: gl('抓取完成', 'Fetched') });
+      if (act === 'pull') {
+        const body = s.upstream && s.upstream.startsWith(name + '/') ? {} : { remote: name, branch: s.branch };
+        return spGitRun(tab, '/git/pull', body, { okMsg: gl('拉取完成', 'Pulled') });
+      }
+      if (act === 'push') {
+        const body = s.upstream && s.upstream.startsWith(name + '/') ? { remote: name, branch: s.branch } : { remote: name, branch: s.branch, set_upstream: !s.upstream };
+        return spGitRun(tab, '/git/push', body, { okMsg: gl('推送完成', 'Pushed') });
+      }
+      if (act === 'tags') {
+        const ok = await confirmBox(gl('将本地标签推送到 ' + name + '？', 'Push local tags to ' + name + '?'), { danger: false, ok: gl('推送标签', 'Push tags') });
+        if (!ok) return;
+        return spGitRun(tab, '/git/push', { remote: name, tags: true }, { okMsg: gl('标签已推送', 'Tags pushed') });
+      }
+      if (act === 'url') {
+        const r = (st.remotes || []).find(x => x.name === name);
+        const v = await promptBox(gl('修改远端 ' + name + ' 的 URL', 'Set URL for remote ' + name), { value: r ? r.url : '', placeholder: 'https://…' });
+        if (v == null) return;
+        return spGitRun(tab, '/git/remote/set-url', { name: name, url: v.trim() }, { okMsg: gl('已修改远端 URL', 'Remote URL updated') });
+      }
+      if (act === 'remove') {
+        const ok = await confirmBox(gl('删除远端 ' + name + '？不会删除远程服务器上的仓库。', 'Remove remote ' + name + '? The server repository is untouched.'), { danger: true, ok: gl('删除', 'Remove') });
+        if (!ok) return;
+        return spGitRun(tab, '/git/remote/remove', { name: name }, { okMsg: gl('已删除远端', 'Remote removed') });
+      }
+    };
+  });
+}
+
+/* ------------------------------------------------------------ 贮藏 */
+
+function spGitPaintStash(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const stashes = st.stashes || [];
+  let h = '<div class="gform">' +
+    '<input id="git-stash-msg" placeholder="' + esc(gl('贮藏说明（可选）', 'Stash message (optional)')) + '" value="' + esc(st.stashMsg || '') + '">' +
+    '<label class="gchk"><input type="checkbox" id="git-stash-u"' + (st.stashUntracked ? ' checked' : '') + '> ' + esc(gl('包含未跟踪文件', 'Include untracked')) + '</label>' +
+    '<button class="gbtn pri" id="git-stash-push">' + esc(gl('贮藏当前更改', 'Stash changes')) + '</button></div>';
+  h += '<div class="gsec-t"><span>' + esc(gl('贮藏列表', 'Stashes')) + '</span><span class="gcnt">' + stashes.length + '</span></div>';
+  if (!stashes.length) h += '<div class="gempty">' + esc(gl('没有贮藏记录。', 'No stashes.')) + '</div>';
+  else h += '<div class="glist">' + stashes.map(s =>
+    '<div class="grow"><div class="gmain-txt"><div class="gsubj">' + esc(s.subject) + '</div>' +
+    '<div class="gmeta"><code>' + esc(s.reference) + '</code> · ' + esc(gDate(s.date)) + '</div></div>' +
+    spGitRowActions('<button class="gbtn sm" data-gstash="apply" data-idx="' + esc(String(s.index)) + '">Apply</button>' +
+      '<button class="gbtn sm pri" data-gstash="pop" data-idx="' + esc(String(s.index)) + '">Pop</button>' +
+      '<button class="gbtn sm danger" data-gstash="drop" data-idx="' + esc(String(s.index)) + '">' + esc(gl('删除', 'Drop')) + '</button>') + '</div>').join('') + '</div>';
+  main.innerHTML = h;
+  const sm = main.querySelector('#git-stash-msg'); if (sm) sm.oninput = () => { st.stashMsg = sm.value; };
+  const su = main.querySelector('#git-stash-u'); if (su) su.onchange = () => { st.stashUntracked = su.checked; };
+  const spb = main.querySelector('#git-stash-push');
+  if (spb) spb.onclick = () => spGitRun(tab, '/git/stash/push', {
+    message: (st.stashMsg || '').trim(), include_untracked: !!st.stashUntracked
+  }, { okMsg: gl('已贮藏', 'Stashed'), after: () => { st.stashMsg = ''; } });
+  main.querySelectorAll('[data-gstash]').forEach(b => {
+    b.onclick = async () => {
+      const act = b.dataset.gstash, idx = Number(b.dataset.idx) || 0;
+      if (act === 'drop') {
+        const ok = await confirmBox(gl('删除这条贮藏？此操作不可恢复。', 'Drop this stash? This cannot be undone.'), { danger: true, ok: gl('删除', 'Drop') });
+        if (!ok) return;
+      }
+      const msg = act === 'apply' ? gl('已应用贮藏', 'Stash applied') : act === 'pop' ? gl('已弹出贮藏', 'Stash popped') : gl('已删除贮藏', 'Stash dropped');
+      spGitRun(tab, '/git/stash/' + act, { index: idx }, { okMsg: msg });
+    };
+  });
+}
+
+/* ------------------------------------------------------------ 工作树 */
+
+function spGitPaintWorktrees(tab) {
+  const main = $('#git-main');
+  if (!main) return;
+  const st = spGitInit(tab);
+  const wts = st.worktrees || [];
+  let h = '<div class="gform">' +
+    '<input id="git-wt-name" class="gsm" placeholder="' + esc(gl('工作树名称', 'Worktree name')) + '" value="' + esc(st.newWtName || '') + '" spellcheck="false">' +
+    '<input id="git-wt-branch" placeholder="' + esc(gl('新分支名（默认同名）', 'New branch (default same)')) + '" value="' + esc(st.newWtBranch || '') + '" spellcheck="false">' +
+    '<button class="gbtn pri" id="git-wt-add">' + esc(gl('新增工作树', 'Add worktree')) + '</button></div>';
+  h += '<div class="gsec-t"><span>' + esc(gl('工作树', 'Worktrees')) + '</span><span class="gcnt">' + wts.length + '</span></div>';
+  if (!wts.length) h += '<div class="gempty">' + esc(gl('没有工作树信息。', 'No worktree data.')) + '</div>';
+  else h += '<div class="glist">' + wts.map(w => {
+    const pathN = String(w.path || '').replace(/\\/g, '/');
+    const rootN = String((st.status && st.status.root) || '').replace(/\\/g, '/').replace(/\/$/, '');
+    const nm = (rootN && pathN.startsWith(rootN + '/')) ? pathN.slice(rootN.length + 1) : pathN.slice(pathN.lastIndexOf('/') + 1);
+    const badges = (w.is_main ? '<span class="gbadge cur">' + esc(gl('主工作树', 'main')) + '</span>' : '') +
+      (w.branch ? '<span class="gbadge">' + esc(w.branch) + '</span>' : '') +
+      (w.detached ? '<span class="gbadge warn">detached</span>' : '') +
+      (w.locked ? '<span class="gbadge warn">' + esc(gl('已锁定', 'locked')) + '</span>' : '');
+    return '<div class="grow" style="align-items:flex-start"><div class="gmain-txt">' +
+      '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">' + badges + '</div>' +
+      '<div class="gmeta" style="white-space:normal;word-break:break-all">' + esc(pathN) + ' · <code>' + esc(w.head || '') + '</code></div></div>' +
+      (!w.is_main ? spGitRowActions('<button class="gbtn sm danger" data-gwtdel="' + esc(nm) + '">' + esc(gl('移除', 'Remove')) + '</button>') : '') + '</div>';
+  }).join('') + '</div>';
+  h += '<div class="gnote">' + esc(gl('新增的工作树落在仓库根目录下的同名文件夹，并创建对应分支。移除不会强制丢弃未提交修改。', 'New worktrees are created under the repository root with a matching branch. Removal refuses dirty worktrees.')) + '</div>';
+  main.innerHTML = h;
+  const wn = main.querySelector('#git-wt-name'); if (wn) wn.oninput = () => { st.newWtName = wn.value; };
+  const wb = main.querySelector('#git-wt-branch'); if (wb) wb.oninput = () => { st.newWtBranch = wb.value; };
+  const wa = main.querySelector('#git-wt-add');
+  if (wa) wa.onclick = () => {
+    const name = (st.newWtName || '').trim();
+    if (!name) { toast(gl('请输入工作树名称', 'Worktree name required')); return; }
+    spGitRun(tab, '/git/worktree/add', { name: name, branch: (st.newWtBranch || '').trim() }, {
+      okMsg: gl('已新增工作树', 'Worktree added'),
+      after: () => { st.newWtName = ''; st.newWtBranch = ''; }
+    });
+  };
+  main.querySelectorAll('[data-gwtdel]').forEach(b => {
+    b.onclick = async () => {
+      const name = b.dataset.gwtdel;
+      const ok = await confirmBox(gl('移除工作树 ' + name + '？', 'Remove worktree ' + name + '?'), { danger: true, ok: gl('移除', 'Remove') });
+      if (!ok) return;
+      spGitRun(tab, '/git/worktree/remove', { name: name }, { okMsg: gl('已移除工作树', 'Worktree removed') });
+    };
+  });
 }
 
 /* ------------------------------------------------------------ 浏览器面板 */

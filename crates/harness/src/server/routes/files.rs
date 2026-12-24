@@ -318,7 +318,8 @@ pub(crate) async fn git_diff(
 ) -> Response {
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
-    match crate::git::diff(&ws, &path) {
+    let scope = q.get("scope").cloned().unwrap_or_default();
+    match crate::git::diff_scope(&ws, &path, &scope) {
         Ok(d) => Json(json!({"diff": d})).into_response(),
         Err(e) => ws_error(&e),
     }

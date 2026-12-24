@@ -27,6 +27,7 @@ pub mod routes {
     pub mod config;
     pub mod system;
     pub mod files;
+    pub mod git;
     pub mod service;
     pub mod agents;
     pub mod automation;
@@ -39,6 +40,7 @@ use routes::sessions::*;
 use routes::config::*;
 use routes::system::*;
 use routes::files::*;
+use routes::git::*;
 use routes::service::*;
 use routes::agents::*;
 use routes::automation::*;
@@ -514,7 +516,47 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/fs/save-image", post(save_image_upload))
         .route("/img-proxy", get(img_proxy))
         .route("/git/status", get(git_status))
+        .route("/git/init", post(git_init_api))
         .route("/git/diff", get(git_diff))
+        .route("/git/branches", get(git_branches))
+        .route("/git/log", get(git_log))
+        .route("/git/show", get(git_show))
+        .route("/git/blame", get(git_blame))
+        .route("/git/remotes", get(git_remotes))
+        .route("/git/tags", get(git_tags))
+        .route("/git/stash", get(git_stash_list))
+        .route("/git/worktrees", get(git_worktrees))
+        .route("/git/stage", post(git_stage))
+        .route("/git/unstage", post(git_unstage))
+        .route("/git/discard", post(git_discard))
+        .route("/git/stage-all", post(git_stage_all))
+        .route("/git/unstage-all", post(git_unstage_all))
+        .route("/git/discard-all", post(git_discard_all))
+        .route("/git/hunk", post(git_hunk))
+        .route("/git/commit", post(git_commit_http))
+        .route("/git/branch/create", post(git_branch_create))
+        .route("/git/branch/switch", post(git_branch_switch))
+        .route("/git/branch/delete", post(git_branch_delete))
+        .route("/git/merge", post(git_merge))
+        .route("/git/rebase", post(git_rebase))
+        .route("/git/cherry-pick", post(git_cherry_pick))
+        .route("/git/operation/continue", post(git_op_continue))
+        .route("/git/operation/abort", post(git_op_abort))
+        .route("/git/resolve", post(git_resolve))
+        .route("/git/remote/add", post(git_remote_add))
+        .route("/git/remote/remove", post(git_remote_remove))
+        .route("/git/remote/set-url", post(git_remote_set_url))
+        .route("/git/fetch", post(git_fetch))
+        .route("/git/pull", post(git_pull))
+        .route("/git/push", post(git_push))
+        .route("/git/tag/create", post(git_tag_create))
+        .route("/git/tag/delete", post(git_tag_delete))
+        .route("/git/stash/push", post(git_stash_push))
+        .route("/git/stash/apply", post(git_stash_apply))
+        .route("/git/stash/pop", post(git_stash_pop))
+        .route("/git/stash/drop", post(git_stash_drop))
+        .route("/git/worktree/add", post(git_worktree_add_http))
+        .route("/git/worktree/remove", post(git_worktree_remove_http))
         .route("/browser/state", get(browser_state))
         .route("/browser/active", post(browser_active))
         .route("/browser/meta", get(browser_meta))
