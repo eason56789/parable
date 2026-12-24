@@ -772,6 +772,40 @@ body.chat .chips{max-height:0;opacity:0;margin-top:0}
 .disc{text-align:center;color:var(--fg2);font-size:12px;max-height:0;opacity:0;overflow:hidden;transition:max-height calc(.7s * var(--animd)),opacity calc(.7s * var(--animd)),margin calc(.7s * var(--animd))}
 body.chat .disc{max-height:30px;opacity:1;margin-top:8px}
 
+/* —— 输入框上方：项目切换 chip + 次要 Git 徽标（对标 MeowCode） —— */
+#projbar{display:flex;align-items:center;gap:8px;max-width:var(--w);margin:0 auto 8px;min-width:0}
+#projbar[hidden]{display:none}
+.pb-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:28px;padding:0 10px;border:.5px solid var(--line);background:var(--input);border-radius:10px;color:var(--fg);font:500 12px/1 var(--sans);cursor:pointer;transition:background-color calc(.2s * var(--animd)),border-color calc(.2s * var(--animd)),color calc(.2s * var(--animd));min-width:0}
+.pb-chip:hover{background:var(--hov)}
+.pb-chip .pb-ic{width:14px;height:14px;flex:none;color:var(--fg2)}
+.pb-chip .pb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pb-chip .pb-chev{width:12px;height:12px;flex:none;color:var(--fg2)}
+.pb-chip.none{color:var(--fg2)}
+.pb-git{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid transparent;background:var(--hov);border-radius:8px;color:var(--fg2);font:500 11.5px/1 var(--sans);cursor:pointer;white-space:nowrap;flex:none}
+.pb-git[hidden]{display:none}
+.pb-git:hover{color:var(--fg);border-color:var(--line)}
+.pb-git svg{width:13px;height:13px;flex:none}
+.pb-git b{font-weight:600;font-variant-numeric:tabular-nums}
+.pb-git .pb-dirty{color:var(--accent);font-variant-numeric:tabular-nums}
+#pb-pop{position:fixed;z-index:70;min-width:220px}
+.pb-search{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--fg2)}
+.pb-search svg{width:14px;height:14px;flex:none}
+.pb-search input{flex:1;min-width:0;background:none;border:none;outline:none;color:var(--fg);font:12.5px var(--sans)}
+.pb-search input::placeholder{color:var(--fg2);opacity:.7}
+.pb-list{display:flex;flex-direction:column;max-height:240px;overflow-y:auto;padding:2px}
+.pb-row{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:none;background:none;border-radius:9px;color:var(--fg);font:12.5px var(--sans);cursor:pointer;text-align:left;min-width:0}
+.pb-row:hover{background:var(--hov)}
+.pb-row .pb-ic{width:15px;height:15px;flex:none;color:var(--fg2)}
+.pb-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
+.pb-row-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-row-path{font-size:11px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-check{width:15px;height:15px;flex:none;color:var(--accent)}
+.pb-empty{padding:14px 10px;text-align:center;color:var(--fg2);font-size:12px}
+.pb-foot{border-top:.5px solid var(--line);margin-top:4px;padding:4px 2px}
+.pb-foot button{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:none;background:none;border-radius:9px;color:var(--fg);font:12.5px var(--sans);cursor:pointer;text-align:left}
+.pb-foot button:hover{background:var(--hov)}
+.pb-foot svg{width:14px;height:14px;color:var(--fg2);flex:none}
+
 /* —— 底部状态栏 —— */
 #sbar{display:flex;justify-content:center;gap:8px;margin-top:0;opacity:0;transform:translateY(8px);pointer-events:none;transition:margin calc(.5s * var(--animd)),opacity calc(.4s * var(--animd)),transform calc(.4s * var(--animd))}
 body.chat #sbar{margin-top:10px;opacity:1;transform:none;pointer-events:auto}
@@ -3159,6 +3193,9 @@ body.glass #modal.open{background:color-mix(in srgb,var(--bg) var(--bg-a),transp
   #spbody .box .tools .ms>span{max-width:none}
   .disc{font-size:10.5px;max-height:20px}
   body.chat .disc{margin-top:6px;max-height:20px}
+  /* 项目切换 chip：窄屏收窄间距 */
+  #projbar{margin-bottom:6px;gap:6px}
+  .pb-chip{height:26px;padding:0 8px}
 
   /* ---- 设置页：标签与控件竖排，分段控件铺满一行 ---- */
   .sr{grid-template-columns:1fr;gap:8px;align-items:start;padding:13px 0}
@@ -3438,6 +3475,17 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
         <div id="qdock" hidden>
           <div class="qhd"><span class="qdot"></span><span id="qtitle"></span><span id="qmode" class="qmode"></span><button id="qresume" hidden></button></div>
           <div id="qlist"></div>
+        </div>
+        <div id="projbar" hidden>
+          <button id="pb-chip" type="button" class="pb-chip" aria-haspopup="true" aria-expanded="false">
+            <span class="pb-ic" data-ic="folder"></span><span class="pb-name"></span><span class="pb-chev" data-ic="chev"></span>
+          </button>
+          <button id="pb-git" type="button" class="pb-git" hidden title=""></button>
+        </div>
+        <div id="pb-pop" class="pop" role="menu">
+          <div class="pb-search"><span data-ic="search"></span><input id="pb-q" type="text" autocomplete="off" spellcheck="false" placeholder=""></div>
+          <div id="pb-list" class="pb-list"></div>
+          <div class="pb-foot"><button id="pb-new" type="button"><span data-ic="plus"></span><span></span></button></div>
         </div>
         <div class="box">
           <div id="sl"></div>
@@ -4040,6 +4088,8 @@ const L = {
     wsAdd:'添加工作区', wsAddPick:'用系统对话框选择文件夹', wsAddPickH:'打开系统自带的文件夹选择窗口，可以新建文件夹。',
     wsCur2:'正在使用', wsSetCur:'设为当前', wsRemove:'移除', wsRemoveConfirm:'从列表里移除这个工作区？',
     wsNoneBtn:'不在项目中工作', wsNoneBtnH:'不绑定任何目录，Parable 回退到服务启动目录工作。',
+    pb_nonrepo:'非 Git 仓库', pb_dirty:'{n} 改动', pb_open_git:'打开 Git 管理面板',
+    pb_search:'搜索项目', pb_new:'新建项目', pb_empty:'没有匹配的项目',
     wsEmptyList:'还没有添加工作区。点上面的按钮选一个文件夹开始。',
     wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
     wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
@@ -4489,6 +4539,8 @@ const L = {
     wsAdd:'Add workspace', wsAddPick:'Pick a folder with the system dialog', wsAddPickH:'Opens the system folder picker, where you can also create new folders.',
     wsCur2:'In use', wsSetCur:'Use this one', wsRemove:'Remove', wsRemoveConfirm:'Remove this workspace from the list?',
     wsNoneBtn:'Work outside a project', wsNoneBtnH:'Bind no directory; Parable falls back to the service start directory.',
+    pb_nonrepo:'Not a Git repo', pb_dirty:'{n} changes', pb_open_git:'Open Git panel',
+    pb_search:'Search projects', pb_new:'New project', pb_empty:'No matching projects',
     wsEmptyList:'No workspaces yet. Pick a folder with the button above.',
     wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
     wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
@@ -11131,6 +11183,8 @@ function dispatch(ev) {
     // 本轮已结束：任何还没停的数字盘立即定格，不能「已工作 N 秒」了还在跳。
     settleAllRolls();
     INFLIGHT[ev.sessionId] = false;
+    // 轮次结束后文件落盘：节流刷新上方项目/Git 信息条。
+    pbRefresh();
     delete INFLIGHT_TURN[ev.sessionId];
     // 记下「这一轮在哪个会话跑完、跑了多久」。当前会话走下面的正常收尾
     // 路径（stopSpin 定格计时条并隐藏时间戳）；别的会话没有可定格的气泡，
@@ -21568,6 +21622,9 @@ function ensureEvents() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureEvents(); });
 addEventListener('focus', ensureEvents);
+// 窗口重新聚焦 / 从后台回到前台：节流刷新项目/Git 信息条（外部改动了文件）。
+addEventListener('focus', () => pbRefresh());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pbRefresh(); });
 
 /**
  * 断线重连（以及 boot）后恢复：GET /api/pending 拿回挂起的权限请求，
@@ -21621,6 +21678,7 @@ async function loadServerStatus() {
     // 工作区列表另拉一次：/api/status 只给当前项，列表要走 /api/workspaces。
     wsRefresh();
     wsPaint();
+    pbRefresh(true);
     let dirty = false;
     if (r.model && r.model !== S.model) { S.model = r.model; dirty = true; }
     if (r.permissionMode && r.permissionMode !== S.perm) { S.perm = r.permissionMode; dirty = true; }
@@ -26419,7 +26477,194 @@ function wsApplyCurrent(path) {
     r2WsLoad(''); r2GitLoad(); r2LoadEnv();
   }
   wsPaint();
+  // 切换 / 添加 / 移除工作区后，信息条立即按新项目强制刷新。
+  pbRefresh(true);
 }
+
+/* ==================================================================
+   输入框上方：项目切换 chip + 次要 Git 徽标（对标 MeowCode）
+   ------------------------------------------------------------------
+   chip 打开浮层：搜索 / 切换已有工作区 / 「不在项目中」/ 新建项目，复用
+   既有 wsSelect / wsAdd / wsPickSystem 流程；Git 状态压缩成右侧小徽标，
+   点击仍跳侧栏 Git 管理。数据复用既有 /api/git/status（branch / dirty），
+   刷新带 3s 节流、单飞并发控制。
+   ================================================================== */
+const PB_MIN_GAP = 3000;
+const PB_cache = { st: null, err: false };
+let PB_pending = false;
+let PB_lastAt = 0;
+let PB_timer = null;
+let PB_open = false;
+
+/** 已绑定工作区，或明确选了「不在项目中」才算在项目上下文内；未选择则隐藏。 */
+function pbVisible() { return !!(WS.workspace || WS.explicitNone); }
+
+function pbName(path) {
+  if (!path) return '';
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : path;
+}
+
+/** 点击 Git 徽标：跳到侧栏 Git 管理面板（复用已有 Git 标签，没有再新开）。 */
+function pbOpenGit() {
+  const ex = SP.tabs.find(x => x.kind === 'git');
+  if (ex) spSelect(ex.id);
+  else spOpen('git');
+}
+
+function pbRender() {
+  const bar = $('#projbar'), chip = $('#pb-chip'), git = $('#pb-git');
+  if (!bar || !chip || !git) return;
+  const q = $('#pb-q'), nw = $('#pb-new');
+  if (q) q.placeholder = t('pb_search');
+  if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
+  if (!pbVisible()) { bar.hidden = true; pbClose(); return; }
+  const ws = WS.workspace;
+  const name = ws ? pbName(ws) : t('wsNoneBtn');
+  chip.querySelector('.pb-name').textContent = name;
+  chip.title = ws || t('wsNoneBtnH');
+  chip.classList.toggle('none', !ws);
+  const st = PB_cache.st;
+  if (st && st.is_repo) {
+    const dirty = Array.isArray(st.files) ? st.files.length : 0;
+    const br = st.detached ? 'HEAD' : (st.branch || 'HEAD');
+    git.hidden = false;
+    git.innerHTML = '<span data-ic="git"></span><b>' + esc(br) + '</b>' +
+      (dirty > 0 ? '<span class="pb-dirty">' + dirty + '</span>' : '');
+    git.querySelectorAll('[data-ic]').forEach(e => e.innerHTML = ic(e.dataset.ic));
+    git.title = t('pb_open_git');
+  } else {
+    git.hidden = true;
+  }
+  bar.hidden = false;
+  if (PB_open) pbListRender();
+}
+
+/** 浮层列表：按名称/路径实时过滤，当前项带 ✓，末尾附「不在项目中」。 */
+function pbListRender() {
+  const list = $('#pb-list');
+  if (!list) return;
+  const q = ($('#pb-q').value || '').trim().toLowerCase();
+  const cur = (WS.workspace || '').toLowerCase();
+  const rows = [];
+  WS.workspaces.forEach(w => {
+    const nm = pbName(w);
+    if (q && !(nm.toLowerCase().includes(q) || w.toLowerCase().includes(q))) return;
+    const isCur = w.toLowerCase() === cur;
+    rows.push('<button type="button" class="pb-row' + (isCur ? ' on' : '') + '" data-ws="' + esc(w) + '">' +
+      '<span class="pb-ic" data-ic="folder"></span>' +
+      '<span class="pb-row-main"><span class="pb-row-name">' + esc(nm) + '</span><span class="pb-row-path">' + esc(w) + '</span></span>' +
+      (isCur ? '<span class="pb-check" data-ic="check"></span>' : '') + '</button>');
+  });
+  const noneMatch = !q || t('wsNoneBtn').toLowerCase().includes(q);
+  if (noneMatch) {
+    const isNone = !WS.workspace;
+    rows.push('<button type="button" class="pb-row' + (isNone ? ' on' : '') + '" data-ws="">' +
+      '<span class="pb-ic" data-ic="folder"></span>' +
+      '<span class="pb-row-main"><span class="pb-row-name">' + esc(t('wsNoneBtn')) + '</span></span>' +
+      (isNone ? '<span class="pb-check" data-ic="check"></span>' : '') + '</button>');
+  }
+  list.innerHTML = rows.length ? rows.join('') : '<div class="pb-empty">' + esc(t('pb_empty')) + '</div>';
+  list.querySelectorAll('[data-ws]').forEach(b => {
+    b.onclick = async ev => {
+      ev.stopPropagation();
+      const p = b.dataset.ws;
+      if (p) { await wsSelect(p); }
+      else { await wsSelect(''); wsNone(true); }
+      pbClose();
+    };
+  });
+  list.querySelectorAll('[data-ic]').forEach(e => e.innerHTML = ic(e.dataset.ic));
+}
+
+/** 视口夹取：优先贴 chip 上方，空间不够再向下；横向不越界。 */
+function pbPlace() {
+  const pop = $('#pb-pop'), chip = $('#pb-chip');
+  if (!pop || !chip) return;
+  const r = chip.getBoundingClientRect();
+  const w = Math.min(300, innerWidth - 16);
+  pop.style.width = w + 'px';
+  const h = pop.offsetHeight || 240;
+  let left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+  let top = r.top - 8 - h;
+  if (top < 8) top = r.bottom + 8;
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function pbOpen() {
+  const pop = $('#pb-pop');
+  if (!pop) return;
+  // #comp 带 transform，fixed 子元素会被锚定到 #comp；挂到 body 才按视口定位。
+  if (pop.parentElement !== document.body) document.body.append(pop);
+  document.querySelectorAll('.pop.open').forEach(p => p.classList.remove('open'));
+  pbListRender();
+  pop.classList.add('open');
+  $('#pb-chip').setAttribute('aria-expanded', 'true');
+  PB_open = true;
+  pbPlace();
+  setTimeout(() => { const q = $('#pb-q'); if (q) { q.value = ''; q.focus(); } }, 30);
+}
+
+function pbClose() {
+  if (!PB_open) return;
+  const pop = $('#pb-pop');
+  if (pop) pop.classList.remove('open');
+  const chip = $('#pb-chip');
+  if (chip) chip.setAttribute('aria-expanded', 'false');
+  PB_open = false;
+}
+
+async function pbFetch() {
+  if (!pbVisible()) { PB_cache.st = null; PB_cache.err = false; pbRender(); return; }
+  if (PB_pending) return;
+  PB_pending = true;
+  try {
+    const res = await api('/git/status', { timeout: 10000 });
+    PB_cache.st = (res && res.status) || null;
+    PB_cache.err = false;
+  } catch (e) {
+    // 非仓库 / 离线 / 后端异常：保留上一次渲染，徽标隐藏，不崩界面。
+    PB_cache.err = true;
+  } finally {
+    PB_pending = false;
+    PB_lastAt = Date.now();
+    pbRender();
+  }
+}
+
+/** 节流刷新：force=true（工作区切换）立即拉；否则 ≥3s 间隔，单飞，期间合并到一次。 */
+function pbRefresh(force) {
+  if (!pbVisible()) { pbRender(); return; }
+  clearTimeout(PB_timer);
+  PB_timer = null;
+  if (PB_pending) return;
+  if (!force && Date.now() - PB_lastAt < PB_MIN_GAP) {
+    PB_timer = setTimeout(() => pbRefresh(true), PB_MIN_GAP - (Date.now() - PB_lastAt));
+    return;
+  }
+  pbFetch();
+}
+
+/* ---- 项目切换浮层事件绑定（静态 DOM，脚本在 body 末尾执行） ---- */
+(function pbBind() {
+  const chip = $('#pb-chip'), git = $('#pb-git'), pop = $('#pb-pop');
+  if (!chip || !git || !pop) return;
+  chip.onclick = e => { e.stopPropagation(); if (PB_open) pbClose(); else pbOpen(); };
+  git.onclick = e => { e.stopPropagation(); pbOpenGit(); };
+  pop.onclick = e => e.stopPropagation();
+  const q = $('#pb-q');
+  if (q) q.oninput = pbListRender;
+  const nw = $('#pb-new');
+  if (nw) nw.onclick = async e => {
+    e.stopPropagation();
+    const p = await wsPickSystem();
+    if (p) await wsAdd(p);
+    pbClose();
+  };
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && PB_open) pbClose(); });
+  addEventListener('resize', () => { if (PB_open) pbPlace(); });
+})();
 
 /** 从服务端拉工作区列表与当前项。 */
 async function wsRefresh() {
