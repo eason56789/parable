@@ -3877,6 +3877,8 @@ const IC = {
   gh:'<path fill="currentColor" stroke="none" d="M10 .9a9.1 9.1 0 00-2.88 17.73c.46.08.62-.2.62-.44v-1.55c-2.54.55-3.08-1.22-3.08-1.22-.42-1.06-1.02-1.34-1.02-1.34-.83-.57.06-.56.06-.56.92.07 1.4.95 1.4.95.82 1.4 2.15 1 2.67.76.08-.6.32-1 .58-1.23-2.03-.23-4.16-1.02-4.16-4.52 0-1 .36-1.82.94-2.46-.1-.23-.41-1.16.09-2.42 0 0 .77-.25 2.52.94a8.7 8.7 0 014.6 0c1.75-1.19 2.52-.94 2.52-.94.5 1.26.19 2.19.09 2.42.59.64.94 1.46.94 2.46 0 3.51-2.13 4.29-4.17 4.52.33.28.62.84.62 1.69v2.5c0 .25.16.53.63.44A9.1 9.1 0 0010 .9z"/>',
   bili:'<rect x="2.6" y="6.2" width="14.8" height="10.2" rx="2.6"/><path d="M6.6 2.9L9 5.6M13.4 2.9L11 5.6"/><path d="M7.6 10v2.4M12.4 10v2.4"/>'
 };
+// 未知工具 / 混合工具组的兜底扳手图标（外挂在 IC 上，避免并入对象字面量造成合并冲突）
+IC.wrench = '<path d="M13.9 3.2a3.8 3.8 0 00-4.6 4.9L3.6 13.8a1.4 1.4 0 002 2l5.7-5.7a3.8 3.8 0 004.9-4.6l-2.3 2.3-1.6-.4-.4-1.6z"/>';
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
 
 /** 当前运行的版本号：由后端 /api/status 动态提供，随安装包自动更新。 */
@@ -8877,7 +8879,15 @@ function tgPaint(g) {
   for (const c of cards) c.classList.toggle('lone', lone);
   const head = g.querySelector('.tgrp-h');
   const icEl = head.querySelector('.tgrp-ic');
-  const k = cards.some(tgIsCmd) ? 'terminal' : (TOOL_ICON[cards[0].dataset.tool] || 'file');
+  // 组图标规则：含命令的组保持 terminal；非命令组内全部卡片是同一已知工具时用该
+  // 工具图标；混合工具、未知工具（含单卡未知工具）统一兜底扳手 wrench。
+  let k;
+  if (cards.some(tgIsCmd)) {
+    k = 'terminal';
+  } else {
+    const tools = new Set(cards.map(c => c.dataset.tool));
+    k = tools.size === 1 ? (TOOL_ICON[[...tools][0]] || 'wrench') : 'wrench';
+  }
   if (icEl.dataset.k !== k) { icEl.dataset.k = k; icEl.innerHTML = ic(k); }
   const tx = head.querySelector('.tgrp-tx');
   const isTail = busy && g.parentNode && g === g.parentNode.lastElementChild;
@@ -9254,7 +9264,7 @@ function toolCard(host, callId, tool, title) {
   e.className = 'ec msg collapsed';
   e.dataset.call = callId || '';
   e.dataset.tool = tool || '';
-  const icon = TOOL_ICON[tool] || 'file';
+  const icon = TOOL_ICON[tool] || 'wrench';
   e.innerHTML =
     '<div class="eh">' +
       '<span class="st-ic">' + ic(icon) + '</span>' +
