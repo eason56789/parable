@@ -308,9 +308,13 @@ body.chat #main::after{opacity:1}
 .c{display:inline-block;white-space:pre;transform-origin:50% 60%;animation:pop var(--cd) cubic-bezier(.16,.84,.3,1) both}
 .w{white-space:nowrap}
 @keyframes pop{from{opacity:0;transform:scale(var(--sf));filter:blur(var(--blur))}to{opacity:1;transform:scale(1)}}
-.th{margin:0 0 6px;font:14px var(--sans);color:var(--fg2)}
-.thh{display:flex;align-items:center;gap:4px;background:none;border:0;cursor:pointer;padding:4px 0;color:inherit}
-.thh svg{width:14px;height:14px;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}.th.open .thh svg{transform:rotate(180deg)}
+.th{margin:6px 0;font:13px/1.5 var(--sans);color:var(--fg2)}
+.thh{display:flex;align-items:center;gap:6px;min-height:22px;background:none;border:0;cursor:pointer;padding:2px 0;color:inherit}
+/* 文字前的图标槽（并行分支插入的 .tico）：与 .tgrp-ic 同样 flex:none，不拉伸 */
+.thh .tico{display:flex;flex:none}
+.thh svg,.thh .tico svg{width:14px;height:14px;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
+/* 旋转只作用于直接子级 chevron：避免误伤 .tico 里的新图标 */
+.th.open .thh>svg{transform:rotate(180deg)}
 /* 走光（shimmer）—— 对齐 ZCode 的 TextShimmer。
  *
  * ZCode 的实现（packages/ui/src/components/ai-elements/shimmer.tsx，源自
@@ -367,23 +371,23 @@ body.chat #main::after{opacity:1}
 .th.open.clipped.top .thb>div::before{opacity:0}
 .th.open.clipped.top .thbody{-webkit-mask-image:none;mask-image:none}
 /* ---- 工具运行组：同一气泡里连续出现的工具卡折叠成一行统计，可展开 ----
-   间距规则（与正文段落统一，避免「离得近的是工具、离得远的是段落」）：
+   间距规则（与思考行 .th 统一，避免「离得近的是工具、离得远的是思考」）：
 
-     · 工具组与正文之间：上下各 8px，**两侧相等**
+     · 工具组与上下内容之间：上下各 6px，**两侧相等**
      · 段落与段落之间：仍是 .9em（约 13px），比工具组略松 ——
        工具组是「过程的注脚」，贴着它所属的那段文字更合理
 
    实现上用 margin 而不是 gap：`.ab` 是普通块容器，靠 `:has()` 把
    「前一段」的下边距收敛到同一个值，两侧才不会因为两个 margin 相加而失衡。 */
-/* 与正文用同一套节奏：上下都取 .55em（约 8px），紧致但不贴。
+/* 与思考行 .th 同一套节奏：上下都取 6px，紧致但不贴。
    之所以不再用 .9em：工具组是一行 13px 的灰字，给到段落的段距会显得
    「一行的东西占了两段的空」。 */
-.tgrp{margin:.55em 0}
-.ab>*:has(+ .tgrp){margin-bottom:.55em}
+.tgrp{margin:6px 0}
+.ab>*:has(+ .tgrp){margin-bottom:6px}
 /* 注：不额外收敛 .wktop 的下边距。相邻 margin 取较大值而不是相加，
-   写一条 2px 也不会改变结果（.tgrp 的 8.8px 会赢），只会让读代码的人
+   写一条 2px 也不会改变结果（.tgrp 的 6px 会赢），只会让读代码的人
    误以为那里更紧。 */
-.tgrp-h{display:flex;align-items:center;gap:7px;max-width:100%;padding:1px 0;border:0;background:none;color:var(--fg2);font:13px var(--sans);cursor:pointer;text-align:left;transition:color calc(.2s * var(--animd))}
+.tgrp-h{display:flex;align-items:center;gap:6px;min-height:22px;max-width:100%;padding:2px 0;border:0;background:none;color:var(--fg2);font:13px/1.5 var(--sans);cursor:pointer;text-align:left;transition:color calc(.2s * var(--animd))}
 .tgrp-h:hover{color:var(--fg)}
 .tgrp-ic{display:flex;flex:none}.tgrp-ic svg{width:14px;height:14px}
 .tgrp-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
