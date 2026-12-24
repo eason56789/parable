@@ -252,7 +252,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill" | "mcp_list"
+                    | "read_skill" | "mcp_list" | "submit_plan"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -420,7 +420,7 @@ impl ToolCtx {
             && !matches!(
                 tool,
                 "read_file" | "glob" | "grep" | "list_dir" | "todo_write" | "ask_user"
-                    | "read_skill" | "mcp_list"
+                    | "read_skill" | "mcp_list" | "submit_plan"
             )
         {
             return Err(HarnessError::PermissionDenied(
@@ -744,6 +744,7 @@ const GATED_INFO_TOOLS: &[&str] = &[
     "read_skill",
     "todo_write",
     "ask_user",
+    "submit_plan",
 ];
 
 /// Process-wide memo for the tool schema list. Keyed by everything the
@@ -1050,6 +1051,14 @@ impl Registry {
                     "question": str_prop("One clear question"),
                     "options": json!({"type":"array","items": str_prop("Suggested answer"),"description":"Optional suggested answers (2-8 short choices)"}),
                 }), &["question"]),
+            },
+            ToolSpec {
+                name: "submit_plan".into(),
+                description: "Submit your exploration findings and the proposed implementation plan as Markdown, then wait for the user to approve it. Only call this in plan mode, after you have read the relevant code/files. Once submitted, do NOT modify files or run commands until the user approves or asks for revisions. The plan is saved per session and reviewed in the plan side panel.".into(),
+                input_schema: obj(json!({
+                    "markdown": str_prop("The full plan in Markdown: goal, findings, proposed steps, files to touch, and risks/unknowns"),
+                    "summary": str_prop("Optional one-line summary of the plan"),
+                }), &["markdown"]),
             },
             ToolSpec {
                 name: "settings_get".into(),
@@ -1715,6 +1724,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
             "background_list" => self.background_list(args, ctx).await,
             "background_kill" => self.background_kill(args, ctx).await,
             "todo_write" => self.todo_write(args, ctx).await,
+            "submit_plan" => self.submit_plan(args, ctx).await,
             "ask_user" => self.ask_user(args, ctx).await,
             "list_models" => self.list_models_tool(args, ctx).await,
             "settings_get" => self.settings_get(args, ctx).await,
@@ -2591,6 +2601,70 @@ you cannot switch models yourself.",
                     .map(|i| format!("[{}] {}", i.status, i.content))
                     .collect::<Vec<_>>()
                     .join("\n")
+            ),
+        })
+    }
+
+    /// 计划模式：把探索结论与实施方案作为 Markdown 提交给会话计划草稿，
+    /// 等待用户在侧栏批准或要求修改。提交后本轮不再产生写操作，等审批。
+    async fn submit_plan(&self, a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, HarnessError> {
+        let markdown = a["markdown"]
+            .as_str()
+            .or_else(|| a["plan"].as_str())
+            .or_else(|| a["text"].as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if markdown.is_empty() {
+            return Err(HarnessError::Tool(
+                "submit_plan 参数错误：缺少非空的 `markdown` 计划正文。".into(),
+            ));
+        }
+        if markdown.len() > 16_000 {
+            return Err(HarnessError::Tool(
+                "plan markdown 过长（上限 16000 字符），请精简后再提交。".into(),
+            ));
+        }
+
+        let mut state = ctx
+            .store
+            .get_plan(&ctx.session_id)
+            .await
+            .unwrap_or_default();
+        state.active = true;
+
+        // 当前版本仍是「待批准」：就地更新同一份草稿（模型重试/补充不改版本号）；
+        // 已被要求修改过的版本之后再提交 → 递增新版本，旧版本保留。
+        let version = match state.current_version() {
+            Some(cur) if cur.status == "pending" => {
+                let cur = state.versions.get_mut(state.current).unwrap();
+                cur.markdown = markdown.clone();
+                cur.updated_at = crate::event::now_ms();
+                cur.version
+            }
+            _ => state.push_version(markdown.clone()),
+        };
+
+        ctx.store
+            .set_plan(&ctx.session_id, Some(state.clone()))
+            .await
+            .map_err(|e| HarnessError::Other(format!("persist plan failed: {e}")))?;
+
+        // SSE：前端侧栏实时刷新并自动打开计划面板。
+        ctx.hub.publish(
+            &ctx.session_id,
+            "plan.update",
+            json!({"plan": state, "version": version}),
+        );
+
+        Ok(ToolOutcome {
+            ok: true,
+            title: format!("Plan submitted · v{version}"),
+            display: DisplayKind::Plain(format!(
+                "Plan v{version} submitted for review. Wait for the user to approve or request changes; do not write files or run commands until then."
+            )),
+            for_model: format!(
+                "Plan v{version} submitted. It is now pending user approval in the plan side panel. Stop here: do NOT edit files, run commands, or take action until the user approves the plan or requests changes. If they request changes, revise and resubmit the plan.\n\nSubmitted plan:\n{markdown}"
             ),
         })
     }

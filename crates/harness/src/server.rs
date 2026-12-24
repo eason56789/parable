@@ -413,6 +413,10 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/sessions/{id}/archive", post(archive_session))
         .route("/sessions/{id}/unarchive", post(unarchive_session))
         .route("/sessions/{id}/goal", get(get_goal).post(post_goal))
+        .route("/sessions/{id}/plan", get(get_plan))
+        .route("/sessions/{id}/plan/approve", post(post_plan_approve))
+        .route("/sessions/{id}/plan/changes", post(post_plan_changes))
+        .route("/sessions/{id}/plan/exit", post(post_plan_exit))
         .route("/sessions/{id}/prompt", get(session_prompt))
         .route(
             "/sessions/{id}/messages/{idx}",
