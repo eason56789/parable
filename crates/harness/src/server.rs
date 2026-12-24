@@ -33,6 +33,7 @@ pub mod routes {
     pub mod automation;
     pub mod browser;
     pub mod voice;
+    pub mod skillhub;
 }
 
 use routes::chat::*;
@@ -46,6 +47,7 @@ use routes::agents::*;
 use routes::automation::*;
 use routes::browser::*;
 use routes::voice::*;
+use routes::skillhub::*;
 
 pub struct AppState {
     pub token: String,
@@ -442,6 +444,14 @@ pub fn build_router(state: SharedState) -> Router {
         // 导入：仓库地址 / 本地 zip 包 / 本地文件夹（内含 SKILL.md）
         .route("/skills/import", post(import_skill))
         .route("/skills/pick-zip", post(pick_skill_zip))
+        // 技能社区：ClawHub / SkillHub 浏览、搜索、详情、安装、卸载、更新。
+        // 静态段 hub 排在 /skills/{scope}/{id} 动态分支之前（axum 静态优先）。
+        .route("/skills/hub/search", get(hub_search))
+        .route("/skills/hub/detail", get(hub_detail))
+        .route("/skills/hub/installed", get(hub_installed))
+        .route("/skills/hub/install", post(hub_install))
+        .route("/skills/hub/update", post(hub_update))
+        .route("/skills/hub/uninstall", post(hub_uninstall))
         .route("/skills/{scope}/{id}", get(get_skill).delete(delete_skill))
         .route("/skills/{scope}/{id}/enabled", post(toggle_skill))
         // 智能体库（agent definitions）。挂在 /agents 下的静态分支 defs，

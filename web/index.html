@@ -2451,7 +2451,31 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .skq2{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:7px 13px;width:min(260px,100%);color:var(--fg2)}
 .skq2 svg{width:15px;height:15px;flex:none}
 .skq2 input{border:0;background:none;outline:0;color:var(--fg);font:13px var(--sans);width:100%}
+/* ---- 技能社区页（ClawHub / SkillHub） ---- */
+.hb-top{display:flex;align-items:center;gap:14px;margin:8px 0 22px;flex-wrap:wrap}
+.hb-top .seg{flex:none}
+.hb-list{display:flex;flex-direction:column;gap:12px}
+.hb-card{display:flex;gap:14px;padding:16px 18px;border:.5px solid var(--line);border-radius:14px;background:var(--hov)}
+.hb-card .sktile.n{margin-top:2px}
+.hb-main{flex:1;min-width:0}
+.hb-row1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hb-row1 b{font-weight:500;font-size:13.5px}
+.hb-meta{display:flex;align-items:center;gap:8px;color:var(--fg2);font-size:12px;flex-wrap:wrap;margin-top:3px}
+.hb-meta .fl{flex:1}
+.hb-desc{margin-top:6px;color:var(--fg2);font-size:12.5px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hb-card.open .hb-desc{-webkit-line-clamp:unset}
+.hb-acts{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.hb-badge{flex:none;padding:1px 8px;border-radius:99px;font-size:11px;border:.5px solid var(--line);color:var(--fg2)}
+.hb-badge.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);border-color:transparent}
+.hb-badge.new{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn);border-color:transparent}
+.hb-state{padding:30px;text-align:center;color:var(--fg2)}
+.hb-detail{margin-top:10px;padding:12px 14px;border:.5px solid var(--line);border-radius:10px;background:var(--bg);font:12px/1.7 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto}
+.btn.pri{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn[disabled]{opacity:.55;pointer-events:none}
 @media(max-width:760px){
+  .hb-card{flex-direction:column;gap:10px}
+  .hb-acts{justify-content:flex-start}
+}
   .memrow{grid-template-columns:1fr;gap:8px}
   .sktb{gap:10px}
   .skq,.skq2{margin-left:0;width:100%}
@@ -4018,6 +4042,20 @@ const L = {
     sk_er_name:'名称只能包含小写字母、数字和连字符', sk_dup:'已有同名技能',
     sk_er_desc:'请填写描述', sk_created:'已创建', sk_saved:'已保存', sk_deleted:'已删除',
     sk_del_n:'确定删除技能 “{n}”？', sk_enabled:'启用',
+    s_skhub:'技能社区',
+    hub_desc:'从 ClawHub、SkillHub 浏览并一键安装社区技能。',
+    hub_clawhub:'ClawHub', hub_skillhub:'SkillHub',
+    hub_search_ph:'搜索社区技能…',
+    hub_loading:'正在加载社区技能…',
+    hub_empty:'没有匹配的技能',
+    hub_error:'社区暂时不可用，请检查网络后重试',
+    hub_degraded:'部分社区暂时不可用，已展示可访问的结果',
+    hub_install:'安装', hub_uninstall:'卸载', hub_update:'更新', hub_open:'查看源站',
+    hub_installed:'已安装', hub_newer:'有更新',
+    hub_installing:'安装中…', hub_uninstalling:'卸载中…', hub_updating:'更新中…',
+    hub_install_ok:'已安装', hub_uninstall_ok:'已卸载', hub_update_ok:'已更新',
+    hub_busy:'请稍候', hub_ver:'版本', hub_author:'作者', hub_downloads:'下载量',
+    hub_refresh:'刷新',
     rulesT:'权限规则', rulesH:'命中允许规则就放行，命中拒绝规则就拒绝；规则优先于上面的权限模式。',
     wsT:'工作区', wsH:'Parable 读写文件的根目录。开始新对话前必须选定工作区，或明确选择「不在项目中」。',
     wsPick:'选择工作区', wsChange:'更改', wsNone:'不在项目中', wsNoneOn:'已选择：不在项目中工作',
@@ -4467,6 +4505,20 @@ const L = {
     sk_er_name:'Name may only contain lowercase letters, digits and dashes', sk_dup:'A skill with that name already exists',
     sk_er_desc:'Please fill in a description', sk_created:'Created', sk_saved:'Saved', sk_deleted:'Deleted',
     sk_del_n:'Delete skill “{n}”?', sk_enabled:'Enabled',
+    s_skhub:'Skill community',
+    hub_desc:'Browse and install community skills from ClawHub and SkillHub.',
+    hub_clawhub:'ClawHub', hub_skillhub:'SkillHub',
+    hub_search_ph:'Search community skills…',
+    hub_loading:'Loading community skills…',
+    hub_empty:'No matching skills',
+    hub_error:'Community unavailable — check your network and retry',
+    hub_degraded:'Some sources are temporarily unavailable; showing what loaded',
+    hub_install:'Install', hub_uninstall:'Uninstall', hub_update:'Update', hub_open:'Open source',
+    hub_installed:'Installed', hub_newer:'Update available',
+    hub_installing:'Installing…', hub_uninstalling:'Uninstalling…', hub_updating:'Updating…',
+    hub_install_ok:'Installed', hub_uninstall_ok:'Uninstalled', hub_update_ok:'Updated',
+    hub_busy:'Please wait', hub_ver:'Version', hub_author:'Author', hub_downloads:'Downloads',
+    hub_refresh:'Refresh',
     rulesT:'Permission rules', rulesH:'A matching allow rule wins, a matching deny rule wins; rules override the permission mode above.',
     wsT:'Workspace', wsH:'The root directory Parable reads and writes. Pick a workspace or explicitly choose "Not in a project" before starting a chat.',
     wsPick:'Choose workspace', wsChange:'Change', wsNone:'Not in a project', wsNoneOn:'Set: working outside a project',
@@ -17029,7 +17081,7 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'skhub', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
   // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
@@ -17038,7 +17090,7 @@ const TGRP = [
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
-  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'mcp', 'hk', 'bh'] },
+  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'skhub', 'mcp', 'hk', 'bh'] },
   { k: 's_data', tabs: ['u', 'd', 'arch'] },
   { k: 's_about', tabs: ['ab'] }
 ];
@@ -17199,6 +17251,7 @@ const TAB_KW = {
   arch:'归档 已归档 取消归档 恢复 archive archived restore unarchive',
   mem:'记忆 偏好 记住 memory pref project fact 添加 删除',
   sk:'技能 skill 安装 新建 诊断 SKILL.md 工作流 用户 项目',
+  skhub:'技能社区 市场 浏览 ClawHub SkillHub 下载 安装 卸载 更新 community marketplace hub install browse',
   u:'用量 统计 token 热力图 趋势 缓存 会话 活跃 usage'
 };
 /** 分类的可搜索文本（名称 + 说明 + 关键词），小写。 */
@@ -18232,6 +18285,7 @@ function panel() {
   if (tab === 'm') { renderModelPage(p); return; }
   if (tab === 'mem') { renderMemoryPage(p); return; }
   if (tab === 'sk') { renderSkillsPage(p); return; }
+  if (tab === 'skhub') { renderSkillHubPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
   if (tab === 'mcp') { renderMcpPage(p); return; }
@@ -19546,6 +19600,196 @@ function skDraw() {
 function skOpenDir() {
   const p = skScope === 'user' ? SKROOTS.user : SKROOTS.project;
   if (p) toast(p);
+}
+
+/* ==================================================================
+   技能社区页：ClawHub / SkillHub 浏览、搜索、安装、卸载、更新。
+   数据来自后端 GET /api/skills/hub/*；安装一律落到用户技能目录。
+   ================================================================== */
+let HUB = {
+  source: 'clawhub',
+  q: '',
+  items: [],
+  installed: {},
+  updatable: {},
+  detail: {},
+  open: {},
+  busy: '',
+  degraded: false
+};
+
+function renderSkillHubPage(host) {
+  host.innerHTML =
+    '<div class="skpg" style="' + SP_PAD + '">' +
+      spHead(t('s_skhub'), t('hub_desc')) +
+      '<div class="hb-top">' +
+        '<div class="seg">' +
+          '<button data-hbsrc="clawhub" class="' + (HUB.source === 'clawhub' ? ' on' : '') + '">' + esc(t('hub_clawhub')) + '</button>' +
+          '<button data-hbsrc="skillhub" class="' + (HUB.source === 'skillhub' ? ' on' : '') + '">' + esc(t('hub_skillhub')) + '</button>' +
+        '</div>' +
+        '<label class="skq2">' + ic('search') + '<input id="hbq" placeholder="' + esc(t('hub_search_ph')) +
+          '" value="' + esc(HUB.q) + '" spellcheck="false"></label>' +
+        '<button class="ib" id="hb-ref" title="' + esc(t('hub_refresh')) + '">' + ic('refresh') + '</button>' +
+      '</div>' +
+      '<div id="hb-list"></div>' +
+    '</div>';
+
+  hubLoad();
+
+  let timer = null;
+  host.oninput = e => {
+    if (e.target.id !== 'hbq') return;
+    HUB.q = e.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => hubLoad(), 350);
+  };
+  host.onclick = e => {
+    const g = k => e.target.closest('[' + k + ']');
+    const src = g('data-hbsrc');
+    if (src) { HUB.source = src.dataset.hbsrc; hubLoad(); return; }
+    if (e.target.closest('#hb-ref')) { hubLoad(); return; }
+    const act = g('data-hb');
+    if (!act) {
+      const card = e.target.closest('.hb-card');
+      if (card && !e.target.closest('.hb-acts')) hubToggleDetail(card.dataset.id);
+      return;
+    }
+    const id = act.dataset.id;
+    const what = act.dataset.hb;
+    if (what === 'open') { hubOpen(id); return; }
+    if (HUB.busy) return;
+    if (what === 'install') hubInstall(id);
+    else if (what === 'uninstall') hubUninstall(id);
+    else if (what === 'update') hubUpdate(id);
+  };
+}
+
+async function hubLoad() {
+  const box = document.getElementById('hb-list');
+  if (box) box.innerHTML = '<div class="hb-state">' + esc(t('hub_loading')) + '</div>';
+  HUB.degraded = false;
+  try {
+    const qs = new URLSearchParams();
+    qs.set('source', HUB.source);
+    if (HUB.q) qs.set('q', HUB.q);
+    const r = await api('/skills/hub/search?' + qs.toString());
+    HUB.items = r.items || [];
+    const sources = r.sources || {};
+    const bad = Object.keys(sources).filter(k => sources[k] !== 'ok');
+    HUB.degraded = bad.length > 0 && HUB.items.length > 0;
+    await hubLoadInstalled();
+    hubDraw();
+  } catch (e) {
+    HUB.items = [];
+    if (box) box.innerHTML = '<div class="hb-state">' + esc(e.message) + '</div>';
+  }
+}
+
+async function hubLoadInstalled() {
+  try {
+    const r = await api('/skills/hub/installed?check=1');
+    HUB.installed = {};
+    HUB.updatable = {};
+    (r.installed || []).forEach(x => {
+      HUB.installed[x.id] = true;
+      if (x.updatable === true) HUB.updatable[x.id] = true;
+    });
+  } catch (e) { /* 状态未知：按未安装渲染即可 */ }
+}
+
+function hubDraw() {
+  const box = document.getElementById('hb-list');
+  if (!box) return;
+  if (!HUB.items.length) {
+    box.innerHTML = '<div class="hb-state">' + esc(t('hub_empty')) + '</div>';
+    return;
+  }
+  const note = HUB.degraded ? '<div class="hb-state">' + esc(t('hub_degraded')) + '</div>' : '';
+  box.innerHTML = note + '<div class="hb-list">' + HUB.items.map(hubCard).join('') + '</div>';
+}
+
+function hubCard(x) {
+  const isIn = !!HUB.installed[x.id];
+  const newer = !!HUB.updatable[x.id];
+  const busy = HUB.busy === x.id;
+  const meta = [
+    x.author ? esc(x.author) : '',
+    x.downloads ? esc(x.downloads + ' ' + t('hub_downloads')) : '',
+    x.version && x.version !== '0.0.0' ? esc(t('hub_ver') + ' ' + x.version) : ''
+  ].filter(Boolean).join(' · ');
+
+  let acts;
+  if (isIn) {
+    acts = '<button class="btn" data-hb="open" data-id="' + esc(x.id) + '">' + ic('ext') + esc(t('hub_open')) + '</button>' +
+      (newer ? '<button class="btn" data-hb="update" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('hub_update')) + '</button>' : '') +
+      '<button class="btn danger" data-hb="uninstall" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('hub_uninstall')) + '</button>';
+  } else {
+    acts = '<button class="btn" data-hb="open" data-id="' + esc(x.id) + '">' + ic('ext') + esc(t('hub_open')) + '</button>' +
+      '<button class="btn pri" data-hb="install" data-id="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' +
+      (busy ? esc(t('hub_installing')) : esc(t('hub_install'))) + '</button>';
+  }
+  const badge = (isIn ? '<span class="hb-badge ok">' + esc(t('hub_installed')) + '</span>' : '') +
+    (newer ? '<span class="hb-badge new">' + esc(t('hub_newer')) + '</span>' : '');
+
+  return '<div class="hb-card' + (HUB.open[x.id] ? ' open' : '') + '" data-id="' + esc(x.id) + '">' +
+    '<span class="sktile n">' + ic('wand') + '</span>' +
+    '<div class="hb-main">' +
+      '<div class="hb-row1"><b>' + esc(x.name || x.id) + '</b>' + badge + '</div>' +
+      '<div class="hb-meta"><span>' + esc(x.source === 'clawhub' ? t('hub_clawhub') : t('hub_skillhub')) + '</span>' +
+      (meta ? '<span>' + meta + '</span>' : '') + '<span class="fl"></span></div>' +
+      '<div class="hb-desc">' + esc(x.description || '') + '</div>' +
+      (HUB.open[x.id] ? '<div class="hb-detail">' + esc(HUB.detail[x.id] || '') + '</div>' : '') +
+    '</div>' +
+    '<div class="hb-acts">' + acts + '</div>' +
+  '</div>';
+}
+
+async function hubToggleDetail(id) {
+  HUB.open[id] = !HUB.open[id];
+  if (HUB.open[id] && !HUB.detail[id]) {
+    try {
+      const r = await api('/skills/hub/detail?id=' + encodeURIComponent(id));
+      HUB.detail[id] = r.detail || '';
+    } catch (e) { HUB.detail[id] = e.message; }
+  }
+  hubDraw();
+}
+
+function hubOpen(id) {
+  const it = HUB.items.find(x => x.id === id);
+  if (it && it.url) openExternal(it.url);
+}
+
+async function hubInstall(id) {
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/install', { method: 'POST', body: { id } });
+    toast(t('hub_install_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
+}
+
+async function hubUninstall(id) {
+  const ok = await confirmBox(t('sk_del_n').replace('{n}', id));
+  if (!ok) return;
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/uninstall', { method: 'POST', body: { id } });
+    toast(t('hub_uninstall_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
+}
+
+async function hubUpdate(id) {
+  HUB.busy = id; hubDraw();
+  try {
+    await api('/skills/hub/update', { method: 'POST', body: { id } });
+    toast(t('hub_update_ok'));
+    await hubLoadInstalled(); hubDraw();
+  } catch (e) { toast(e.message); }
+  finally { HUB.busy = ''; hubDraw(); }
 }
 
 /* 新建 / 编辑技能：名称、描述、SKILL.md 正文 */
