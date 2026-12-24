@@ -8,6 +8,17 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'">
 <title>Parable</title>
 <style>
+/* 数字专用无衬线回退字体：unicode-range 只覆盖 0-9 与全角数字（０-９），
+   不提供字母/标点/汉字字形，因此挂在 --serif 栈最前后，衬线正文里的中文、英文、
+   标点仍走原衬线字体，只有数字会回退到本机无衬线（避免 Windows 上落到 Georgia
+   等衬线数字而出现扭曲观感）。src 仅走 local() 系统字体，不受 font-src CSP 限制。 */
+@font-face{
+  font-family:"Parable Sans Digits";
+  src:local("Inter"),local("Inter Variable"),local("Segoe UI Variable Display"),local("Segoe UI"),local("Helvetica Neue"),local("Arial"),local("Noto Sans"),local("Roboto"),local("DejaVu Sans");
+  unicode-range:U+0030-0039,U+FF10-FF19;
+  font-weight:100 900;
+  font-style:normal;
+}
 :root{--bg:#faf9f5;--side:#f5f4ed;--fg:#141413;--fg2:#5f5e58;--line:rgba(31,30,29,.14);--input:#fff;--bubble:#f0eee6;--hov:rgba(31,30,29,.06);--accent:#d97757;
 /* 语义色：焦点环 / 主操作实心底 / 危险文字 / 增删计数，深浅主题各一份维护 */
 --accent-focus:#c26644;--accent-strong:#b84a30;--danger-text:#c0392b;--diff-add:#15803d;--diff-del:#b91c1c;
@@ -24,7 +35,7 @@
 /* 4px 基准间距网格 */
 --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
 /* 字号阶梯（px）：caption / secondary / body / section / chat / page / stat / title */
---fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+--fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Parable Sans Digits","Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}}
 :root[data-theme="dark"]{--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}
 *{box-sizing:border-box}
@@ -2642,7 +2653,7 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .ug-sum{display:flex;border:.5px solid var(--line);border-radius:14px;overflow:hidden}
 .ug-sum>div{flex:1;min-width:0;padding:16px 10px;text-align:center;border-left:.5px solid var(--line)}
 .ug-sum>div:first-child{border-left:0}
-.ug-sum b{display:block;font:600 21px var(--serif);white-space:nowrap}
+.ug-sum b{display:block;font:600 21px var(--sans);white-space:nowrap;font-variant-numeric:tabular-nums}
 .ug-sum span{display:block;margin-top:3px;color:var(--fg2);font-size:11.5px}
 .card{border:.5px solid var(--line);border-radius:14px;padding:16px 18px 18px;position:relative;background:var(--bg)}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
