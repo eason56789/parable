@@ -115,7 +115,9 @@ body.has-bg .sbtn:hover{background:color-mix(in srgb,var(--hov) 60%,transparent)
    上就是一块深色板，边缘还能看出接缝。有底图/毛玻璃时改成与 #main 同一档
    --bg-a 的半透明，桌面能透上来，接缝也就没了。
    输入框里的文字仍然压在「模糊底 + 半透明面」上，对比度不掉。 */
-body.has-bg #comp::before{background:linear-gradient(transparent,color-mix(in srgb,var(--bg) var(--bg-a),transparent) 26px)}
+/* 输入框底座：从顶部 0% 不透明/0% 模糊平滑过渡到底部 100% 不透明/100% 模糊。
+   背景渐变和 backdrop-filter 都受 mask 控制，避免出现一条硬边或半透明底。 */
+body.has-bg #comp::before{background:linear-gradient(to bottom,transparent 0%,var(--bg) 100%)}
 body.has-bg .box{background:color-mix(in srgb,var(--input) var(--bg-a),transparent)}
 /* 顶部羽化蒙版：有底图/毛玻璃时不能再用整块实色（那是压在最上面的黑带），
    改成低不透明度的主题雾 + 背景模糊，并用纵向渐隐 mask 羽化掉下半段。 */
@@ -382,10 +384,10 @@ body.chat #main::after{opacity:1}
 /* 与思考行 .th 同一套节奏：上下都取 6px，紧致但不贴。
    之所以不再用 .9em：工具组是一行 13px 的灰字，给到段落的段距会显得
    「一行的东西占了两段的空」。 */
-/* 每个工具调用整体右移 2px，左移出的 2px 槽位画一条黑色半透明竖线，
-   线贴着内容左缘但不占布局宽度；折叠只显示组头时同样保留这条竖线。 */
-.tgrp{position:relative;margin:6px 0 6px 2px}
-.tgrp::before{content:'';position:absolute;left:-2px;top:3px;bottom:3px;width:2px;border-radius:1px;background:rgba(0,0,0,.5);pointer-events:none}
+/* 每个工具调用整体右移 2px；竖线只画在展开后的组体（.tgrp-bin）左侧，
+   颜色和粗细与思考内容左侧竖线一致。折叠时组体被 0fr 网格收起，竖线不露出；
+   组头本身不加竖线。 */
+.tgrp{margin:6px 0 6px 2px}
 .ab>*:has(+ .tgrp){margin-bottom:6px}
 /* 注：不额外收敛 .wktop 的下边距。相邻 margin 取较大值而不是相加，
    写一条 2px 也不会改变结果（.tgrp 的 6px 会赢），只会让读代码的人
@@ -400,9 +402,10 @@ body.chat #main::after{opacity:1}
 .tgrp-b{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows calc(.55s * var(--animd-keep)) cubic-bezier(.32,.72,0,1),opacity calc(.45s * var(--animd-keep))}
 .tgrp.open .tgrp-b{grid-template-rows:1fr;opacity:1}
 .tgrp-b>div{overflow:hidden}
-/* 组体成员不再套「左侧竖线 + 缩进」的嵌套框：ZCode 的过程行和组头是同一
-   列对齐的一串灰字，缩进反而把每一条都挤成二级信息。 */
-.tgrp-bin{position:relative;border-left:0;padding:1px 0 1px 0;margin-left:0;display:flex;flex-direction:column}
+/* 展开后的组体左侧竖线：与思考内容 .thb>div 同款（2px solid var(--line)），
+   不再套独立的边框色。margin-left 取 2px 配合 .tgrp 的 2px 位移，让竖线和
+   思考块竖线落在同一列。 */
+.tgrp-bin{position:relative;border-left:2px solid var(--line);padding:1px 0 1px 12px;margin-left:2px;display:flex;flex-direction:column}
 .tgrp-bin .ec{margin:2px 0;animation:none}
 /* 组内卡片头取消负外边距：.eh 默认 margin:0 -8px 的「铺满」效果在
    .tgrp-bin 里会把卡片头探出容器两侧，390px 窄屏下撑出横向溢出。 */
@@ -633,7 +636,10 @@ body.chat #main::after{opacity:1}
 #comp{position:absolute;left:0;right:0;bottom:0;transform:translateY(calc(-1 * var(--comp-shift,0px)));padding:0 20px 14px;isolation:isolate}
 html.comp-anim #comp{transition:transform calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 body.chat #comp{transform:none}
-#comp::before{content:"";position:absolute;left:0;right:0;top:-26px;bottom:0;background:linear-gradient(transparent,var(--bg) 26px);opacity:0;transition:opacity calc(.6s * var(--animd));z-index:-1}
+#comp::before{content:"";position:absolute;left:0;right:0;top:-140px;bottom:0;background:linear-gradient(to bottom,transparent 0%,var(--bg) 100%);opacity:0;pointer-events:none;transition:opacity calc(.6s * var(--animd));z-index:-1;
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 100%);
+  mask-image:linear-gradient(to bottom,transparent 0%,#000 100%)}
 body.chat #comp::before{opacity:1}
 .gr{display:flex;align-items:center;justify-content:center;gap:14px;font:400 40px/1.25 var(--serif);max-height:130px;margin-bottom:28px;overflow:hidden;transition:max-height calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1),opacity calc(.5s * var(--animd)),margin calc(.8s * var(--animd)) cubic-bezier(.32,.72,0,1)}
 body.chat .gr{max-height:0;opacity:0;margin-bottom:0}
@@ -12476,6 +12482,40 @@ async function run(q) {
 /* ------------------------------------------------ /compact 与 /goal 命令 */
 /* 插件命令（来自 /plugins 的命令模板，{{input}} 为斜杠后的参数） */
 let PLUGIN_CMDS = [];
+/* 已安装且启用的技能：斜杠菜单里以 /<skill-id> 补全，发送后由后端
+ * (skills::expand_slash_command) 展开成显式 read_skill 调用指令。 */
+let SKILL_CMDS = [];
+function syncSkillCmds(list) {
+  const seen = new Set();
+  const out = [];
+  // 与 read_skill 的查找顺序一致：同 id 时用户技能优先于项目技能。
+  const ordered = (list || []).slice().sort((a, b) => {
+    const rank = x => x && x.scope === 'user' ? 0 : 1;
+    return rank(a) - rank(b);
+  });
+  for (const s of ordered) {
+    if (!s || !s.enabled) continue;
+    const id = String(s.id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: String(s.name || id),
+      description: String(s.description || ''),
+      scope: String(s.scope || ''),
+      path: String(s.path || '')
+    });
+  }
+  SKILL_CMDS = out;
+}
+async function loadSkillCmds() {
+  try {
+    const r = await api('/skills');
+    syncSkillCmds(r.skills || []);
+  } catch (e) { SKILL_CMDS = []; }
+  try { if (SLOPEN) slRender(); } catch (e) {}
+}
+loadSkillCmds();
 /* 插件注入的样式：一个插件一段 <style data-plugin="id">。
  *
  * 为什么由宿主注入而不是让插件自己 append：停用/删除插件时宿主能按
@@ -16822,6 +16862,9 @@ let slItems = [], slIdx = 0, SLOPEN = false;
 
 function slashList() {
   const z = S.lang === 'zh';
+  const cmdIcons = new Set(['new','clear','status','export','theme','model','think','perm','set','compact','goal','side','help']);
+  // 同名时内置命令/插件命令优先，避免技能把已有斜杠命令覆盖掉。
+  const reserved = new Set([...cmdIcons, ...(PLUGIN_CMDS || []).map(c => String(c.name || '').toLowerCase())]);
   return [
     { k:'new', ic:'plus', t:z?'新对话':'New chat', run: () => newChat() },
     { k:'clear', ic:'trash', t:z?'清空当前对话':'Clear conversation', run: () => clearConv() },
@@ -16846,6 +16889,13 @@ function slashList() {
     // /side：在右侧面板开一个独立会话的侧边聊天（不打断主对话）
     { k:'side', ic:'panel', t:z?'开启侧边聊天':'Open side chat', run: () => openSideChat() },
     { k:'help', ic:'help', t:z?'键盘快捷键':'Keyboard shortcuts', run: () => openKbd() },
+    ...(SKILL_CMDS || []).filter(c => !reserved.has(String(c.id).toLowerCase())).map(c => ({
+      k: c.id, ic: 'wand',
+      t: (z ? '技能 · ' : 'Skill · ') + (c.name || c.id) +
+        (c.description ? ' — ' + (c.description.length > 38 ? c.description.slice(0, 38) + '…' : c.description) : ''),
+      s: (c.id + ' ' + (c.name || '') + ' ' + (c.description || '') + ' ' + (c.scope || '')).toLowerCase(),
+      run: () => { ta.value = '/' + c.id + ' '; fit(); sync(); ta.focus(); }
+    })),
     ...(PLUGIN_CMDS || []).map(c => ({
       k: c.name, ic: 'plug', t: c.description || c.name,
       run: () => { ta.value = '/' + c.name + ' '; fit(); sync(); ta.focus(); }
@@ -16857,7 +16907,9 @@ function slRender() {
   const v = ta.value;
   if (!v.startsWith('/') || /\s/.test(v)) { slClose(); return; }
   const q = v.slice(1).toLowerCase();
-  const all = slashList().filter(x => !q || x.k.includes(q) || x.t.toLowerCase().includes(q));
+  const all = slashList().filter(x =>
+    !q || x.k.toLowerCase().includes(q) || x.t.toLowerCase().includes(q) || (x.s || '').includes(q)
+  );
   if (!all.length) { slClose(); return; }
   slItems = all;
   if (slIdx >= slItems.length) slIdx = 0;
@@ -16865,7 +16917,7 @@ function slRender() {
   SL.innerHTML = slItems.map((x, i) =>
     '<div class="cmdi' + (i === slIdx ? ' on' : '') + '" data-si="' + i + '">' +
     '<span class="ic2">' + ic(x.ic) + '</span><span class="tx2">' + esc(x.t) + '</span>' +
-    // 插件命令名来自服务端（PLUGIN_CMDS），入 HTML 前必须转义（P1 XSS）。
+    // 插件/技能命令名来自服务端，入 HTML 前必须转义（P1 XSS）。
     '<span class="kb">/' + esc(x.k) + '</span></div>'
   ).join('');
   SL.classList.add('open');
@@ -20112,7 +20164,7 @@ function renderSkillsPage(host, embedded) {
       const next = !it.enabled;
       api('/skills/' + encodeURIComponent(skScope) + '/' + encodeURIComponent(id) + '/enabled',
           { method: 'POST', body: { enabled: next } })
-        .then(() => { it.enabled = next; skDraw(); })
+        .then(() => { it.enabled = next; syncSkillCmds(SK); if (SLOPEN) slRender(); skDraw(); })
         .catch(err => toast(err.message));
       return;
     }
@@ -20136,6 +20188,8 @@ function skLoad() {
       SK = r.skills || [];
       SKP = r.problems || [];
       if (r.roots) SKROOTS = r.roots;
+      syncSkillCmds(SK);
+      if (SLOPEN) slRender();
       skDraw();
     })
     .catch(e => {

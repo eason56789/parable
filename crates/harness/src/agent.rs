@@ -1125,6 +1125,18 @@ impl AgentRuntime {
                 "session {session_id} not found"
             )));
         }
+        // /skill-id [补充要求]：在统一入口展开，覆盖首次发送、排队后自动推进
+        // 以及任何直接调用 /api/chat 的客户端；未知斜杠命令保持普通消息。
+        let workspace = {
+            let cfg = self.config.read().await;
+            if cfg.workspace.is_empty() {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                PathBuf::from(&cfg.workspace)
+            }
+        };
+        let text = crate::skills::expand_slash_command(&workspace, user_text)
+            .unwrap_or_else(|| user_text.to_string());
         let cancel = CancellationToken::new();
         {
             let mut r = self.running.lock().await;
@@ -1146,7 +1158,6 @@ impl AgentRuntime {
 
         let me = self.clone();
         let sid = session_id.to_string();
-        let text = user_text.to_string();
         let tid = turn_id.clone();
         tokio::spawn(async move {
             // catch_unwind 包住 run_turn：panic 时 running 槽位也必须被清理，

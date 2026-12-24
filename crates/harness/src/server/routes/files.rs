@@ -91,9 +91,20 @@ pub(crate) async fn reveal_file(
         return bad_request("路径不在工作区或上传目录内，已拒绝定位");
     }
     #[cfg(windows)]
-    let spawned = std::process::Command::new("explorer")
-        .arg(format!("/select,{}", p.display()))
-        .spawn();
+    {
+        // explorer 的 /select, 后面必须是系统原生路径分隔符并带引号；
+        // 旧写法拼成 `/select,C:/...` 会被 explorer 当成畸形参数，
+        // 直接打开默认位置（桌面/文档）。
+        use std::os::windows::process::CommandExt;
+        let native = p.to_string_lossy().replace('/', "\\");
+        let spawned = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{native}\""))
+            .spawn();
+        return match spawned {
+            Ok(_) => Json(json!({"ok": true})).into_response(),
+            Err(e) => server_error(crate::error::HarnessError::Io(e)),
+        };
+    }
     #[cfg(target_os = "macos")]
     let spawned = std::process::Command::new("open")
         .arg("-R")
@@ -103,6 +114,7 @@ pub(crate) async fn reveal_file(
     let spawned = std::process::Command::new("xdg-open")
         .arg(p.parent().unwrap_or(std::path::Path::new("/")))
         .spawn();
+    #[cfg(not(windows))]
     match spawned {
         Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(crate::error::HarnessError::Io(e)),
@@ -144,11 +156,39 @@ pub(crate) async fn open_file(
         }
     }
     #[cfg(windows)]
-    let spawned = std::process::Command::new("explorer").arg(&p).spawn();
+    {
+        // explorer.exe <文件> 只会打开该文件所在的文件夹，不会走文件关联；
+        // 用 ShellExecuteW("open") 才是和双击一致的系统默认应用（.html → 浏览器）。
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let native = p.to_string_lossy().replace('/', "\\");
+        let verb = HSTRING::from("open");
+        let file = HSTRING::from(native.as_str());
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR::from_raw(verb.as_ptr()),
+                PCWSTR::from_raw(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = r.0 as isize;
+        return if code > 32 {
+            Json(json!({"ok": true})).into_response()
+        } else {
+            server_error(crate::error::HarnessError::Tool(format!(
+                "无法用默认应用打开文件（ShellExecuteW 返回 {code}）"
+            )))
+        };
+    }
     #[cfg(target_os = "macos")]
     let spawned = std::process::Command::new("open").arg(&p).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let spawned = std::process::Command::new("xdg-open").arg(&p).spawn();
+    #[cfg(not(windows))]
     match spawned {
         Ok(_) => Json(json!({"ok": true})).into_response(),
         Err(e) => server_error(crate::error::HarnessError::Io(e)),

@@ -860,6 +860,86 @@ fn slugify(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// `/skill-id [补充要求]` → 给模型的显式技能调用指令。
+///
+/// 对齐 ZCode 的 skill mention：斜杠命令在正文里点名一个技能时，让模型先
+/// 调 `read_skill` 读完整 SKILL.md 再照做，而不是靠模型从系统提示的技能菜单
+/// 里自己猜。只有匹配到已启用技能才展开；否则返回 None，保持普通消息原样。
+pub fn expand_slash_command(workspace: &Path, text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    let listing = list(workspace, None);
+    let mut chosen: Option<(&Skill, String)> = None;
+
+    // 1) 单 token：技能 id 或单 token 名称。
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let token = parts.next()?.trim();
+    let args_after_token = parts.next().unwrap_or("").trim().to_string();
+    if !token.is_empty() {
+        // 与 read_skill 的查找顺序一致：用户技能优先于项目技能。
+        for scope in ["user", "project"] {
+            if let Some(sk) = listing.skills.iter().find(|s| {
+                s.enabled
+                    && s.scope == scope
+                    && (s.id.eq_ignore_ascii_case(token)
+                        || s.name.trim().eq_ignore_ascii_case(token))
+            }) {
+                chosen = Some((sk, args_after_token.clone()));
+                break;
+            }
+        }
+    }
+
+    // 2) 显示名里含空格（例如 "Demo Skill"）或中文名：允许按完整名称前缀匹配。
+    if chosen.is_none() {
+        let mut candidates: Vec<&Skill> = listing.skills.iter().filter(|s| s.enabled).collect();
+        candidates.sort_by(|a, b| {
+            let rank = |s: &Skill| if s.scope == "user" { 0 } else { 1 };
+            rank(a)
+                .cmp(&rank(b))
+                .then(b.name.trim().len().cmp(&a.name.trim().len()))
+        });
+        for sk in candidates {
+            let name = sk.name.trim();
+            if name.is_empty() || rest.len() < name.len() {
+                continue;
+            }
+            let Some(head) = rest.get(..name.len()) else { continue };
+            if !head.eq_ignore_ascii_case(name) {
+                continue;
+            }
+            let after = &rest[name.len()..];
+            let boundary = after
+                .chars()
+                .next()
+                .map(|c| c.is_whitespace())
+                .unwrap_or(true);
+            if boundary {
+                chosen = Some((sk, after.trim().to_string()));
+                break;
+            }
+        }
+    }
+
+    let (sk, args) = chosen?;
+    let arg_json = serde_json::json!({"id": sk.id, "scope": sk.scope}).to_string();
+    let mut out = format!(
+        "【技能调用】用户通过 `/{}` 明确指定使用已安装技能「{}」。\n\
+         请先调用 `read_skill` 工具，参数 `{}`，完整读取该技能的 SKILL.md，并严格遵循其中的步骤、约束与输出要求执行；不要跳过读取，也不要凭经验自行改写流程。",
+        sk.id, sk.name, arg_json
+    );
+    if args.is_empty() {
+        out.push_str("\n\n用户没有附加说明，请按技能文档执行。");
+    } else {
+        out.push_str("\n\n用户补充要求：\n");
+        out.push_str(&args);
+    }
+    Some(out)
+}
+
 fn disabled_path(dir: &Path) -> PathBuf {
     dir.join(".disabled.json")
 }
@@ -941,6 +1021,45 @@ mod tests {
         assert_eq!(slugify("  a_b__c  "), "a-b-c");
         assert_eq!(slugify("---"), "");
         assert_eq!(slugify("中文"), "");
+    }
+
+    #[test]
+    fn slash_skill_expands_to_explicit_read_skill_prompt() {
+        let sc = Scratch::new("slash-skill");
+        let ws = sc.ws();
+        write_skill(
+            &project_dir(&ws),
+            "demo-skill",
+            "---\nname: Demo Skill\ndescription: demo\n---\n\n# Steps\n1. do it\n",
+        );
+        let out = expand_slash_command(&ws, "/demo-skill 帮我处理这段文本").unwrap();
+        assert!(out.contains("read_skill"), "got: {out}");
+        assert!(out.contains("\"id\":\"demo-skill\""), "got: {out}");
+        assert!(out.contains("\"scope\":\"project\""), "got: {out}");
+        assert!(out.contains("帮我处理这段文本"), "got: {out}");
+        // 也可以直接输入技能显示名（含空格时按完整名称前缀匹配）。
+        let by_name = expand_slash_command(&ws, "/Demo Skill 你好").unwrap();
+        assert!(by_name.contains("\"id\":\"demo-skill\""), "got: {by_name}");
+        assert!(by_name.contains("你好"), "got: {by_name}");
+        // 没有附加要求时也给出明确指令，不会退化成空提示。
+        let bare = expand_slash_command(&ws, "/demo-skill").unwrap();
+        assert!(bare.contains("请按技能文档执行"), "got: {bare}");
+        // 未知命令 / 普通斜杠文本保持原样，交给原发送链路。
+        assert!(expand_slash_command(&ws, "/unknown").is_none());
+        assert!(expand_slash_command(&ws, "普通消息").is_none());
+    }
+
+    #[test]
+    fn slash_skill_skips_disabled_skills() {
+        let sc = Scratch::new("slash-disabled");
+        let ws = sc.ws();
+        write_skill(
+            &project_dir(&ws),
+            "off-skill",
+            "---\nname: Off\ndescription: demo\n---\nbody\n",
+        );
+        set_enabled(&ws, "project", "off-skill", false).unwrap();
+        assert!(expand_slash_command(&ws, "/off-skill").is_none());
     }
 
     #[tokio::test]
