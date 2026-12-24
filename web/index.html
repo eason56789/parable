@@ -401,7 +401,9 @@ body.chat #main::after{opacity:1}
    列对齐的一串灰字，缩进反而把每一条都挤成二级信息。 */
 .tgrp-bin{position:relative;border-left:0;padding:1px 0 1px 0;margin-left:0;display:flex;flex-direction:column}
 .tgrp-bin .ec{margin:2px 0;animation:none}
-.tgrp-bin .ec>.eh{padding-top:4px;padding-bottom:4px}
+/* 组内卡片头取消负外边距：.eh 默认 margin:0 -8px 的「铺满」效果在
+   .tgrp-bin 里会把卡片头探出容器两侧，390px 窄屏下撑出横向溢出。 */
+.tgrp-bin .ec>.eh{padding-top:4px;padding-bottom:4px;margin-left:0;margin-right:0}
 /* ---- 轮末改动摘要条（对标 ZCode files-changed bar）----
    默认只有一行汇总（可点展/收），展开后每行一个文件：扩展名着色图标、
    文件名、目录、±统计、以及「审阅」「打开」两个按钮。 */
