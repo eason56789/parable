@@ -815,7 +815,11 @@ body.chat .disc{max-height:30px;opacity:1;margin-top:8px}
 .pb-git svg{width:13px;height:13px;flex:none}
 .pb-git b{font-weight:600;font-variant-numeric:tabular-nums}
 .pb-git .pb-dirty{color:var(--accent);font-variant-numeric:tabular-nums}
-#pb-pop{position:fixed;z-index:70;min-width:220px}
+/* 项目切换浮层：和输入框 .box 用同一档 --bg-a 透明度与毛玻璃材料，
+   避免在毛玻璃/底图模式下弹出一块不透明的实色板。 */
+#pb-pop{position:fixed;z-index:70;min-width:220px;
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+body.has-bg #pb-pop{background:color-mix(in srgb,var(--input) var(--bg-a),transparent)}
 .pb-search{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--fg2)}
 .pb-search svg{width:14px;height:14px;flex:none}
 .pb-search input{flex:1;min-width:0;background:none;border:none;outline:none;color:var(--fg);font:12.5px var(--sans)}
@@ -3604,7 +3608,7 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
         <div id="pb-pop" class="pop" role="menu">
           <div class="pb-search"><span data-ic="search"></span><input id="pb-q" type="text" autocomplete="off" spellcheck="false" placeholder=""></div>
           <div id="pb-list" class="pb-list"></div>
-          <div class="pb-foot"><button id="pb-new" type="button"><span data-ic="plus"></span><span></span></button></div>
+          <div class="pb-foot"><button id="pb-new" type="button"><span data-ic="plus"></span><span></span></button><button id="pb-manage" type="button"><span data-ic="tune"></span><span></span></button></div>
         </div>
         <div class="box">
           <div id="sl"></div>
@@ -4237,7 +4241,7 @@ const L = {
     wsCur2:'正在使用', wsSetCur:'设为当前', wsRemove:'移除', wsRemoveConfirm:'从列表里移除这个工作区？',
     wsNoneBtn:'不在项目中工作', wsNoneBtnH:'不绑定任何目录，Parable 回退到服务启动目录工作。',
     pb_nonrepo:'非 Git 仓库', pb_dirty:'{n} 改动', pb_open_git:'打开 Git 管理面板',
-    pb_search:'搜索项目', pb_new:'新建项目', pb_empty:'没有匹配的项目',
+    pb_search:'搜索项目', pb_new:'新建项目', pb_manage:'管理工作区', pb_empty:'没有匹配的项目',
     wsEmptyList:'还没有添加工作区。点上面的按钮选一个文件夹开始。',
     wsAdded:'工作区已添加', wsRemoved:'工作区已移除', wsSwitched:'已切换工作区', wsRemovedCur:'已移除当前工作区',
     wsPickFail:'无法打开文件夹选择窗口', wsNotDir:'这个路径不是一个文件夹',
@@ -4717,7 +4721,7 @@ const L = {
     wsCur2:'In use', wsSetCur:'Use this one', wsRemove:'Remove', wsRemoveConfirm:'Remove this workspace from the list?',
     wsNoneBtn:'Work outside a project', wsNoneBtnH:'Bind no directory; Parable falls back to the service start directory.',
     pb_nonrepo:'Not a Git repo', pb_dirty:'{n} changes', pb_open_git:'Open Git panel',
-    pb_search:'Search projects', pb_new:'New project', pb_empty:'No matching projects',
+    pb_search:'Search projects', pb_new:'New project', pb_manage:'Manage workspaces', pb_empty:'No matching projects',
     wsEmptyList:'No workspaces yet. Pick a folder with the button above.',
     wsAdded:'Workspace added', wsRemoved:'Workspace removed', wsSwitched:'Workspace switched', wsRemovedCur:'Removed the active workspace',
     wsPickFail:'Could not open the folder picker', wsNotDir:'That path is not a folder',
@@ -27513,9 +27517,10 @@ function pbRenderBar(bar, chip, git, show) {
 function pbRender() {
   const bar = $('#projbar'), chip = $('#pb-chip'), git = $('#pb-git');
   if (!bar || !chip || !git) return;
-  const q = $('#pb-q'), nw = $('#pb-new');
+  const q = $('#pb-q'), nw = $('#pb-new'), mg = $('#pb-manage');
   if (q) q.placeholder = t('pb_search');
   if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
+  if (mg) mg.querySelector('span:last-child').textContent = t('pb_manage');
   if (!pbVisible()) { bar.hidden = true; pbClose(); }
   else pbRenderBar(bar, chip, git, true);
   // 辅助对话侧聊里的项目条走同一份填充，工作区切换后同步刷新；只在侧聊空态
@@ -27653,6 +27658,13 @@ function pbRefresh(force) {
     const p = await wsPickSystem();
     if (p) await wsAdd(p);
     pbClose();
+  };
+  const mg = $('#pb-manage');
+  if (mg) mg.onclick = e => {
+    e.stopPropagation();
+    pbClose();
+    // 直接打开 设置 → 工作区，和侧栏设置入口复用同一个页面。
+    openSet('ws');
   };
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && PB_open) pbClose(); });
   addEventListener('resize', () => { if (PB_open) pbPlace(); });
