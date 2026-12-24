@@ -454,7 +454,9 @@ body.chat #main::after{opacity:1}
 /* 子代理完成标识行：回答上方的小字，60% 透明度 */
 .wakeline{margin:16px 0 10px;font:12px var(--sans);color:var(--fg2);opacity:.6}
 /* agent 消息的操作条靠左（用户消息的 .macts 靠右） */
-.arow{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin-top:3px;min-height:28px}
+/* 操作条允许换行：折叠后的气泡 / 窄容器里 6 个按钮（复制/分支/用量/重生成/编辑/删除）
+   加上右侧时间戳放不下一行时会折成两行，不能再把气泡撑出横向溢出。 */
+.arow{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:4px 10px;margin-top:3px;min-height:28px;min-width:0}
 .arow>.ts{margin-left:auto}
 .ts{font:11.5px var(--sans);color:var(--fg2);opacity:.62;flex:none;letter-spacing:.2px}
 .ts.hide{display:none}
@@ -561,7 +563,7 @@ body.chat #main::after{opacity:1}
 .sdot.fail{background:#f26d6d}
 .sdot.run{background:none;border:2px solid color-mix(in srgb,var(--done) 33%,transparent);border-top-color:var(--done);animation:wkspin calc(.9s * var(--animd)) linear infinite}
 @keyframes wkspin{to{transform:rotate(360deg)}}
-.acts{display:flex;gap:2px;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity calc(.5s * var(--animd)),transform calc(.5s * var(--animd))}
+.acts{display:flex;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity calc(.5s * var(--animd)),transform calc(.5s * var(--animd))}
 .acts.show{opacity:1;transform:none;pointer-events:auto}.acts .ib{width:28px;height:28px}.acts .ib svg{width:16px;height:16px}
 /* 每条助手消息下方的金额按钮与悬浮用量面板（按钮上方弹出） */
 .costwrap{position:relative;display:inline-flex;align-items:center}
@@ -5266,6 +5268,9 @@ function apply(pushToServer) {
   const cj = t('chips').map((c, i) => '<button data-p="' + i + '">' + c + '</button>').join('');
   if (apply.cj !== cj) { apply.cj = cj; $('#chips').innerHTML = cj; }
   if (!gAnim) $('#gt').textContent = greet();
+  // 项目条可见性跟会话状态走（新对话空态显示 / 有历史的会话隐藏），语言、主题、
+  // 切会话、新建对话都会走到 apply()，这里统一刷新一次。
+  try { pbRender(); } catch (e) {}
   // 辅助对话打开时跟随刷新占位 / 建议 chips / 胶囊 / 项目条（语言、主题切换同步）。
   try {
     const spTab = SP.tabs.find(x => x.kind === 'sidechat' && x.id === SP.active);
@@ -8532,6 +8537,22 @@ function foldTurnProcess(a) {
   return cut;
 }
 
+/**
+ * 收尾：先把连续工具卡聚合成 .tgrp，再折叠过程进 .tfold。
+ *
+ * 顺序不能反：compactToolRuns 对已 .folded 的气泡直接跳过（折叠后的组结构
+ * 视为定型），而历史回放是先建气泡 → 最后统一 finishTurnBubble 折叠。如果
+ * 折叠发生在分组之前，回放出来的工具卡就永远是一串裸卡，进不了 .tgrp。
+ */
+function foldSettled(a) {
+  if (!a) return 0;
+  const ab = a.querySelector('.ab');
+  if (ab) compactToolRuns(ab);
+  const n = foldTurnProcess(a);
+  a.classList.toggle('nofold', !n);
+  return n;
+}
+
 /** 停止计时并定格为最终用时；ms 缺省时用本地计时。顺手折叠过程。 */
 function stopSpin(a, ms) {
   if (!a) return;
@@ -8547,8 +8568,7 @@ function stopSpin(a, ms) {
   wkUnshim(a);
   wkStart = 0;
   tgSettle(a);
-  const folded = foldTurnProcess(a);
-  a.classList.toggle('nofold', !folded);
+  foldSettled(a);
 }
 
 /**
@@ -8890,14 +8910,16 @@ function tgPaint(g) {
   for (const c of cards) c.classList.toggle('lone', lone);
   const head = g.querySelector('.tgrp-h');
   const icEl = head.querySelector('.tgrp-ic');
-  // 组图标规则：含命令的组保持 terminal；非命令组内全部卡片是同一已知工具时用该
-  // 工具图标；混合工具、未知工具（含单卡未知工具）统一兜底扳手 wrench。
+  // 组图标规则：全是命令（bash/shell）的组用 terminal；非命令组内全部卡片是同
+  // 一已知工具时用该工具图标；其余——命令+工具混合、多种工具混合、未知工具
+  // （含单卡未知工具）——统一兜底扳手 wrench。
   let k;
-  if (cards.some(tgIsCmd)) {
+  if (cards.every(tgIsCmd)) {
     k = 'terminal';
+  } else if (cards.every(c => c.dataset.tool === cards[0].dataset.tool)) {
+    k = TOOL_ICON[cards[0].dataset.tool] || 'wrench';
   } else {
-    const tools = new Set(cards.map(c => c.dataset.tool));
-    k = tools.size === 1 ? (TOOL_ICON[[...tools][0]] || 'wrench') : 'wrench';
+    k = 'wrench';
   }
   if (icEl.dataset.k !== k) { icEl.dataset.k = k; icEl.innerHTML = ic(k); }
   const tx = head.querySelector('.tgrp-tx');
@@ -12217,6 +12239,8 @@ async function run(q) {
   }
 
   const userNode = uMsg(q, null, atts);
+  // 首条消息已出现在时间线上：新对话空态结束，项目条随之收起。
+  pbRender();
   const gen = convGen;
   const mySid = conv.id || null;
   // 只有这个窗口允许 session.start / turn.start 认领会话 id。
@@ -14988,8 +15012,7 @@ function finishTurnBubble(a, dur) {
     total = Math.max(0, t1 - t0);
   }
   wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(total)));
-  const n = foldTurnProcess(a);
-  a.classList.toggle('nofold', !n);
+  foldSettled(a);
 }
 
 /**
@@ -25482,27 +25505,29 @@ function spSideSync(host, tab) {
         ar = document.createElement('div');
         ar.className = 'arow';
         ar.innerHTML = '<div class="acts"></div><span class="ts"></span>';
-        // 四按钮语义和主对话一致：复制 / 重新生成 / 编辑正文 / 删除。
-        // 侧聊会话是 fork 出来的，服务端下标 = fork 前历史条数 + 本地非错误消息序号。
-        ar.onclick = ev => {
-          const b = ev.target.closest('[data-sa]');
-          if (!b) return;
-          const k = b.dataset.sa;
-          if (k === 'copy') { copyText(m.text || ''); return; }
-          const at = spSideIdx(tab, i);
-          if (k === 're') spSideRegen(tab, i, at);
-          else if (k === 'edit') spSideEdit(tab, i, at, n, m);
-          else if (k === 'del') spSideDel(tab, i, at);
-          else if (k === 'branch') {
-            const bidx = spSideIdx(tab, i) + 1;
-            const sid = conv && conv.id || tab.st.sid;
-            const base = tab.title || (S.lang === 'zh' ? '辅助对话' : 'Side chat');
-            const btitle = base + (S.lang === 'zh' ? ' · 分支' : ' · Branch');
-            branchChat(sid, bidx, btitle);
-          }
-        };
         n.append(ar);
       }
+      // 点击委托必须挂在「骨架里本来就有 .arow」的那一份节点上：上面的模板
+      // 已经带 .arow，若只在 !ar 新建分支里绑 onclick，委托永远绑不上——侧聊
+      // 操作条的复制/重生成/编辑/分支/删除全部点不动。每次 sync 重赋一遍，
+      // 闭包跟随当前的 m / i / n（节点复用、regenerate 换消息时不会抓旧对象）。
+      ar.onclick = ev => {
+        const b = ev.target.closest('[data-sa]');
+        if (!b) return;
+        const k = b.dataset.sa;
+        if (k === 'copy') { copyText(m.text || ''); return; }
+        const at = spSideIdx(tab, i);
+        if (k === 're') spSideRegen(tab, i, at);
+        else if (k === 'edit') spSideEdit(tab, i, at, n, m);
+        else if (k === 'del') spSideDel(tab, i, at);
+        else if (k === 'branch') {
+          const bidx = spSideIdx(tab, i) + 1;
+          const sid = (conv && conv.id) || tab.st.sid;
+          const base = tab.title || (S.lang === 'zh' ? '辅助对话' : 'Side chat');
+          const btitle = base + (S.lang === 'zh' ? ' · 分支' : ' · Branch');
+          branchChat(sid, bidx, btitle);
+        }
+      };
       const acts = ar.querySelector('.acts');
       if (acts && !acts.dataset.built) {
         acts.dataset.built = '1';
@@ -25561,8 +25586,10 @@ function spSideChrome(host, tab) {
   if (!host || !tab) return;
   if (host.id === 'spbody' && tab.id !== SP.active) return;   // 别写到别的标签上
   const st = tab.st;
-  // 项目条：与主对话同一份 pbRenderBar 填充，仅挂在侧聊自己的 DOM 上。
-  pbRenderBar(host.querySelector('#spc-projbar'), host.querySelector('#spc-chip'), host.querySelector('#spc-git'));
+  // 项目条：与主对话同一份 pbRenderBar 填充，仅挂在侧聊自己的 DOM 上；
+  // 同样只在侧聊空态（还没有任何消息）显示。
+  pbRenderBar(host.querySelector('#spc-projbar'), host.querySelector('#spc-chip'), host.querySelector('#spc-git'),
+    pbBaseVisible() && (st.msgs || []).length === 0);
   const pml = host.querySelector('#spc-pml');
   if (pml) pml.textContent = t('p_' + S.perm);
   const mtx = host.querySelector('#spc-mltx');
@@ -27019,8 +27046,18 @@ let PB_lastAt = 0;
 let PB_timer = null;
 let PB_open = false;
 
-/** 已绑定工作区，或明确选了「不在项目中」才算在项目上下文内；未选择则隐藏。 */
-function pbVisible() { return !!(WS.workspace || WS.explicitNone); }
+/** 工作区上下文是否成立：已绑定工作区，或明确选了「不在项目中」。 */
+function pbBaseVisible() { return !!(WS.workspace || WS.explicitNone); }
+
+/** 主对话是否处于「新对话空态」：还没进会话视图，或当前会话没有任何消息气泡。 */
+function pbMainEmpty() {
+  if (!document.body.classList.contains('chat')) return true;
+  return !(feed && feed.querySelector('.u, .a'));
+}
+
+/** 项目条只在「新对话」空态显示：打开旧会话 / 刷新恢复有历史的会话 / 分支出的
+ *  带历史会话 / 首条消息发出后，都自动隐藏（不在对话框上方占位）。 */
+function pbVisible() { return pbBaseVisible() && pbMainEmpty(); }
 
 function pbName(path) {
   if (!path) return '';
@@ -27037,9 +27074,12 @@ function pbOpenGit() {
 
 /** 项目条渲染（共享）：主对话 #projbar 与侧聊 #spc-projbar 走同一份填充逻辑，
  *  只是挂在不同 DOM 上，不绑错 id。 */
-function pbRenderBar(bar, chip, git) {
+function pbRenderBar(bar, chip, git, show) {
   if (!bar || !chip || !git) return;
-  if (!pbVisible()) { bar.hidden = true; return; }
+  // show 缺省时沿用主对话口径（新对话空态才显示）；侧聊由调用侧显式传入自己
+  // 的空态判断（侧聊消息列表为空 = 新对话空态）。
+  const vis = show == null ? pbVisible() : (show === true);
+  if (!vis) { bar.hidden = true; return; }
   const ws = WS.workspace;
   const name = ws ? pbName(ws) : t('wsNoneBtn');
   chip.querySelector('.pb-name').textContent = name;
@@ -27066,11 +27106,17 @@ function pbRender() {
   const q = $('#pb-q'), nw = $('#pb-new');
   if (q) q.placeholder = t('pb_search');
   if (nw) nw.querySelector('span:last-child').textContent = t('pb_new');
-  if (!pbVisible()) { bar.hidden = true; pbClose(); return; }
-  pbRenderBar(bar, chip, git);
-  // 辅助对话侧聊里的项目条走同一份填充，工作区切换后同步刷新。
+  if (!pbVisible()) { bar.hidden = true; pbClose(); }
+  else pbRenderBar(bar, chip, git, true);
+  // 辅助对话侧聊里的项目条走同一份填充，工作区切换后同步刷新；只在侧聊空态
+  // （没有任何消息）时显示，侧聊有历史后同样隐藏。
   const sBar = document.querySelector('#spbody .spsc .projbar');
-  if (sBar) pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'));
+  if (sBar) {
+    const mbox = sBar.parentElement && sBar.parentElement.querySelector('#spc-msgs');
+    const sEmpty = mbox ? mbox.children.length === 0 : true;
+    pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'),
+      pbBaseVisible() && sEmpty);
+  }
   if (PB_open) pbListRender();
 }
 
