@@ -1250,6 +1250,10 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
    内边距/外边距。行的盒子永远按「8px 内缩 + 8px 外扩」画，hover 只切颜色，
    所以鼠标移上去那一行不会忽然变宽（用户反馈过的视觉失衡）。 */
 .eh{display:flex;align-items:center;gap:6px;padding:5px 8px;margin:0 -8px;border-radius:6px;cursor:pointer;user-select:none;transition:background-color calc(.2s * var(--animd));background:transparent}
+/* 折叠态独立工具卡：没有外框内距，-8px 负外边距会把卡头探出容器两侧（390px
+   窄屏撑出横向溢出）；归零后卡头与正文列同宽。展开态 .ec:not(.collapsed) 自带
+   8px/10px 内距，不在此列。 */
+.ec.collapsed>.eh{margin-left:0;margin-right:0}
 /* 「放入后台」只在悬停时露出：平时不抢注意，运行中才有意义。
    用 visibility 而不是 display —— 位置永远占着，行宽与文字换行都不动。 */
 .ec .bgbtn{display:flex;visibility:hidden;order:4;align-items:center;justify-content:center;flex:none;width:22px;height:22px;
