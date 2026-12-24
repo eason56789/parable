@@ -25595,7 +25595,7 @@ function spSideChrome(host, tab) {
   // 项目条：与主对话同一份 pbRenderBar 填充，仅挂在侧聊自己的 DOM 上；
   // 同样只在侧聊空态（还没有任何消息）显示。
   pbRenderBar(host.querySelector('#spc-projbar'), host.querySelector('#spc-chip'), host.querySelector('#spc-git'),
-    pbBaseVisible() && (st.msgs || []).length === 0);
+    (st.msgs || []).length === 0);
   const pml = host.querySelector('#spc-pml');
   if (pml) pml.textContent = t('p_' + S.perm);
   const mtx = host.querySelector('#spc-mltx');
@@ -27052,18 +27052,17 @@ let PB_lastAt = 0;
 let PB_timer = null;
 let PB_open = false;
 
-/** 工作区上下文是否成立：已绑定工作区，或明确选了「不在项目中」。 */
-function pbBaseVisible() { return !!(WS.workspace || WS.explicitNone); }
-
 /** 主对话是否处于「新对话空态」：还没进会话视图，或当前会话没有任何消息气泡。 */
 function pbMainEmpty() {
   if (!document.body.classList.contains('chat')) return true;
   return !(feed && feed.querySelector('.u, .a'));
 }
 
-/** 项目条只在「新对话」空态显示：打开旧会话 / 刷新恢复有历史的会话 / 分支出的
- *  带历史会话 / 首条消息发出后，都自动隐藏（不在对话框上方占位）。 */
-function pbVisible() { return pbBaseVisible() && pbMainEmpty(); }
+/** 项目条可见性只看会话状态：新对话空态显示，打开旧会话 / 刷新恢复有历史的会话 /
+ *  分支出的带历史会话 / 首条消息发出后隐藏。
+ *  与是否选了工作区无关——选了「不在项目中工作」时 WS.workspace 为空，项目条也必须
+ *  留在输入框上方（chip 显示 wsNone 文案），否则浮层入口消失、用户再也切不回项目。 */
+function pbVisible() { return pbMainEmpty(); }
 
 function pbName(path) {
   if (!path) return '';
@@ -27120,8 +27119,7 @@ function pbRender() {
   if (sBar) {
     const mbox = sBar.parentElement && sBar.parentElement.querySelector('#spc-msgs');
     const sEmpty = mbox ? mbox.children.length === 0 : true;
-    pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'),
-      pbBaseVisible() && sEmpty);
+    pbRenderBar(sBar, sBar.querySelector('#spc-chip'), sBar.querySelector('#spc-git'), sEmpty);
   }
   if (PB_open) pbListRender();
 }
