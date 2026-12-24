@@ -680,6 +680,57 @@ pub(crate) struct SessionRef {
 
 ---
 
+### 3.5b Plan mode (explore → submit plan → review/approve/revise → execute)
+
+Plan drafts and versions are persisted per session. The agent explores read-only,
+submits a Markdown plan via the `submit_plan` tool, then waits. The client reviews
+the plan in the side panel and approves it, requests changes, or exits plan mode.
+
+**PlanState shape:**
+```rust
+pub struct PlanState {
+    pub active: bool,                 // still in plan mode (false after approve/exit)
+    pub versions: Vec<PlanVersion>,
+    pub current: usize,               // index into `versions`
+}
+pub struct PlanVersion {
+    pub version: u32,
+    pub markdown: String,
+    pub status: String,               // pending | approved | changes_requested
+    pub feedback: String,             // user feedback when status == changes_requested
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+```
+
+#### `GET /api/sessions/{id}/plan`
+Returns the current plan state (or `plan: null` when no draft exists).
+```json
+{ "plan": { "active": true, "current": 0,
+  "versions": [{ "version": 1, "markdown": "# ...", "status": "pending",
+    "feedback": "", "created_at": 1767229200000, "updated_at": 1767229200000 }] } }
+```
+
+#### `POST /api/sessions/{id}/plan/approve`
+Approves the current pending version, exits plan mode, and the backend internally
+starts an execution turn with the approved plan as context. Empty body allowed.
+`200`: `{ "plan": PlanState, "turnId": "t_..." }`; `409` if a turn is running or
+the turn failed to start; `400` if there is no pending plan.
+
+#### `POST /api/sessions/{id}/plan/changes`
+Body: `{ "feedback": "..." }` (required, ≤4000 chars). Marks the current version
+`changes_requested`, stores the feedback, and starts a revision turn that stays in
+plan mode; the agent revises and resubmits via `submit_plan` (new version, old kept).
+`200`: `{ "plan": PlanState, "turnId": "t_..." }`; `409` if busy; `400` if no
+pending plan / feedback empty.
+
+#### `POST /api/sessions/{id}/plan/exit`
+Exits plan mode without approving. History versions are kept. `200`: `{ "plan": PlanState }`.
+
+SSE: `plan.update` carries `{ "plan": PlanState }` (optionally `version: u32`); see §4.5.
+
+---
+
 ### 3.6 Permissions
 
 #### `POST /api/permission`
@@ -1827,6 +1878,22 @@ auto-timeout path publishes it.)
 
 **A client must handle all three shapes** — check for the presence of a `goal` key vs `status`.
 
+#### Plan events
+
+**`plan.update`** — `server/routes/sessions.rs` (approve/changes/exit) and
+`tools/mod.rs` (`submit_plan`):
+```rust
+state.hub.publish(&id, "plan.update", json!({"plan": plan}));
+```
+```json
+{ "type":"plan.update", "sessionId":"s_...", "seq":93, "ts":1767229200300,
+  "plan": { "active": true, "current": 0, "versions": [
+    { "version": 1, "markdown": "# ...", "status": "pending",
+      "feedback": "", "created_at": 1767229200000, "updated_at": 1767229200000 } ] } }
+```
+`submit_plan` also sends `version: <u32>` alongside `plan`. The client re-renders
+the plan side panel and opens it when a `pending` version arrives.
+
 #### Schedule / automation events
 
 **`schedule.updated`** — `schedule.rs:783`
@@ -2082,6 +2149,7 @@ queue.error
 steer.drained
 steer.fallback
 goal
+plan.update
 schedule.updated
 term.start
 term.end

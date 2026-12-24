@@ -480,6 +480,134 @@ pub(crate) async fn post_goal(
     Json(json!({"goal": goal})).into_response()
 }
 
+// ------------------------------------------------------------------ plan mode
+
+/// GET /api/sessions/{id}/plan — 当前计划草稿与全部历史版本。
+pub(crate) async fn get_plan(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Response {
+    let plan = state.store.get_plan(&id).await;
+    Json(json!({"plan": plan})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PlanFeedbackReq {
+    #[serde(default)]
+    feedback: String,
+}
+
+/// POST /api/sessions/{id}/plan/approve — 批准当前版本，退出计划模式，
+/// 后端内部自动发起一轮执行（把已批准计划作为上下文交给 agent）。
+pub(crate) async fn post_plan_approve(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Response {
+    if state.store.load(&id).await.is_none() {
+        return bad_request("session not found");
+    }
+    let mut plan = state.store.get_plan(&id).await.unwrap_or_default();
+    let Some(cur) = plan.current_version() else {
+        return bad_request("no plan submitted yet");
+    };
+    if cur.status != "pending" {
+        return bad_request("current plan is not pending approval");
+    }
+    let markdown = cur.markdown.clone();
+    let version = cur.version;
+    plan.active = false;
+    if let Some(cur) = plan.versions.get_mut(plan.current) {
+        cur.status = "approved".into();
+        cur.updated_at = crate::event::now_ms();
+    }
+    let _ = state.store.set_plan(&id, Some(plan.clone())).await;
+    state.hub.publish(&id, "plan.update", json!({"plan": plan, "version": version}));
+
+    if state.agent.is_running(&id).await {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "session busy", "plan": plan})),
+        )
+            .into_response();
+    }
+    let prompt = format!(
+        "用户已批准以下计划（v{version}）。请按计划开始执行：\n\n{markdown}"
+    );
+    let mut opts = TurnOptions::default();
+    opts.plan_mode = false;
+    match state.agent.start_turn(&id, &prompt, Vec::new(), opts).await {
+        Ok(turn_id) => Json(json!({"plan": plan, "turnId": turn_id})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+/// POST /api/sessions/{id}/plan/changes — 用户要求修改计划：把反馈回传 agent，
+/// 修订轮仍在计划模式内；新版本由 agent 经 submit_plan 提交。
+pub(crate) async fn post_plan_changes(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Json(r): Json<PlanFeedbackReq>,
+) -> Response {
+    let feedback = r.feedback.trim().to_string();
+    if feedback.is_empty() {
+        return bad_request("feedback is required");
+    }
+    if feedback.len() > 4000 {
+        return bad_request("feedback too long (max 4000 chars)");
+    }
+    if state.store.load(&id).await.is_none() {
+        return bad_request("session not found");
+    }
+    let mut plan = state.store.get_plan(&id).await.unwrap_or_default();
+    let Some(cur) = plan.current_version() else {
+        return bad_request("no plan submitted yet");
+    };
+    if cur.status != "pending" {
+        return bad_request("current plan is not pending approval");
+    }
+    plan.active = true;
+    if let Some(cur) = plan.versions.get_mut(plan.current) {
+        cur.status = "changes_requested".into();
+        cur.feedback = feedback.clone();
+        cur.updated_at = crate::event::now_ms();
+    }
+    let _ = state.store.set_plan(&id, Some(plan.clone())).await;
+    state.hub.publish(&id, "plan.update", json!({"plan": plan}));
+
+    if state.agent.is_running(&id).await {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "session busy", "plan": plan})),
+        )
+            .into_response();
+    }
+    let prompt = format!(
+        "用户对你提交的计划提出了修改意见：\n\n{feedback}\n\n请在计划模式内重新探索并修订计划，完成后用 submit_plan 提交新版本。"
+    );
+    let mut opts = TurnOptions::default();
+    opts.plan_mode = true;
+    match state.agent.start_turn(&id, &prompt, Vec::new(), opts).await {
+        Ok(turn_id) => Json(json!({"plan": plan, "turnId": turn_id})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+/// POST /api/sessions/{id}/plan/exit — 退出计划模式（不批准当前计划）。
+/// 历史版本保留，前端可继续查看。
+pub(crate) async fn post_plan_exit(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Response {
+    if state.store.load(&id).await.is_none() {
+        return bad_request("session not found");
+    }
+    let mut plan = state.store.get_plan(&id).await.unwrap_or_default();
+    plan.active = false;
+    let _ = state.store.set_plan(&id, Some(plan.clone())).await;
+    state.hub.publish(&id, "plan.update", json!({"plan": plan}));
+    Json(json!({"plan": plan})).into_response()
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct PatchSession {
     #[serde(default)]
