@@ -111,6 +111,27 @@ pub(crate) struct ForkSessionReq {
     title: String,
     #[serde(default)]
     side: bool,
+    /// 排他截断下标：只复制源会话 `messages[..at]`；缺省（None）复制全部历史。
+    /// 越界由 store 侧夹到源会话长度。
+    #[serde(default)]
+    at: Option<usize>,
+    /// 覆盖 fork 目标工作区；缺省 / 空白 ⇒ 用当前配置工作区（store 内部还会
+    /// 把空串回退到源会话工作区，双保险）。
+    #[serde(default)]
+    workspace: Option<String>,
+}
+
+/// 取请求里的非空（trim 后）工作区；空白 / 缺省返回 `None`，由调用侧回退。
+fn fork_workspace_override(raw: &Option<String>) -> Option<&str> {
+    match raw {
+        Some(s) if !s.trim().is_empty() => Some(s.trim()),
+        _ => None,
+    }
+}
+
+/// 标题缺省规则：与旧行为一致——空串统一记为 `"Side chat"`，非空原样保留。
+fn fork_title(title: &str) -> String {
+    if title.is_empty() { "Side chat".to_string() } else { title.to_string() }
 }
 
 /// POST /session/fork —— 复制一个会话给侧聊用：历史全带走，主对话不受影响。
@@ -118,9 +139,13 @@ pub(crate) async fn fork_session(
     State(state): State<SharedState>,
     Json(r): Json<ForkSessionReq>,
 ) -> Response {
-    let ws = state.config.read().await.workspace.clone();
-    let title = if r.title.is_empty() { "Side chat".to_string() } else { r.title };
-    let (s, forked_at) = match state.store.fork(&r.session_id, &ws, &title).await {
+    let fallback_ws = state.config.read().await.workspace.clone();
+    let ws = match fork_workspace_override(&r.workspace) {
+        Some(raw) => resolve_requested_workspace(raw, &fallback_ws),
+        None => fallback_ws,
+    };
+    let title = fork_title(&r.title);
+    let (s, forked_at) = match state.store.fork(&r.session_id, &ws, &title, r.at).await {
         Some(v) => v,
         None => return server_error(format!("fork: source session {} not found", r.session_id)),
     };
@@ -378,6 +403,56 @@ mod compact_ui_tests {
             "displays": []
         }));
         assert_eq!(out["parts"]["User"][0]["ToolResult"]["content"], "keep me");
+    }
+}
+
+#[cfg(test)]
+mod fork_req_tests {
+    use super::{fork_title, fork_workspace_override, ForkSessionReq};
+    use serde_json::json;
+
+    #[test]
+    fn legacy_payload_parses_with_new_fields_defaulting_to_none() {
+        // 旧客户端不带 `at` / `workspace`，必须仍能反序列化。
+        let req: ForkSessionReq = serde_json::from_value(json!({
+            "session_id": "s_legacy",
+            "title": "",
+            "side": true
+        }))
+        .unwrap();
+        assert_eq!(req.session_id, "s_legacy");
+        assert_eq!(req.title, "");
+        assert!(req.side);
+        assert!(req.at.is_none(), "at defaults to None");
+        assert!(req.workspace.is_none(), "workspace defaults to None");
+    }
+
+    #[test]
+    fn new_payload_keeps_at_and_workspace() {
+        let req: ForkSessionReq = serde_json::from_value(json!({
+            "session_id": "s_new",
+            "title": "Notes",
+            "side": false,
+            "at": 2,
+            "workspace": "C:\\repo"
+        }))
+        .unwrap();
+        assert_eq!(req.at, Some(2));
+        assert_eq!(req.workspace.as_deref(), Some("C:\\repo"));
+    }
+
+    #[test]
+    fn workspace_override_ignores_blank_and_missing() {
+        assert_eq!(fork_workspace_override(&None), None);
+        assert_eq!(fork_workspace_override(&Some("   ".into())), None);
+        assert_eq!(fork_workspace_override(&Some("".into())), None);
+        assert_eq!(fork_workspace_override(&Some("  C:\\repo  ".into())), Some("C:\\repo"));
+    }
+
+    #[test]
+    fn title_fallback_matches_legacy_side_chat_default() {
+        assert_eq!(fork_title(""), "Side chat");
+        assert_eq!(fork_title("My fork"), "My fork");
     }
 }
 

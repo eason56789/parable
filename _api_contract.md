@@ -1019,17 +1019,35 @@ pub(crate) struct ForkSessionReq {
     session_id: String,
     #[serde(default)] title: String,
     #[serde(default)] side: bool,
+    /// Exclusive cutoff index: copies only `messages[..at]`. Omitted (`None`)
+    /// copies the whole history; out-of-range values are clamped to the source
+    /// session length inside the store.
+    #[serde(default)] at: Option<usize>,
+    /// Override the fork target workspace. Omitted / blank ⇒ current config
+    /// workspace; the store falls back to the source session's workspace when
+    /// it receives an empty string.
+    #[serde(default)] workspace: Option<String>,
 }
 ```
 - `session_id` — **required** (no `#[serde(default)]` → a missing field is a deserialize error
   ⇒ `422 Unprocessable Entity` from axum's `Json` extractor rejection, body is **plain text**:
   `Failed to deserialize the JSON body into the target type: missing field `session_id``).
-- `title` — empty ⇒ `"Side chat"`.
+- `title` — empty ⇒ `"Side chat"` (legacy behavior, kept unchanged for both side and main forks);
+  non-empty values are passed through as-is.
 - `side` — echoed in the `session.start` event.
+- `at` — optional exclusive cutoff index into the source history. `None`/absent = copy all
+  messages; `Some(k)` = copy only the first `k` messages.
+- `workspace` — optional workspace override. A non-blank value (trimmed) resolves and validates
+  like `POST /api/sessions`; absent/blank ⇒ the configured default workspace, and the store
+  additionally falls back to the source session's workspace on an empty string.
 
 ```json
-{ "session_id": "s_9f2a1b3c4d5e", "title": "", "side": true }
+{ "session_id": "s_9f2a1b3c4d5e", "title": "", "side": true, "at": 2, "workspace": "C:\\repo" }
 ```
+
+**Backward compatibility:** `at` and `workspace` are `#[serde(default)]` optional fields.
+Legacy clients that omit them still deserialize and behave exactly as before (full-history
+fork, current/default workspace); existing request/response shapes are unchanged.
 
 **Response `200`:**
 ```rust
@@ -1044,7 +1062,8 @@ pub(crate) struct ForkSessionReq {
   "forked_at": 42
 }
 ```
-`forked_at` = number of history messages copied into the fork.
+`forked_at` = number of history messages copied into the fork (i.e. the effective message
+count after the `at` cutoff — `at` omitted ⇒ full source history length).
 
 **Error `500`** if the source session doesn't exist:
 ```rust
