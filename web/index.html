@@ -382,7 +382,10 @@ body.chat #main::after{opacity:1}
 /* 与思考行 .th 同一套节奏：上下都取 6px，紧致但不贴。
    之所以不再用 .9em：工具组是一行 13px 的灰字，给到段落的段距会显得
    「一行的东西占了两段的空」。 */
-.tgrp{margin:6px 0}
+/* 每个工具调用整体右移 2px，左移出的 2px 槽位画一条黑色半透明竖线，
+   线贴着内容左缘但不占布局宽度；折叠只显示组头时同样保留这条竖线。 */
+.tgrp{position:relative;margin:6px 0 6px 2px}
+.tgrp::before{content:'';position:absolute;left:-2px;top:3px;bottom:3px;width:2px;border-radius:1px;background:rgba(0,0,0,.5);pointer-events:none}
 .ab>*:has(+ .tgrp){margin-bottom:6px}
 /* 注：不额外收敛 .wktop 的下边距。相邻 margin 取较大值而不是相加，
    写一条 2px 也不会改变结果（.tgrp 的 6px 会赢），只会让读代码的人
