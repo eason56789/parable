@@ -4475,8 +4475,9 @@ pub fn expand_placeholders(text: &str, ctx: &PlaceholderCtx<'_>) -> String {
     };
     let values: [(&str, String); 17] = [
         ("cur_date", chrono::Local::now().format("%Y-%m-%d").to_string()),
-        // 内置模板的 `# Environment` 用这三个：日期时间合并成一个变量，
-        // 免得模板里出现 `{{cur_date}} {{cur_time}}` 这种需要用户自己拼的写法。
+        // 内置模板已改用按天稳定的 `cur_date`：system 在每分钟都变化会让
+        // provider 的整段前缀缓存（system + tools）全部失效。`datetime`
+        // 仍保留给用户自定义模板按需使用。
         (
             "datetime",
             chrono::Local::now()
@@ -4552,7 +4553,8 @@ pub fn expand_placeholders(text: &str, ctx: &PlaceholderCtx<'_>) -> String {
 /// | 变量 | 来源 |
 /// | --- | --- |
 /// | `{{os}}` | 操作系统与架构 |
-/// | `{{datetime}}` | 本地日期时间（含星期） |
+/// | `{{cur_date}}` | 本地日期（YYYY-MM-DD，按天变化；内置模板用它保持前缀缓存稳定） |
+/// | `{{datetime}}` | 本地日期时间（含星期；分钟级变化，留给用户自定义模板按需使用） |
 /// | `{{model_name}}` | 当前模型 |
 /// | `{{permission_mode}}` | 当前权限模式 |
 /// | `{{link_target}}` | 链接打开方式的一句话描述 |
@@ -4576,7 +4578,7 @@ You and the user share one workspace, and your job is to collaborate with them u
 You have been invoked in the following environment:
  - Primary working directory: {{workspace}}
  - Operating system: {{os}}
- - Today's date and time: {{datetime}}
+ - Today's date: {{cur_date}}
  - Current model: {{model_name}}
  - Permission mode: {{permission_mode}}
  - Links open in: {{link_target}}
@@ -5294,10 +5296,13 @@ mod prompt_tests {
     #[test]
     fn builtin_template_is_placeholder_driven() {
         let t = BUILTIN_PROMPT_TEMPLATE;
-        for key in ["{{workspace}}", "{{os}}", "{{datetime}}", "{{model_name}}",
+        for key in ["{{workspace}}", "{{os}}", "{{cur_date}}", "{{model_name}}",
                     "{{permission_mode}}", "{{link_target}}"] {
             assert!(t.contains(key), "template must use {key}");
         }
+        // 内置模板不能带分钟级时间戳：每跨一分钟都会让 system + tools 的
+        // 前缀缓存全部 miss（实测命中率从 98% 掉到 1%）。
+        assert!(!t.contains("{{datetime}}"), "cached system prefix must stay day-stable");
         // 不能有渲染后的具体值漏进模板
         // 模板里不该出现盘符或已渲染的绝对路径
         assert!(!t.contains("Program Files") && !t.contains("C:/Users"),
@@ -5311,6 +5316,32 @@ mod prompt_tests {
                   "# Safety and irreversibility"] {
             assert!(t.contains(h), "template lost section {h}");
         }
+    }
+
+    /// 内置提示词里的日期只到天：同一天内重复请求的 system 前缀逐字节一致，
+    /// 才能命中 provider 的自动前缀缓存；渲染后也不能残留分钟时间。
+    #[test]
+    fn builtin_prompt_date_is_day_stable_for_cache() {
+        let cfg = Config::default();
+        let ws = std::path::PathBuf::from("C:/ws");
+        let opts = TurnOptions::default();
+        let before = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let p = build_system_prompt(&cfg, &ws, &opts);
+        let after = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert!(
+            p.contains(&format!("Today's date: {before}"))
+                || p.contains(&format!("Today's date: {after}")),
+            "built-in prompt should carry today's date: {p}"
+        );
+        assert!(
+            !p.contains("Today's date and time"),
+            "minute-level timestamp must stay out of the cached system prefix"
+        );
+        // 用户自定义模板仍可用 {{datetime}}，保持向后兼容。
+        let ctx = ph_ctx(&cfg, &ws, &opts);
+        let custom = expand_placeholders("now: {{datetime}}", &ctx);
+        assert!(custom.starts_with("now: "), "custom datetime placeholder broken: {custom}");
+        assert!(custom.contains("local time"), "custom datetime placeholder lost its shape: {custom}");
     }
 
     /// 用户改过的 builtin_template 要能覆盖常量模板；清空后回到默认。

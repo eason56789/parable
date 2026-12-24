@@ -1107,6 +1107,20 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 #pg .pload{display:grid;place-items:center;width:100%;padding:60px 0}
 .pg-head{margin-bottom:12px}
 .pg-head p{margin:0;color:var(--fg2);line-height:1.6}
+/* 主页插件页：插件 / 技能 / 技能社区分栏 */
+.plpg{display:flex;flex-direction:column}
+.pl-tabs{display:flex;align-items:stretch;gap:2px;margin:4px 0 20px;border-bottom:.5px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.pl-tabs::-webkit-scrollbar{display:none}
+.pl-tabs button{border:0;background:none;color:var(--fg2);padding:9px 15px 10px;cursor:pointer;white-space:nowrap;
+  font:500 13.5px var(--sans);border-bottom:2px solid transparent;margin-bottom:-.5px;border-radius:8px 8px 0 0;
+  transition:color calc(.2s * var(--animd)),border-color calc(.2s * var(--animd)),background-color calc(.2s * var(--animd))}
+.pl-tabs button:hover{color:var(--fg);background:var(--hov)}
+.pl-tabs button.on{color:var(--fg);font-weight:600;border-bottom-color:var(--accent)}
+.pl-sub{min-width:0}
+.pl-sub .skpg{padding:0;max-width:none}
+.pl-sub .sktb,.pl-sub .hb-top{margin-top:0}
+.pl-sub .sksh:first-child{margin-top:6px}
+.pl-sub .skl,.pl-sub .hb-list{margin-top:2px}
 .pempty{color:var(--fg2);padding:22px 0;font-size:14px}
 .taskrow{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border:.5px solid var(--line);border-radius:12px;margin:0 0 10px;background:var(--side);transition:background-color calc(.2s * var(--animd))}
 /* skl 分组列表内的行：去卡片化，行内分隔线（与技能页 .skr 一致） */
@@ -2518,7 +2532,10 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 .skq2 input{border:0;background:none;outline:0;color:var(--fg);font:13px var(--sans);width:100%}
 /* ---- 技能社区页（ClawHub / SkillHub） ---- */
 .hb-top{display:flex;align-items:center;gap:14px;margin:8px 0 22px;flex-wrap:wrap}
-.hb-top .seg{flex:none}
+.hb-top .seg{flex:none;background:var(--input);border:.5px solid var(--line);border-radius:10px;padding:3px}
+/* 来源切换必须一眼看出当前选中项：反色高对比，明暗两套主题都明显。 */
+.hb-top .seg button{padding:6px 14px;font-weight:500}
+.hb-top .seg button.on{background:var(--fg);color:var(--bg);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .hb-list{display:flex;flex-direction:column;gap:12px}
 .hb-card{display:flex;gap:14px;padding:16px 18px;border:.5px solid var(--line);border-radius:14px;background:var(--hov)}
 .hb-card .sktile.n{margin-top:2px}
@@ -2540,7 +2557,6 @@ body.dragging #main{outline:2px dashed var(--accent);outline-offset:-8px}
 @media(max-width:760px){
   .hb-card{flex-direction:column;gap:10px}
   .hb-acts{justify-content:flex-start}
-}
   .memrow{grid-template-columns:1fr;gap:8px}
   .sktb{gap:10px}
   .skq,.skq2{margin-left:0;width:100%}
@@ -4173,7 +4189,8 @@ const L = {
     sk_imp_zip:'选择 SKILL 压缩包…', sk_imp_dir:'选择技能文件夹…',
     sk_imp_ing:'正在导入…', sk_imp_ok:'已导入 {n} 个技能',
     sk_imp_nofs:'当前环境不支持系统文件对话框，请把路径填到上面的输入框。',
-    sk_imp_path:'或直接填本机路径（.zip 包 / 技能文件夹）',
+    sk_imp_path:'本机路径（.zip 压缩包 / 技能文件夹）', sk_imp_path_go:'导入本机路径',
+    sk_imp_path_ph:'C:\\Users\\…\\my-skill 或 C:\\Users\\…\\skill.zip',
     sk_opendir:'打开技能目录', sk_reload:'重新加载', sk_reloaded:'已重新加载 {n} 个技能',
     sk_diag:'技能加载诊断：{n} 个错误', sk_diag_none:'没有发现问题',
     sk_er_name:'名称只能包含小写字母、数字和连字符', sk_dup:'已有同名技能',
@@ -4652,7 +4669,8 @@ const L = {
     sk_imp_zip:'Choose a SKILL zip…', sk_imp_dir:'Choose a skill folder…',
     sk_imp_ing:'Importing…', sk_imp_ok:'Imported {n} skill(s)',
     sk_imp_nofs:'This environment has no native file dialog — paste the path into the field above.',
-    sk_imp_path:'or paste a local path (.zip package / skill folder)',
+    sk_imp_path:'Local path (.zip package / skill folder)', sk_imp_path_go:'Import local path',
+    sk_imp_path_ph:'C:\\Users\\…\\my-skill or C:\\Users\\…\\skill.zip',
     sk_opendir:'Open skills folder', sk_reload:'Reload', sk_reloaded:'Reloaded {n} skills',
     sk_diag:'Skill load diagnostics: {n} errors', sk_diag_none:'No problems found',
     sk_er_name:'Name may only contain lowercase letters, digits and dashes', sk_dup:'A skill with that name already exists',
@@ -6314,11 +6332,24 @@ function auOpenTask(taskId) {
   wrap.classList.add('open');
 }
 
-/* ---------------------------------------------------- 插件 */
-async function renderPluginsPage() {
+/* ---------------------------------------------------- 插件与技能 */
+let PL = { tab: 'plugins' };
+
+function renderPluginsPage() {
   const z = S.lang === 'zh';
-  let plugins = [];
-  try { plugins = (await api('/plugins')).plugins || []; } catch (e) {}
+  const tabs = [['plugins', t('plugins')], ['skills', t('sk_title')], ['hub', t('s_skhub')]];
+  return '<div class="plpg">' +
+    '<div class="pg-head"><h2>' + esc(t('plugins')) + '</h2>' +
+    '<p>' + (z ? '插件、本地技能与技能社区统一在这里管理。插件目录 ~/.parable/plugins，Agent 可用 plugin_create 自建工具和斜杠命令；技能是可复用的工作流（SKILL.md），按需自动调用；技能社区可浏览并一键安装 ClawHub / SkillHub 上的技能。' : 'Manage plugins, local skills and the skill community in one place. Plugins live in ~/.parable/plugins — agents can create tools and slash commands with plugin_create. Skills are reusable SKILL.md workflows loaded on demand, and the skill community lets you browse and install skills from ClawHub / SkillHub.') + '</p></div>' +
+    '<div class="pl-tabs" role="tablist">' +
+      tabs.map(([k, l]) => '<button type="button" role="tab" data-pltab="' + k + '" aria-selected="' + (PL.tab === k ? 'true' : 'false') + '" class="' + (PL.tab === k ? 'on' : '') + '">' + esc(l) + '</button>').join('') +
+    '</div>' +
+    '<div class="pl-sub" id="pl-sub"><div class="pload"></div></div>' +
+  '</div>';
+}
+
+function pluginsRowsHtml(plugins) {
+  const z = S.lang === 'zh';
   const rows = plugins.map(p => {
     const src = p.source === 'dsh' ? 'dsh' : 'manifest';
     const caps = [];
@@ -6363,15 +6394,13 @@ async function renderPluginsPage() {
         (p.source === 'dsh' && !p.extractable ? '<span class="tk-warn">' + (z ? '含 JS 代码，仅提取声明' : 'JS code — declarations only') + '</span>' : '') +
       '</div></div>';
   }).join('');
-  return '<div class="pg-head"><h2>' + (z ? '插件' : 'Plugins') + '</h2>' +
-    '<p>' + (z ? '插件目录 ~/.parable/plugins。Agent 可通过 plugin_create 自己写工具（支持内联 Python / PowerShell / Node 代码）和斜杠命令；工具保存后立即热生效，命令与提示词段下一次对话生效。也兼容 dsh（deepseek-harness）插件包，dsh 代码插件静态提取其声明部分。' : 'Plugin dir ~/.parable/plugins. Agents can author tools (inline Python / PowerShell / Node code) and slash commands with plugin_create; tools hot-reload immediately, while new commands and prompt sections apply on the next turn. dsh (deepseek-harness) packages are compatible at the manifest layer; dsh code plugins contribute their declarations.') + '</p></div>' +
-    '<div class="sksh"><b>' + (z ? '已安装' : 'Installed') + '</b><em>' + plugins.length + '</em>' +
+  return '<div class="sksh"><b>' + (z ? '已安装' : 'Installed') + '</b><em>' + plugins.length + '</em>' +
       '<span class="fl"></span>' +
       '<button class="ib" id="pl-refresh" title="' + (z ? '重新扫描插件目录' : 'Rescan the plugin directory') + '">' + ic('refresh') + '</button></div>' +
     '<div class="skl">' + (rows || '<div class="pempty">' + (z ? '还没有插件。把插件包放进 ~/.parable/plugins 后点刷新。' : 'No plugins yet. Drop a package into ~/.parable/plugins and refresh.') + '</div>') + '</div>';
 }
 
-function bindPluginsPage(root) {
+function bindPluginRows(root) {
   const z = S.lang === 'zh';
   root.querySelectorAll('.plugrow').forEach(row => {
     const id = row.dataset.id;
@@ -6418,6 +6447,42 @@ function bindPluginsPage(root) {
   });
   const r = root.querySelector('#pl-refresh');
   if (r) r.onclick = () => go('plugins', true);
+}
+
+async function plMountTab(root) {
+  const sub = root.querySelector('#pl-sub');
+  if (!sub) return;
+  const tab = PL.tab;
+  if (tab === 'skills') { renderSkillsPage(sub, true); return; }
+  if (tab === 'hub') { renderSkillHubPage(sub, true); return; }
+  sub.innerHTML = '<div class="pload"></div>';
+  let plugins = [];
+  try { plugins = (await api('/plugins')).plugins || []; }
+  catch (e) {
+    if (sub.isConnected && PL.tab === 'plugins') sub.innerHTML = '<div class="pempty">' + esc(e.message) + '</div>';
+    return;
+  }
+  // 切 tab / 切页之后异步返回的旧响应丢弃，避免覆盖当前内容。
+  if (!sub.isConnected || PL.tab !== 'plugins') return;
+  sub.innerHTML = pluginsRowsHtml(plugins);
+  bindPluginRows(sub);
+}
+
+function bindPluginsPage(root) {
+  root.querySelectorAll('[data-pltab]').forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.pltab;
+      if (PL.tab === k) return;
+      PL.tab = k;
+      root.querySelectorAll('[data-pltab]').forEach(x => {
+        const on = x.dataset.pltab === k;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      plMountTab(root);
+    };
+  });
+  plMountTab(root);
 }
 
 /* ---------------------------------------------------- 智能体团队（任务板） */
@@ -17606,7 +17671,7 @@ addEventListener('resize', () => { if ($('#mm') && $('#mm').classList.contains('
 /* ==================================================================
    settings modal
    ================================================================== */
-const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'sk', 'skhub', 'u', 'd', 'arch', 'ab'];
+const TAB = ['g', 's', 'v', 'net', 'a', 'bg', 'n', 'm', 'p', 'ws', 'phone', 'mem', 'u', 'd', 'arch', 'ab'];
 /** 导航分组：基础设置 / Agent 能力 / 数据与统计 */
 const TGRP = [
   // 工作区独立成栏：它管的是「在哪个目录干活」，跟「能干什么」（权限）、
@@ -17615,7 +17680,7 @@ const TGRP = [
   // 外观 / 个性化背景 / 动画同属「看起来怎么样」，收进一个分组，
   // 导航点击路径更短（原来散在基础设置 6 项里）。
   { k: 's_pers', tabs: ['a', 'bg', 'n'] },
-  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'sk', 'skhub', 'mcp', 'hk', 'bh'] },
+  { k: 's_agent', tabs: ['sp', 'inj', 'm', 'p', 'mem', 'mcp', 'hk', 'bh'] },
   { k: 's_data', tabs: ['u', 'd', 'arch'] },
   { k: 's_about', tabs: ['ab'] }
 ];
@@ -17775,9 +17840,7 @@ const TAB_KW = {
   d:'数据 保留 清理 删除 data retention cleanup',
   arch:'归档 已归档 取消归档 恢复 archive archived restore unarchive',
   mem:'记忆 偏好 记住 memory pref project fact 添加 删除',
-  sk:'技能 skill 安装 新建 诊断 SKILL.md 工作流 用户 项目',
-  skhub:'技能社区 市场 浏览 ClawHub SkillHub 下载 安装 卸载 更新 community marketplace hub install browse',
-  u:'用量 统计 token 热力图 趋势 缓存 会话 活跃 usage'
+    u:'用量 统计 token 热力图 趋势 缓存 会话 活跃 usage'
 };
 /** 分类的可搜索文本（名称 + 说明 + 关键词），小写。 */
 function tabIndex(k) {
@@ -18809,8 +18872,6 @@ function panel() {
   $('#card').classList.toggle('wide', tab === 'm' || tab === 'u' || tab === 'mcp');
   if (tab === 'm') { renderModelPage(p); return; }
   if (tab === 'mem') { renderMemoryPage(p); return; }
-  if (tab === 'sk') { renderSkillsPage(p); return; }
-  if (tab === 'skhub') { renderSkillHubPage(p); return; }
   if (tab === 'u') { renderUsagePage(p); return; }
   if (tab === 'arch') { renderArchivePage(p); return; }
   if (tab === 'mcp') { renderMcpPage(p); return; }
@@ -20002,10 +20063,10 @@ let skScope = 'user';
 let skQ = '';
 let skDiagOpen = false;
 
-function renderSkillsPage(host) {
+function renderSkillsPage(host, embedded) {
   host.innerHTML =
-    '<div class="skpg" style="' + SP_PAD + '">' +
-      spHead(t('sk_title'), t('sk_desc')) +
+    '<div class="skpg"' + (embedded ? '' : ' style="' + SP_PAD + '"') + '>' +
+      (embedded ? '' : spHead(t('sk_title'), t('sk_desc'))) +
       '<div class="sktb"><label class="scope">' + ic('monitor') +
         '<select id="sksc"><option value="user">' + esc(t('sk_user')) + '</option>' +
         '<option value="project">' + esc(t('sk_project')) + '</option></select></label>' +
@@ -20140,17 +20201,18 @@ let HUB = {
   detail: {},
   open: {},
   busy: '',
-  degraded: false
+  degraded: false,
+  seq: 0
 };
 
-function renderSkillHubPage(host) {
+function renderSkillHubPage(host, embedded) {
   host.innerHTML =
-    '<div class="skpg" style="' + SP_PAD + '">' +
-      spHead(t('s_skhub'), t('hub_desc')) +
+    '<div class="skpg"' + (embedded ? '' : ' style="' + SP_PAD + '"') + '>' +
+      (embedded ? '' : spHead(t('s_skhub'), t('hub_desc'))) +
       '<div class="hb-top">' +
-        '<div class="seg">' +
-          '<button data-hbsrc="clawhub" class="' + (HUB.source === 'clawhub' ? ' on' : '') + '">' + esc(t('hub_clawhub')) + '</button>' +
-          '<button data-hbsrc="skillhub" class="' + (HUB.source === 'skillhub' ? ' on' : '') + '">' + esc(t('hub_skillhub')) + '</button>' +
+        '<div class="seg" role="tablist" aria-label="' + esc(t('s_skhub')) + '">' +
+          '<button type="button" data-hbsrc="clawhub" aria-pressed="' + (HUB.source === 'clawhub' ? 'true' : 'false') + '" class="' + (HUB.source === 'clawhub' ? ' on' : '') + '">' + esc(t('hub_clawhub')) + '</button>' +
+          '<button type="button" data-hbsrc="skillhub" aria-pressed="' + (HUB.source === 'skillhub' ? 'true' : 'false') + '" class="' + (HUB.source === 'skillhub' ? ' on' : '') + '">' + esc(t('hub_skillhub')) + '</button>' +
         '</div>' +
         '<label class="skq2">' + ic('search') + '<input id="hbq" placeholder="' + esc(t('hub_search_ph')) +
           '" value="' + esc(HUB.q) + '" spellcheck="false"></label>' +
@@ -20171,7 +20233,20 @@ function renderSkillHubPage(host) {
   host.onclick = e => {
     const g = k => e.target.closest('[' + k + ']');
     const src = g('data-hbsrc');
-    if (src) { HUB.source = src.dataset.hbsrc; hubLoad(); return; }
+    if (src) {
+      const next = src.dataset.hbsrc;
+      if (HUB.source === next) return;
+      HUB.source = next;
+      // 之前只改了状态没切换 .on，顶部两个来源看起来完全一样；这里同步
+      // 按钮高亮与 aria-pressed，再做异步加载。
+      host.querySelectorAll('[data-hbsrc]').forEach(b => {
+        const on = b.dataset.hbsrc === next;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      hubLoad();
+      return;
+    }
     if (e.target.closest('#hb-ref')) { hubLoad(); return; }
     const act = g('data-hb');
     if (!act) {
@@ -20190,29 +20265,36 @@ function renderSkillHubPage(host) {
 }
 
 async function hubLoad() {
+  const seq = ++HUB.seq;
+  const source = HUB.source;
+  const q = HUB.q;
   const box = document.getElementById('hb-list');
   if (box) box.innerHTML = '<div class="hb-state">' + esc(t('hub_loading')) + '</div>';
   HUB.degraded = false;
   try {
     const qs = new URLSearchParams();
-    qs.set('source', HUB.source);
-    if (HUB.q) qs.set('q', HUB.q);
+    qs.set('source', source);
+    if (q) qs.set('q', q);
     const r = await api('/skills/hub/search?' + qs.toString());
+    if (seq !== HUB.seq) return;
     HUB.items = r.items || [];
     const sources = r.sources || {};
     const bad = Object.keys(sources).filter(k => sources[k] !== 'ok');
     HUB.degraded = bad.length > 0 && HUB.items.length > 0;
-    await hubLoadInstalled();
+    await hubLoadInstalled(seq);
+    if (seq !== HUB.seq) return;
     hubDraw();
   } catch (e) {
+    if (seq !== HUB.seq) return;
     HUB.items = [];
     if (box) box.innerHTML = '<div class="hb-state">' + esc(e.message) + '</div>';
   }
 }
 
-async function hubLoadInstalled() {
+async function hubLoadInstalled(seq) {
   try {
-    const r = await api('/skills/hub/installed?check=1');
+    const r = await api('/skills/hub/installed?check=true');
+    if (seq !== undefined && seq !== HUB.seq) return;
     HUB.installed = {};
     HUB.updatable = {};
     (r.installed || []).forEach(x => {
@@ -20404,8 +20486,15 @@ function skImport() {
       '<div class="mp-field"><label>' + esc(t('sk_imp_url')) + '</label>' +
         '<input class="mp-in" id="skim1" placeholder="' + esc(t('sk_imp_ph')) +
         '" spellcheck="false" style="font-family:var(--mono)"></div>' +
-      '<div class="mdlf" style="border:0;padding:0">' +
+      '<div class="mdlf" style="border:0;padding:0;margin-top:0">' +
         '<button class="btn pri" data-impurl>' + esc(t('sk_imp_go')) + '</button>' +
+      '</div>' +
+      '<div class="skih" style="margin:14px 0 8px">' + esc(t('sk_imp_or')) + '</div>' +
+      '<div class="mp-field" style="margin-top:0"><label>' + esc(t('sk_imp_path')) + '</label>' +
+        '<input class="mp-in" id="skim2" placeholder="' + esc(t('sk_imp_path_ph')) +
+        '" spellcheck="false" style="font-family:var(--mono)"></div>' +
+      '<div class="mdlf" style="border:0;padding:0;flex-wrap:wrap">' +
+        '<button class="btn pri" data-imppath>' + esc(t('sk_imp_path_go')) + '</button>' +
         '<span class="fl"></span>' +
         '<button class="btn" data-impzip>' + esc(t('sk_imp_zip')) + '</button>' +
         '<button class="btn" data-impdir>' + esc(t('sk_imp_dir')) + '</button>' +
@@ -20432,15 +20521,26 @@ function skImport() {
       .catch(e => { busy(false); err(e.message); });
   };
 
+  const cleanPath = s => String(s || '').trim().replace(/^"+|"+$/g, '').trim();
+  const focusLocal = () => { const f = ov.querySelector('#skim2'); if (f) f.focus(); };
   ov.onclick = e => {
     if (e.target.closest('[data-x]')) { close(); return; }
-    const v = () => (ov.querySelector('#skim1').value || '').trim();
+    const v = () => cleanPath(ov.querySelector('#skim1').value);
+    const vp = () => cleanPath(ov.querySelector('#skim2').value);
     if (e.target.closest('[data-impurl]')) { run('url', v()); return; }
+    if (e.target.closest('[data-imppath]')) {
+      const p = vp();
+      if (!p) { err(t('sk_imp_path')); focusLocal(); return; }
+      // 粘进来的地址也认；去掉资源管理器「复制文件地址」带上的引号后按后缀分流。
+      if (/^https?:\/\//i.test(p)) { run('url', p); return; }
+      run(/\.(zip|skill)$/i.test(p) ? 'zip' : 'dir', p);
+      return;
+    }
     if (e.target.closest('[data-impzip]')) {
       api('/skills/pick-zip', { method: 'POST', body: {} })
         .then(r => {
-          if (r && r.path) return run('zip', r.path);
-          if (r && r.unsupported) err(t('sk_imp_nofs'));
+          if (r && r.path) return run('zip', cleanPath(r.path));
+          if (r && r.unsupported) { err(t('sk_imp_nofs')); focusLocal(); }
         })
         .catch(x => err(x.message));
       return;
@@ -20448,8 +20548,8 @@ function skImport() {
     if (e.target.closest('[data-impdir]')) {
       api('/fs/pick-folder', { method: 'POST', body: {} })
         .then(r => {
-          if (r && r.path) return run('dir', r.path);
-          if (r && r.unsupported) err(t('sk_imp_nofs'));
+          if (r && r.path) return run('dir', cleanPath(r.path));
+          if (r && r.unsupported) { err(t('sk_imp_nofs')); focusLocal(); }
         })
         .catch(x => err(x.message));
     }
@@ -20472,7 +20572,8 @@ function skImport() {
 // 只列「取值互不相同」的变量。model_id/model_name 与 user/nickname 目前取值
 // 相同（引擎里是同一个来源），重复列出来只会让用户纠结该选哪个 —— 保留一个
 // 即可，另一个仍可手写。
-// os / datetime / link_target 是内置模板专用的，用户写提示词时也用得上。
+// os / cur_date / link_target 是内置模板用的：cur_date 只到天，保证 system 前缀缓存稳定；
+// datetime 留给自定义模板按需使用（含分钟级时间，会打断前缀缓存）。
 const PR_VARS = [
   ['cur_date', '日期'],
   ['datetime', '日期时间'],

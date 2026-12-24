@@ -18,6 +18,17 @@ pub struct AnthropicProvider {
     api_key: String,
     model: String,
     pub thinking_supported: bool,
+    /// 仅官方 api.anthropic.com 注入 prompt cache 断点：兼容中转对
+    /// `cache_control` 的支持参差不齐，不能默认往第三方网关发未知字段。
+    cache_breakpoints: bool,
+}
+
+/// 只有官方 Anthropic 端点保证支持 `cache_control`，中转站可能直接 400。
+fn is_official_anthropic_base(base_url: &str) -> bool {
+    let host = reqwest::Url::parse(base_url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+    matches!(host.as_deref(), Some("api.anthropic.com"))
 }
 
 impl AnthropicProvider {
@@ -27,6 +38,7 @@ impl AnthropicProvider {
             api_key: cfg.key.clone(),
             model: String::new(),
             thinking_supported: false,
+            cache_breakpoints: is_official_anthropic_base(&cfg.base_url),
         }
     }
 
@@ -129,7 +141,18 @@ pub fn build_messages(messages: &[Msg]) -> Value {
 }
 
 pub fn build_body(req: &ChatRequest, thinking_supported: bool) -> Value {
-    let tools: Vec<Value> = req
+    build_body_with_cache(req, thinking_supported, false)
+}
+
+/// `cache_breakpoints=true` 时在最后一个工具和 system 末块上挂
+/// `cache_control: {type:"ephemeral"}`：工具 + 系统提示词是整轮里最稳定的
+/// 前缀，打上断点后后续轮次可直接读缓存，而不是每次重新计费。
+pub fn build_body_with_cache(
+    req: &ChatRequest,
+    thinking_supported: bool,
+    cache_breakpoints: bool,
+) -> Value {
+    let mut tools: Vec<Value> = req
         .tools
         .iter()
         .map(|t| {
@@ -140,6 +163,11 @@ pub fn build_body(req: &ChatRequest, thinking_supported: bool) -> Value {
             })
         })
         .collect();
+    if cache_breakpoints {
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = json!({"type": "ephemeral"});
+        }
+    }
 
     // max_tokens：None 回落到 agent 历史默认 8192（与改动前行为一致），
     // 配置了就用配置值；1024 是 API 的硬下限。
@@ -151,7 +179,15 @@ pub fn build_body(req: &ChatRequest, thinking_supported: bool) -> Value {
         "stream": true,
     });
     if !req.system.is_empty() {
-        body["system"] = json!(req.system);
+        body["system"] = if cache_breakpoints {
+            json!([{
+                "type": "text",
+                "text": req.system,
+                "cache_control": {"type": "ephemeral"},
+            }])
+        } else {
+            json!(req.system)
+        };
     }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
@@ -233,7 +269,7 @@ impl Provider for AnthropicProvider {
         if req.model.is_empty() {
             return Err(HarnessError::Provider("no model id set for this request".into()));
         }
-        let body = build_body(&req, self.thinking_supported);
+        let body = build_body_with_cache(&req, self.thinking_supported, self.cache_breakpoints);
         // 代理感知共享 client（设置 → 网络与隐私 → HTTP 代理）。
         // 回环地址走 300ms 快速失败 client：本地服务没起时秒级进「正在重连」，
         // 不等满 10s（见 config::is_loopback_base_url）。
@@ -689,6 +725,61 @@ mod tests {
         buf2.push(0xE4);
         let end = find_frame_boundary(&buf2).unwrap();
         assert_eq!(framed.as_bytes(), &buf2[..end]);
+    }
+
+    #[test]
+    fn cache_breakpoints_only_on_official_anthropic_endpoint() {
+        assert!(is_official_anthropic_base("https://api.anthropic.com"));
+        assert!(is_official_anthropic_base("https://api.anthropic.com/v1"));
+        assert!(!is_official_anthropic_base("https://my-proxy.example.com/anthropic"));
+        assert!(!is_official_anthropic_base("https://api.anthropic.com.evil.example"));
+        let official: ProviderConfig = serde_json::from_value(json!({
+            "id": "a", "name": "A", "base_url": "https://api.anthropic.com", "api": "anthropic"
+        }))
+        .unwrap();
+        let relay: ProviderConfig = serde_json::from_value(json!({
+            "id": "r", "name": "R", "base_url": "https://my-proxy.example.com/anthropic", "api": "anthropic"
+        }))
+        .unwrap();
+        assert!(AnthropicProvider::new(&official).cache_breakpoints);
+        assert!(!AnthropicProvider::new(&relay).cache_breakpoints);
+    }
+
+    #[test]
+    fn cached_body_puts_ephemeral_breakpoints_on_system_and_last_tool() {
+        let req = ChatRequest {
+            model: "m".into(),
+            system: "sys".into(),
+            messages: vec![Msg::user("hi")],
+            tools: std::sync::Arc::new(vec![
+                ToolSpec {
+                    name: "read_file".into(),
+                    description: "read".into(),
+                    input_schema: json!({"type":"object"}),
+                },
+                ToolSpec {
+                    name: "bash".into(),
+                    description: "run".into(),
+                    input_schema: json!({"type":"object"}),
+                },
+            ]),
+            max_tokens: Some(4096),
+            temperature: None,
+            thinking_level: 0,
+            workspace: String::new(),
+        };
+        let body = build_body_with_cache(&req, true, true);
+        assert_eq!(body["system"][0]["type"], "text");
+        assert_eq!(body["system"][0]["text"], "sys");
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["tools"][1]["cache_control"]["type"], "ephemeral");
+        assert!(body["tools"][0].get("cache_control").is_none());
+
+        // 默认/中转路径仍发送纯字符串 system 和原生工具结构。
+        let plain = build_body(&req, true);
+        assert_eq!(plain["system"], json!("sys"));
+        assert!(plain["tools"][0].get("cache_control").is_none());
+        assert!(plain["tools"][1].get("cache_control").is_none());
     }
 
     #[test]

@@ -250,6 +250,11 @@ pub(crate) async fn fs_file(
 pub(crate) async fn fs_pick_folder(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    // 浏览器直连没有桌面壳时不要弹一个没人能操作的原生对话框（请求会挂死）；
+    // 前端收到 unsupported 后回退到内置输入框。
+    if !crate::pick_folder::available() {
+        return Json(json!({"path": null, "unsupported": true})).into_response();
+    }
     let parent = q.get("parent").and_then(|v| v.parse::<i64>().ok());
     let picked = tokio::task::spawn_blocking(move || crate::pick_folder::pick_folder(parent)).await;
     match picked {

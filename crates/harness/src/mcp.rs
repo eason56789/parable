@@ -1186,14 +1186,23 @@ impl McpManager {
     /// 所有 enabled 且已连接服务器的工具，暴露为 Parable 工具清单。
     /// 返回 (暴露名 mcp_<server>_<tool>, 描述, 参数 schema JSON)。
     pub async fn all_tools(&self) -> Vec<(String, String, Value)> {
+        self.all_tools_complete().await.0
+    }
+
+    /// 同 `all_tools`，并返回本次快照是否完整：某台 enabled 服务器正在握手
+    /// （try_lock 忙）时 complete=false。调用方据此保留上一份工具缓存，
+    /// 避免握手瞬间工具列表缺项导致模型请求前缀缓存整体失配。
+    pub async fn all_tools_complete(&self) -> (Vec<(String, String, Value)>, bool) {
         let conns = self.conns.lock().await;
         let mut out = Vec::new();
+        let mut complete = true;
         for (cfg, conn) in conns.iter() {
             if !cfg.enabled {
                 continue;
             }
-            // 正在握手的连接尚无工具缓存，跳过（不阻塞）
+            // 正在握手的连接尚无工具缓存，跳过（不阻塞），但标记快照不完整
             let Ok(guard) = conn.try_lock() else {
+                complete = false;
                 continue;
             };
             if !guard.is_alive() {
@@ -1208,7 +1217,7 @@ impl McpManager {
                 ));
             }
         }
-        out
+        (out, complete)
     }
 
     /// 调用一个 MCP 工具，返回文本结果。`exposed` 是 all_tools 给出的暴露名。

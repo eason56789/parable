@@ -774,8 +774,26 @@ fn fnv1a_64(s: &str) -> u64 {
     h
 }
 
-/// run_turn 调用：刷新 MCP 工具缓存（并 bump 世代）。
+fn same_tool_specs(a: &[crate::provider::ToolSpec], b: &[crate::provider::ToolSpec]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.name == y.name
+                && x.description == y.description
+                && x.input_schema == y.input_schema
+        })
+}
+
+/// run_turn 调用：刷新 MCP 工具缓存（仅在内容确实变化时 bump 世代）。
+/// 内容没变就不 bump，specs() 的 Arc 缓存跨轮复用，请求体的工具前缀与
+/// 上一轮逐字节一致，provider 的自动前缀缓存可以继续命中。
 pub fn mcp_set_tools(specs: Vec<crate::provider::ToolSpec>) {
+    let unchanged = MCP_TOOLS
+        .read()
+        .map(|g| same_tool_specs(&g, &specs))
+        .unwrap_or(false);
+    if unchanged {
+        return;
+    }
     if let Ok(mut g) = MCP_TOOLS.write() {
         *g = specs;
     }
@@ -789,18 +807,25 @@ fn mcp_gen() -> u64 {
 /// 从 McpManager 拉取当前已连接服务器的工具并刷新共享缓存（bump 世代号，
 /// 下一步 `Registry::specs()` 立即看到新工具）。返回暴露的工具数量。
 pub async fn refresh_mcp_cache(mcp: &crate::mcp::McpManager) -> usize {
-    let tools = mcp.all_tools().await;
+    let (tools, complete) = mcp.all_tools_complete().await;
+    // 握手瞬间的残缺快照不覆盖上一份完整缓存：否则工具列表短暂缺项会
+    // 改变请求前缀，造成不必要的缓存 miss 与工具不可见。
+    let cached_n = MCP_TOOLS.read().map(|g| g.len()).unwrap_or(0);
+    if !complete && cached_n > 0 {
+        return cached_n;
+    }
     let n = tools.len();
-    mcp_set_tools(
-        tools
-            .into_iter()
-            .map(|(name, description, input_schema)| crate::provider::ToolSpec {
-                name,
-                description,
-                input_schema,
-            })
-            .collect(),
-    );
+    let mut specs: Vec<crate::provider::ToolSpec> = tools
+        .into_iter()
+        .map(|(name, description, input_schema)| crate::provider::ToolSpec {
+            name,
+            description,
+            input_schema,
+        })
+        .collect();
+    // 按暴露名排序：连接重建/配置顺序变化时前缀保持一致。
+    specs.sort_by(|a, b| a.name.cmp(&b.name));
+    mcp_set_tools(specs);
     n
 }
 
@@ -1639,11 +1664,13 @@ skill matches the current request, then follow the steps it contains. Read-only.
                 }), &["id"]),
             },
         ];
-        let plugin_tools = self
+        let mut plugin_tools = self
             .plugin_tools
             .read()
             .map(|g| g.clone())
             .unwrap_or_default();
+        // 插件工具也按名字排序，扫描/目录枚举顺序变化不会扰动请求前缀。
+        plugin_tools.sort_by(|a, b| a.name.cmp(&b.name));
         for t in &plugin_tools {
             specs.push(ToolSpec {
                 name: t.name.clone(),

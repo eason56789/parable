@@ -699,6 +699,10 @@ pub(crate) async fn import_skill(
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .trim()
+        // Windows「复制文件地址」会带一对引号；路径导入时先剥掉，避免
+        // std::fs::read 报「系统找不到指定的文件」。
+        .trim_matches('"')
+        .trim()
         .to_string();
     if value.is_empty() {
         return bad_request("导入来源不能为空（仓库地址或本地路径）");

@@ -193,6 +193,21 @@ async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, Harne
 
 /// 下载字节，带瞬时错误重试与大小上限；超限直接中止。
 async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, HarnessError> {
+    let (status, body) = fetch_raw(client, url).await?;
+    if !(200..300).contains(&status) {
+        return Err(HarnessError::Other(format!(
+            "upstream request failed ({status}): {url}"
+        )));
+    }
+    Ok(body)
+}
+
+/// 发出 GET 并保留非 2xx 状态码与响应体（供 ClawHub 409 歧义 slug 解析使用）。
+/// 429/5xx 与网络错误仍按原策略重试，最终失败返回最后一次错误。
+async fn fetch_raw(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<(u16, Vec<u8>), HarnessError> {
     if let Some(host) = reqwest::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))
@@ -212,16 +227,7 @@ async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Har
                 if status.is_redirection() {
                     return Err(HarnessError::Other(format!("unexpected redirect: {url}")));
                 }
-                if !status.is_success() {
-                    let code = status.as_u16();
-                    if code == 429 || status.is_server_error() {
-                        last = Some(HarnessError::Other(format!("upstream {code}: {url}")));
-                        continue;
-                    }
-                    return Err(HarnessError::Other(format!(
-                        "upstream request failed ({code}): {url}"
-                    )));
-                }
+                let code = status.as_u16();
                 let body = resp
                     .bytes()
                     .await
@@ -229,7 +235,11 @@ async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Har
                 if body.len() > MAX_FILE_BYTES {
                     return Err(HarnessError::Config(format!("file too large: {url}")));
                 }
-                return Ok(body.to_vec());
+                if code == 429 || status.is_server_error() {
+                    last = Some(HarnessError::Other(format!("upstream {code}: {url}")));
+                    continue;
+                }
+                return Ok((code, body.to_vec()));
             }
             Err(e) => {
                 last = Some(HarnessError::Other(format!("network error: {e}")));
@@ -418,31 +428,54 @@ impl<'a> ClawFetch<'a> {
                 url.set("owner", &owner);
             }
         }
-        let text = fetch_text(self.client, &url.to_url()).await?;
-        let probe: Value = match serde_json::from_str(&text) {
-            Ok(v) => v,
-            // 非 JSON（正文 / HTML）原样返回
-            Err(_) => return Ok(text),
-        };
-        if probe.get("code").and_then(Value::as_str) != Some("AMBIGUOUS_SKILL_SLUG") {
-            return Ok(text);
+        let (status, raw) = fetch_raw(self.client, &url.to_url()).await?;
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        // ClawHub 对歧义 slug 返回 HTTP 409 + JSON(code=AMBIGUOUS_SKILL_SLUG)；
+        // 旧实现直接按非 2xx 报错，导致带 matches 的响应体被丢弃、重试带 owner 的逻辑无法触达。
+        if let Some(owner) = parse_ambiguous_owner(&text, slug)? {
+            if let Ok(mut c) = self.owner_cache.lock() {
+                c.insert(slug.to_owned(), owner.clone());
+            }
+            url.set("owner", &owner);
+            let (status, raw) = fetch_raw(self.client, &url.to_url()).await?;
+            if !(200..300).contains(&status) {
+                return Err(HarnessError::Other(format!(
+                    "upstream request failed ({status}): {}",
+                    url.to_url()
+                )));
+            }
+            return Ok(String::from_utf8_lossy(&raw).into_owned());
         }
-        let owner = probe
-            .get("matches")
-            .and_then(|m| m.get(0))
-            .and_then(|f| f.get("ownerHandle"))
-            .map(|v| as_str(Some(v)))
-            .filter(|s| !s.is_empty());
-        let Some(owner) = owner else {
+        if !(200..300).contains(&status) {
             return Err(HarnessError::Other(format!(
-                "clawhub ambiguous slug without owner match: {slug}"
+                "upstream request failed ({status}): {}",
+                url.to_url()
             )));
-        };
-        if let Ok(mut c) = self.owner_cache.lock() {
-            c.insert(slug.to_owned(), owner.clone());
         }
-        url.set("owner", &owner);
-        fetch_text(self.client, &url.to_url()).await
+        Ok(text)
+    }
+}
+
+/// 解析 ClawHub 歧义 slug 响应（HTTP 409 或 200 的 JSON 信封），返回首个 ownerHandle。
+/// 非歧义响应返回 `Ok(None)`；歧义但没有可用 match 返回错误。
+fn parse_ambiguous_owner(text: &str, slug: &str) -> Result<Option<String>, HarnessError> {
+    let Ok(probe) = serde_json::from_str::<Value>(text) else {
+        return Ok(None);
+    };
+    if probe.get("code").and_then(Value::as_str) != Some("AMBIGUOUS_SKILL_SLUG") {
+        return Ok(None);
+    }
+    let owner = probe
+        .get("matches")
+        .and_then(|m| m.get(0))
+        .and_then(|f| f.get("ownerHandle"))
+        .map(|v| as_str(Some(v)))
+        .filter(|s| !s.is_empty());
+    match owner {
+        Some(o) => Ok(Some(o)),
+        None => Err(HarnessError::Other(format!(
+            "clawhub ambiguous slug without owner match: {slug}"
+        ))),
     }
 }
 
@@ -933,19 +966,17 @@ pub async fn install(
     let owner = item.get("author").map(|v| as_str(Some(v)));
     let tmp_dir = unique_tmp_dir()?;
     let outcome = install_files(&client, source, &slug, owner.as_deref(), &files, &tmp_dir, overwrite).await;
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-    outcome?;
+    if let Err(e) = outcome {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(e);
+    }
 
     // 原子替换：先建父目录，rename 失败回落复制。
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if target.exists() {
-        std::fs::remove_dir_all(&target)?;
-    }
-    if std::fs::rename(&tmp_dir, &target).is_err() {
-        copy_recursive(&tmp_dir, &target)?;
-    }
+    // 注意临时目录必须先完成搬移/复制才能清理——早先在这里先删 tmp 再
+    // rename，导致每次安装都报「系统找不到指定的文件 (os error 2)」。
+    let committed = commit_staged_dir(&tmp_dir, &target);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    committed?;
 
     // 侧车元数据：供已安装清单与更新比对。
     std::fs::create_dir_all(skills_dir.join(".hub"))?;
@@ -1074,6 +1105,23 @@ fn sha256_hex(data: &[u8]) -> String {
     hex::encode(h.finalize())
 }
 
+/// 把已完成下载的暂存目录落到最终技能目录：同卷 rename，跨卷回落递归复制。
+fn commit_staged_dir(tmp_dir: &Path, target: &Path) -> Result<(), HarnessError> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if target.exists() {
+        std::fs::remove_dir_all(target)?;
+    }
+    if std::fs::rename(tmp_dir, target).is_err() {
+        if let Err(e) = copy_recursive(tmp_dir, target) {
+            let _ = std::fs::remove_dir_all(target);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 fn unique_tmp_dir() -> Result<PathBuf, HarnessError> {
     let base = std::env::temp_dir().join(format!(
         "parable-hub-{}-{}",
@@ -1101,6 +1149,42 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), HarnessError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_staged_dir_moves_downloaded_files_into_place() {
+        let base = std::env::temp_dir().join(format!(
+            "parable-hub-commit-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let tmp = base.join("stage");
+        let target = base.join("skills").join("clawhub-demo");
+        std::fs::create_dir_all(tmp.join("scripts")).unwrap();
+        std::fs::write(tmp.join("SKILL.md"), "---\nname: demo\n---\n").unwrap();
+        std::fs::write(tmp.join("scripts").join("run.py"), "print(1)\n").unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("stale.txt"), "old").unwrap();
+
+        commit_staged_dir(&tmp, &target).unwrap();
+        assert!(target.join("SKILL.md").exists(), "downloaded SKILL.md must be committed");
+        assert!(target.join("scripts").join("run.py").exists());
+        assert!(!target.join("stale.txt").exists(), "old install should be replaced");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ambiguous_owner_parsed_from_http_409_body() {
+        let body = r#"{"code":"AMBIGUOUS_SKILL_SLUG","message":"multiple","slug":"self-improving-agent","matches":[{"ownerHandle":"pskoett","slug":"self-improving-agent"},{"ownerHandle":"other","slug":"self-improving-agent"}]}"#;
+        assert_eq!(
+            parse_ambiguous_owner(body, "self-improving-agent").unwrap(),
+            Some("pskoett".into())
+        );
+        // 非歧义 JSON / 非 JSON 返回 None，由调用方按状态码决定是否报错。
+        assert_eq!(parse_ambiguous_owner(r#"{"skill":{"slug":"alpha"}}"#, "alpha").unwrap(), None);
+        assert_eq!(parse_ambiguous_owner("not json", "alpha").unwrap(), None);
+        // 歧义信封没有 matches 时必须报错，避免静默落到无 owner 的错误请求。
+        let empty = r#"{"code":"AMBIGUOUS_SKILL_SLUG","matches":[]}"#;
+        assert!(parse_ambiguous_owner(empty, "alpha").is_err());
+    }
 
     #[test]
     fn whitelist_hosts_pass_and_others_rejected() {

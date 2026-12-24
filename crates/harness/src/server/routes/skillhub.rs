@@ -19,7 +19,8 @@ pub(crate) struct SearchQuery {
 #[derive(Deserialize)]
 pub(crate) struct IdQuery {
     id: Option<String>,
-    check: Option<bool>,
+    /// 兼容 `check=1`（前端旧调用）与 `check=true`；serde 原生 bool 不接受 `1`。
+    check: Option<String>,
 }
 
 fn skills_dir() -> std::path::PathBuf {
@@ -58,7 +59,12 @@ pub(crate) async fn hub_detail(Query(q): Query<IdQuery>) -> Response {
 
 /// `GET /api/skills/hub/installed?check=1` — check=1 时逐源比对版本可更新。
 pub(crate) async fn hub_installed(Query(q): Query<IdQuery>) -> Response {
-    match crate::skillhub::installed(&skills_dir(), q.check.unwrap_or(false)).await {
+    let check = q
+        .check
+        .as_deref()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    match crate::skillhub::installed(&skills_dir(), check).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => map_err(e),
     }

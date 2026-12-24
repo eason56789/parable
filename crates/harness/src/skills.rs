@@ -486,6 +486,13 @@ fn write_skill_dir(
             let root = scope_dir(scope, workspace).join(&slug);
             std::fs::create_dir_all(&root)?;
             for f in members {
+                // 有些 zip 把目录项标成普通文件（名字以 `/` 结尾）或带空路径段；
+                // 这类条目不是文件，跳过即可，别让一次导入因为设计脏数据整包失败。
+                if f.name.ends_with('/')
+                    || f.name.split('/').any(|seg| seg.is_empty() || seg == ".")
+                {
+                    continue;
+                }
                 let target = root.join(f.name.replace('\\', "/"));
                 // 目标路径必须仍在 root 内（双保险，enclosed_name 已挡过一次）。
                 if !target.starts_with(&root) {
