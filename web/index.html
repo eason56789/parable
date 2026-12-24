@@ -3858,6 +3858,7 @@ const IC = {
   expand:'<path d="M8.5 4H4v4.5M15.5 4H20v4.5M8.5 20H4v-4.5M15.5 20H20v-4.5"/>',
   /* 窗口控制字形用系统图标字体的码位（E921/E922/E923/E8BB），不需要路径。 */
   git:'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="15" r="2"/><circle cx="14.5" cy="10" r="2"/><path d="M6 7v6M8 5h3.5a3 3 0 013 3v.5"/>',
+  branch:'<circle cx="5" cy="15" r="2"/><circle cx="5" cy="5" r="2"/><circle cx="15" cy="5" r="2"/><path d="M5 13v-6M15 5h-5a3 3 0 00-3 3v2"/>',
   wand:'<path d="M4 16L12 8"/><path d="M11 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/><path d="M15 11l.6 1.2 1.4.8-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.8z"/>',
   monitor:'<rect x="3" y="4" width="14" height="9" rx="1.5"/><path d="M7 16h6M10 13v3"/>',
   warn:'<path d="M10 3l8 14H2z"/><path d="M10 8v4M10 14.5v.5"/>',
@@ -4318,7 +4319,7 @@ const L = {
     cm_archive:'归档', cm_unarchive:'取消归档', archd:'已归档', arch_done:'已归档', unarch_done:'已取消归档',
     arch_desc:'已归档的对话不会出现在侧栏。可以在这里搜索、打开或取消归档。', arch_search:'搜索已归档对话', arch_none:'还没有归档的对话', arch_open:'打开对话', arch_deleted:'已删除', arch_count:'共 {n} 个已归档对话',
     wrap:'自动换行', noresult:'没有匹配结果', in_msgs:'消息内容', kbd:'键盘快捷键', kbd_h:'这些快捷键在任何时候都能使用。',
-    actions:'操作', cmdk:'命令面板', att:'附件', ctx:'上下文', edit:'编辑', editmsg:'编辑这条消息', delmsg:'删除这条消息', regen:'重新生成', clear:'已清空当前对话', close:'关闭',
+    actions:'操作', cmdk:'命令面板', att:'附件', ctx:'上下文', edit:'编辑', editmsg:'编辑这条消息', delmsg:'删除这条消息', regen:'重新生成', branch:'创建分支', clear:'已清空当前对话', close:'关闭',
     mp_title:'模型设置', mp_desc:'管理自定义模型供应商，配置后可在聊天时选择使用。',
     mp_addp:'添加供应商', mp_sample:'示例供应商', mp_api:'API 格式', mp_getkey:'获取 API Key',
     mp_name:'名称', mp_models:'模型列表', mp_addm:'添加模型', mp_newp:'新供应商',
@@ -4795,7 +4796,7 @@ const L = {
     arch_desc:'Archived chats are hidden from the sidebar. Search, open or restore them here.', arch_search:'Search archived chats', arch_none:'No archived chats yet', arch_open:'Open chat', arch_deleted:'Deleted', arch_count:'{n} archived chat(s)',
     wrap:'Wrap lines', noresult:'No matching results', in_msgs:'Messages', kbd:'Keyboard shortcuts',
     kbd_h:'These shortcuts work anywhere in the app.', actions:'Actions', cmdk:'Command palette',
-    att:'Attachments', ctx:'Context', editmsg:'Edit this message', delmsg:'Delete this message', regen:'Regenerate',
+    att:'Attachments', ctx:'Context', editmsg:'Edit this message', delmsg:'Delete this message', regen:'Regenerate', branch:'Create branch',
     clear:'Conversation cleared', edit:'Edit', close:'Close',
     mp_title:'Model settings', mp_desc:'Manage custom model providers and use them in chat once configured.',
     mp_addp:'Add provider', mp_sample:'Sample provider', mp_api:'API format', mp_getkey:'Get API key',
@@ -8306,6 +8307,7 @@ function aMsg(idx, spin, ts) {
     '<div class="arow">' +
     '<div class="acts">' +
     '<button class="ib" data-a="copy" title="' + t('copy') + '">' + ic('copy') + '</button>' +
+    '<button class="ib" data-a="branch" title="' + t('branch') + '">' + ic('branch') + '</button>' +
     '<span class="costwrap"><button class="ib costbtn" type="button" title="' + esc(costTip) + '" aria-label="' + esc(costTip) + '">' + ic('coin') + '</button>' +
     '<div class="costpop" role="tooltip">' + costPopoverEmpty() + '</div></span>' +
     '<button class="ib" data-a="re" title="' + t('regen') + '">' + ic('retry') + '</button>' +
@@ -12745,6 +12747,11 @@ feed.addEventListener('click', e => {
     openAgentEditor(a);
   } else if (k === 'del') {
     deleteMsg(a);
+  } else if (k === 'branch') {
+    // 排他结束下标：气泡覆盖区间 [mi, miEnd) 的终点；miEnd 缺失时回退 mi+1。
+    const at = (a.dataset.miEnd != null && a.dataset.miEnd !== 'null')
+      ? +a.dataset.miEnd : (+a.dataset.mi + 1);
+    branchChat(conv && conv.id, at);
   }
 });
 
@@ -16362,6 +16369,30 @@ function newChat() {
   sync();
   ta.focus();
   greetAnim();
+}
+
+/**
+ * 以指定历史终点为界 fork 会话：服务端把历史复制进新会话并自动打开。
+ * 全局可复用（主对话操作条 / 侧栏右键菜单 / 辅助对话操作条）。
+ * @param {string} sid 源会话 id
+ * @param {number|null} at 排他结束下标（气泡覆盖区间 [mi, miEnd) 的终点）；null 表示从会话起点复制
+ */
+async function branchChat(sid, at) {
+  if (!sid) return;
+  try {
+    const body = {
+      session_id: sid,
+      title: (conv && conv.title ? conv.title : '') + ' · 分支'
+    };
+    if (at != null) body.at = at;
+    const res = await api('/session/fork', { method: 'POST', body });
+    // 新会话已落库：刷新侧栏列表，再直接打开；历史由服务端复制，不在本地重复 push。
+    await loadSessions(true);
+    if (res && res.session && res.session.id) await openSession(res.session.id);
+    toast(S.lang === 'zh' ? '已创建分支会话' : 'Branch created');
+  } catch (e) {
+    toast(e && e.message ? e.message : String(e));
+  }
 }
 
 /* ==================================================================
