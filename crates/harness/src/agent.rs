@@ -1318,18 +1318,20 @@ impl AgentRuntime {
             return Err(HarnessError::Other("the summariser returned nothing".into()));
         }
         let body = build_compact_summary_body(&summary, split, true, false);
-        let folded = self.store.compact_store_neutral(session_id, split, &body).await?;
+        let folded = self.store.compact_store_neutral(session_id, split, &body, true).await?;
         if folded == 0 {
             return Ok(json!({"folded": 0, "remaining": before,
                 "before": before, "after": before}));
         }
+        let archive_id = self.store.compaction_meta(session_id).await.last().map(|c| c.id.clone()).unwrap_or_default();
         self.hub.publish(
             session_id,
             "compaction",
-            json!({"turnId": "", "compacted": folded, "remaining": 1, "manual": true}),
+            json!({"turnId": "", "compacted": folded, "remaining": 1, "manual": true,
+                   "archiveId": archive_id}),
         );
         Ok(json!({"folded": folded, "remaining": 1,
-            "before": before, "after": before - folded + 1}))
+            "before": before, "after": before - folded + 1, "archiveId": archive_id}))
     }
 
     /// After a finished turn: judge the persistent goal and either finish it,
@@ -2121,7 +2123,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                 // 自动压缩同步落库，保持内存与 store 一致（压缩事件照发）。
                                 let mut persisted = true;
                                 if let Some(body) = &summary {
-                                    match self.store.compact_store_neutral(session_id, n, body).await {
+                                    match self.store.compact_store_neutral(session_id, n, body, false).await {
                                         Ok(folded) if folded > 0 => {
                                             tracing::info!(
                                                 session_id,
@@ -2148,12 +2150,15 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                     let pre = used_now;
                                     let post = fixed_tokens
                                         + history.iter().map(|m| m.estimate()).sum::<usize>();
+                                    let archive_id = self.store.compaction_meta(session_id).await
+                                        .last().map(|c| c.id.clone()).unwrap_or_default();
                                     self.hub.publish(
                                         session_id,
                                         "compaction",
                                         json!({"turnId": turn_id, "compacted": n,
                                                "remaining": history.len(),
-                                               "preTokens": pre, "postTokens": post}),
+                                               "preTokens": pre, "postTokens": post,
+                                               "archiveId": archive_id}),
                                     );
                                 } else {
                                     // 落盘失败时以 store 为准重建内存历史，避免两侧错位。

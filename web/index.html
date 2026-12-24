@@ -552,6 +552,20 @@ body.chat #main::after{opacity:1}
 .cmpnote>summary span{border:.5px solid var(--line);border-radius:999px;padding:2px 10px;white-space:nowrap;background:var(--bg2,transparent)}
 .cmpnote[open]>summary span{border-color:var(--acc)}
 .cmpbody{margin-top:10px;padding:12px 14px;border:.5px solid var(--line);border-radius:12px;max-height:320px;overflow:auto;white-space:pre-wrap;font:12px/1.65 var(--sans);opacity:.9;user-select:text}
+/* 压缩前原始对话（只读回看）：分隔条里的「查看原始对话」按钮 + 分隔条上方的内联面板 */
+.cmpnote>summary .cmpview{border:.5px solid var(--line);border-radius:999px;padding:2px 10px;background:var(--bg2,transparent);color:var(--acc);font:12px/1.6 var(--sans);cursor:pointer;white-space:nowrap;transition:border-color .2s,background-color .2s}
+.cmpnote>summary .cmpview:hover{border-color:var(--acc);background:var(--hov)}
+.cmpnote>summary .cmpview.on{border-color:var(--acc)}
+.cmpnote>summary .cmpview:disabled{opacity:.6;cursor:progress}
+.cmporig{margin:10px auto 4px;max-width:82%;padding:8px 10px;border:.5px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--bg2,transparent) 55%,transparent)}
+.cmporig[hidden]{display:none}
+.cmporig-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;font:12px/1.5 var(--sans);color:var(--fg2);margin-bottom:6px;padding:0 2px}
+.cmporig-close{border:.5px solid var(--line);border-radius:999px;padding:1px 10px;background:transparent;color:var(--fg2);font:12px/1.5 var(--sans);cursor:pointer}
+.cmporig-close:hover{color:var(--fg);border-color:var(--acc)}
+.cmporig-body{display:flex;flex-direction:column;gap:8px}
+.cmporig-body .u,.cmporig-body .a{margin:0}
+.ro-ts{font:11px/1.4 var(--sans);color:var(--fg2);opacity:.6;margin-top:3px}
+.ro-note{opacity:.55;margin:6px auto 2px;max-width:none}
 /* 过程折叠壳（ZCode 式「已工作 x 秒」开合）：过程节点移进 .tfold，收起/展开
    用 0fr↔1fr 网格动画——与思考块 .thb、工具组 .tgrp-b 同一套机制，平滑无
    闪烁。收尾后的正文重渲染、改动摘要条留在壳外，天然可见。 */
@@ -4376,6 +4390,9 @@ const L = {
     at_title:'工作区文件', at_none:'没有匹配的文件',
     cf_del_chat:'确定删除这个对话？此操作不可恢复。', cf_del_task:'确定删除这个任务？',
     compacted:'已压缩 {n} 条早期消息以适应上下文窗口',
+    cmpView:'查看压缩前原始对话（{n} 条）',
+    cmpHide:'收起',
+    cmpLoading:'加载中…',
     st_title:'会话统计', st_model_ms:'模型用时', st_tool_ms:'工具调用用时', st_ttft:'首 token 平均 (TTFT)', st_tps:'输出速度 (TPS)',
     tk_title:'Token 用量', tk_cache:'缓存命中', tk_uncached:'未缓存输入', tk_cache_read:'缓存读取', tk_cache_write:'缓存写入', tk_output:'输出',
     cx_title:'上下文已用', cx_sys:'系统提示词', cx_tools:'工具定义', cx_msgs:'对话消息',
@@ -4855,6 +4872,9 @@ const L = {
     at_title:'Workspace files', at_none:'No matching files',
     cf_del_chat:'Delete this conversation? This cannot be undone.', cf_del_task:'Delete this task?',
     compacted:'Compacted {n} earlier messages to fit the context window',
+    cmpView:'View original conversation ({n} msgs)',
+    cmpHide:'Hide',
+    cmpLoading:'Loading…',
     st_title:'Session stats', st_model_ms:'Model time', st_tool_ms:'Tool time', st_ttft:'Avg. first token (TTFT)', st_tps:'Output speed (TPS)',
     tk_title:'Token usage', tk_cache:'Cache hit', tk_uncached:'Uncached input', tk_cache_read:'Cache read', tk_cache_write:'Cache write', tk_output:'Output',
     cx_title:'Context used', cx_sys:'System prompt', cx_tools:'Tool definitions', cx_msgs:'Messages',
@@ -11709,12 +11729,30 @@ function dispatch(ev) {
 
     case 'compaction':
       {
-        // Surface compaction as a quiet inline notice above the reply.
+        // 压缩事件：直接在时间线上插一条分隔条；带 archiveId 时同时给出
+        // 「查看压缩前原始对话」入口（只读回看，懒取归档正文）。
         const n = ev.compacted || 0;
-        const note = document.createElement('p');
-        note.style.cssText = 'font:12px var(--sans);color:var(--fg2);margin:0 0 8px;opacity:.75';
-        note.textContent = t('compacted').replace('{n}', n);
-        if (curA) curA.querySelector('.ab').prepend(note);
+        if (ev.archiveId && conv && conv.id) {
+          const cmpText = S.lang === 'zh'
+            ? ('上下文已压缩 · ' + n + ' 条较早消息已折叠为摘要')
+            : ('Context compacted · ' + n + ' older messages summarised');
+          const entry = cmpEntryEl(cmpText, { id: ev.archiveId, folded: n }, conv.id);
+          const anchor = curA && curA.parentNode ? curA : null;
+          if (anchor) {
+            anchor.parentNode.insertBefore(entry.wrap, anchor);
+            anchor.parentNode.insertBefore(entry.det, anchor);
+          } else {
+            if (entry.wrap) feed.append(entry.wrap);
+            feed.append(entry.det);
+          }
+          follow();
+        } else {
+          // 旧服务端（无归档）退回原来的静默小字提示。
+          const note = document.createElement('p');
+          note.style.cssText = 'font:12px var(--sans);color:var(--fg2);margin:0 0 8px;opacity:.75';
+          note.textContent = t('compacted').replace('{n}', n);
+          if (curA) curA.querySelector('.ab').prepend(note);
+        }
       }
       break;
 
@@ -15069,6 +15107,215 @@ function isCompactSummaryParts(parts) {
 }
 
 /**
+ * 压缩检查点分隔条（`.cmpnote`）+ 「查看压缩前原始对话」入口（只读回看）。
+ *
+ * - text：分隔条摘要文案；archive：该检查点对应的归档元数据 {id, folded, ...}，
+ *   没有归档（旧会话/旧服务端）时只画摘要分隔条、不加入口。
+ * - 原始对话在分隔条**上方**的 `.cmporig` 里内联展开（原对话本就在摘要之前），
+ *   展开后往上滚就能看到；懒取归档正文，只在第一次点开时请求一次。
+ * 返回 { det, body, wrap }：det 是 <details class="cmpnote">，wrap 是原始对话
+ * 容器（无归档时为 null）。
+ */
+function cmpEntryEl(text, archive, sid) {
+  const det = document.createElement('details');
+  det.className = 'cmpnote';
+  const sum = document.createElement('summary');
+  const sp = document.createElement('span');
+  sp.textContent = text;
+  sum.append(sp);
+  const cbody = document.createElement('div');
+  cbody.className = 'cmpbody';
+  det.append(sum, cbody);
+  if (!archive || !archive.id) return { det, body: cbody, wrap: null };
+  const cnt = archive.folded || 0;
+  const wrap = document.createElement('div');
+  wrap.className = 'cmporig';
+  wrap.hidden = true;
+  const hd = document.createElement('div');
+  hd.className = 'cmporig-hd';
+  const lab = document.createElement('span');
+  lab.textContent = (S.lang === 'zh' ? '压缩前的原始对话 · ' + cnt + ' 条' : 'Conversation before compaction · ' + cnt + ' msgs');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'cmporig-close';
+  close.textContent = t('cmpHide');
+  hd.append(lab, close);
+  const abody = document.createElement('div');
+  abody.className = 'cmporig-body';
+  wrap.append(hd, abody);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'cmpview';
+  btn.setAttribute('aria-expanded', 'false');
+  btn.textContent = t('cmpView').replace('{n}', String(cnt));
+  const setOpen = on => {
+    wrap.hidden = !on;
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    btn.classList.toggle('on', on);
+  };
+  close.onclick = () => setOpen(false);
+  btn.onclick = async ev => {
+    // 按钮在 <summary> 里：必须阻止默认行为，否则会连带折叠/展开摘要正文。
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!wrap.hidden) { setOpen(false); return; }
+    if (!wrap.dataset.loaded) {
+      btn.disabled = true;
+      const old = btn.textContent;
+      btn.textContent = t('cmpLoading');
+      try {
+        const r = await api('/sessions/' + encodeURIComponent(sid) +
+          '/compactions/' + encodeURIComponent(archive.id));
+        const msgs = (r.archive && r.archive.messages) || [];
+        renderArchivedMsgs(abody, msgs);
+        wrap.dataset.loaded = '1';
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = old;
+        toast((e && e.message) || String(e));
+        return;
+      }
+      btn.disabled = false;
+      btn.textContent = t('cmpHide');
+    }
+    setOpen(true);
+    try { wrap.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+  };
+  sum.append(btn);
+  return { det, body: cbody, wrap, btn };
+}
+
+/**
+ * 只读重放一份压缩归档里的原始消息（用户气泡 / 附件 / 思考 / 工具卡 / 正文 / 时间）。
+ * 不带 `.acts`/`.macts` 操作条——归档是历史快照，不能从里面编辑/删除/重生成。
+ */
+function renderArchivedMsgs(host, msgs) {
+  const cardById = {};
+  let cur = null; // 当前只读助手气泡
+  const ensureA = () => {
+    if (!cur) {
+      const a = document.createElement('div');
+      a.className = 'a msg ro';
+      a.innerHTML = '<div class="ab"></div><div class="arow ro"><span class="ts"></span></div>';
+      host.append(a);
+      cur = a;
+    }
+    return cur.querySelector('.ab');
+  };
+  const closeA = () => { cur = null; };
+  for (const m of msgs || []) {
+    if (!m) continue;
+    if (m.hidden) continue; // 系统注入 / 子代理通报不画
+    const parts = normParts(m.parts);
+    const results = parts.filter(p => p.k === 'result');
+    const texts = parts.filter(p => p.k === 'text');
+    if (m.role === 'user') {
+      const files = parts.filter(p => p.k === 'file').map(f => {
+        const name = f.name || '';
+        const rel = String(f.path || '');
+        const isImg = IMG_EXT_RE.test(name) || IMG_EXT_RE.test(rel);
+        return {
+          name, path: f.path, size: f.size,
+          url: isImg && rel ? '/api/fs/raw?path=' + encodeURIComponent(rel) : null,
+          kind: isImg ? 'image' : 'file'
+        };
+      });
+      const shown = texts.map(x => x.text)
+        .filter(x => !/^The user attached the following files:/.test(String(x).trim()));
+      // 多次压缩嵌套：归档里更早的检查点也画成一条只读分隔细线。
+      if (!files.length && shown.length === 1 && /^\[context compacted\b/.test(shown[0].trim())) {
+        closeA();
+        const d = document.createElement('div');
+        d.className = 'cmpnote ro-note';
+        d.textContent = shown[0].trim().split('\n')[0];
+        host.append(d);
+        continue;
+      }
+      if (shown.length || files.length) {
+        closeA();
+        const d = document.createElement('div');
+        d.className = 'u msg ro';
+        if (files.length) {
+          const row = document.createElement('div');
+          row.className = 'uatt';
+          files.forEach(a => {
+            const s = document.createElement('span');
+            s.className = 'att';
+            s.innerHTML = attIcon(a.name) + '<b></b>';
+            s.querySelector('b').textContent = a.name || '';
+            if (a.url) {
+              const im = document.createElement('img');
+              im.className = 'attimg';
+              im.alt = '';
+              imgLoad(a.url).then(u => { if (im.isConnected) im.src = u; }, () => im.remove());
+              s.prepend(im);
+            }
+            row.append(s);
+          });
+          d.append(row);
+        }
+        if (shown.length) {
+          const b = document.createElement('div');
+          b.className = 'ub';
+          const tx = document.createElement('div');
+          tx.textContent = shown.join('\n\n');
+          b.append(tx);
+          d.append(b);
+        }
+        if (m.created_at) {
+          const ts = document.createElement('div');
+          ts.className = 'ro-ts';
+          ts.textContent = fmtWhen(m.created_at);
+          d.append(ts);
+        }
+        host.append(d);
+      }
+      results.forEach((r, i) => {
+        const display = (m.displays && m.displays[i]) || { kind: 'plain', text: r.text || '' };
+        let card = cardById[r.id];
+        if (!card) {
+          card = toolCard(ensureA(), r.id, 'tool', '');
+          cardById[r.id] = card;
+        }
+        fillToolCard(card, display, !r.error, card.querySelector('.fi b').textContent);
+      });
+      continue;
+    }
+    // assistant
+    for (const p of parts) {
+      if (p.k === 'think') {
+        const th = document.createElement('div');
+        th.className = 'th';
+        th.innerHTML = thinkHeadHTML('<span class="tht"></span>') +
+          '<div class="thb"><div class="thbody"></div></div>';
+        bindThink(th);
+        th.querySelector('.thh .tht').textContent = thinkLabel(p.ms);
+        th.querySelector('.thbody').textContent = p.text || '';
+        fitThink(th);
+        ensureA().append(th);
+      } else if (p.k === 'tool') {
+        const card = toolCard(ensureA(), p.id, p.name, toolDesc(p.name, p.args || {}));
+        card.dataset.args = JSON.stringify(p.args || {});
+        showArgsBody(card);
+        cardById[p.id] = card;
+      } else if (p.k === 'text') {
+        renderBlocks(ensureA(), p.text || '');
+      }
+    }
+    if (cur && m.created_at) {
+      const ts = cur.querySelector('.ts');
+      if (ts) ts.textContent = fmtWhen(m.created_at);
+    }
+  }
+  closeA();
+  // 归档里的连续工具卡也照当前的组规则聚合（不折叠成「已工作」头，内容直接可见）。
+  host.querySelectorAll('.a.ro').forEach(a => {
+    const ab = a.querySelector('.ab');
+    if (ab) compactToolRuns(ab);
+  });
+}
+
+/**
  * 事件缓冲兜底去重：如果最后一条已落库的 assistant 步已经包含缓冲里的
  * thinking / tool_call，就把这一段从 SHADOW 里剪掉。正常情况下
  * `step.persisted` 已经清空；这里防 SSE 丢事件那一次窗口。
@@ -15175,6 +15422,9 @@ async function openSession(id, focusMsg) {
 
     const msgs = res.messages || [];
     const turnStats = res.turnStats || {};
+    // 压缩归档元数据（只有 id/created_at/folded/manual/summary，正文懒取）。
+    // 与检查点消息按 created_at 对齐：点「查看压缩前原始对话」才去拉正文。
+    const compactions = res.compactions || [];
     // 轮末改动摘要条：预取本会话的检查点（只留有实际改动的回合），
     // 按消息上的 turn 字段精确挂载；旧数据没有 turn 字段，回放时按
     // 每个气泡消费的消息时间范围兜底定位。
@@ -15300,22 +15550,19 @@ async function openSession(id, focusMsg) {
           const raw = shown[0].trim();
           const firstLine = raw.split('\n')[0];
           const mg = /the (\d+) older messages/.exec(firstLine);
-          const det = document.createElement('details');
-          det.className = 'cmpnote';
-          const sum = document.createElement('summary');
-          const sp = document.createElement('span');
-          sp.textContent = S.lang === 'zh'
+          const cmpText = S.lang === 'zh'
             ? ('上下文已压缩 · ' + (mg ? mg[1] + ' 条较早消息' : '历史') + '已折叠为摘要')
             : firstLine.replace(/^\[|\]$/g, '');
-          sum.append(sp);
-          const cbody = document.createElement('div');
-          cbody.className = 'cmpbody';
-          cbody.textContent = raw.split('\n').slice(1).join('\n')
+          // 对应归档（老会话/旧数据没有归档 → null，只画摘要分隔条）。
+          const cmeta = compactions.find(c => c && c.created_at && c.created_at === m.created_at) || null;
+          const entry = cmpEntryEl(cmpText, cmeta, id);
+          entry.body.textContent = raw.split('\n').slice(1).join('\n')
             .replace(/\n\nThe messages after this summary are the most recent messages[\s\S]*$/, '')
             .replace(/\n\nContinue the conversation from where it left off[\s\S]*$/, '')
             .trim();
-          det.append(sum, cbody);
-          feed.append(det);
+          // 原始对话放在分隔条上方（原对话本就先于摘要），展开后往上滚即可看到。
+          if (entry.wrap) feed.append(entry.wrap);
+          feed.append(entry.det);
           continue;
         }
         if (shown.length || files.length) {

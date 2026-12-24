@@ -394,6 +394,8 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/session/fork", post(fork_session))
         .route("/sessions/{id}", patch(patch_session).delete(delete_session))
         .route("/sessions/{id}/messages", get(session_messages).delete(truncate_messages))
+        // 上下文压缩归档：回看某次压缩折叠掉的原始对话（懒取，正文不进主 messages）
+        .route("/sessions/{id}/compactions/{cid}", get(session_compaction))
         .route("/sessions/{id}/pending", get(list_pending))
         .route(
             "/sessions/{id}/pending/auto-drain",

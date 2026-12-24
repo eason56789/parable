@@ -117,6 +117,58 @@ fn default_queue_auto_drain() -> bool {
     true
 }
 
+/// 上下文压缩归档：一次压缩检查点折叠掉的原始消息完整快照（原样 StoredMessage，
+/// 保留 parts / displays / turn / created_at / hidden），供前端「回看压缩前的原始
+/// 对话」。存在 `Session.compactions` 里；老会话没有此字段，反序列化为空。
+///
+/// `created_at` 与摘要检查点消息的 `created_at` 同值（同一时刻写入），前端据此把
+/// 时间线上的 `.cmpnote` 分隔条对到对应归档；多次压缩按发生顺序各存一份。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CompactionArchive {
+    pub id: String,
+    #[serde(default)]
+    pub created_at: u64,
+    /// 本次折叠掉的原始消息条数（= messages.len()）。
+    #[serde(default)]
+    pub folded: usize,
+    /// 手动 `/compact` 还是自动压缩。
+    #[serde(default)]
+    pub manual: bool,
+    /// 摘要预览（正文截短，仅列表/调试用）。
+    #[serde(default)]
+    pub summary: String,
+    /// 被折叠的原始消息（完整保留）。
+    #[serde(default)]
+    pub messages: Vec<StoredMessage>,
+}
+
+/// 把一次压缩折叠掉的原始消息归档进 `s.compactions`，返回 (archive_id, created_at)。
+/// created_at 会避开已有归档的时间戳，并复用为摘要检查点消息的 created_at。
+fn push_compaction_archive(
+    s: &mut Session,
+    folded_msgs: Vec<StoredMessage>,
+    summary_body: &str,
+    manual: bool,
+    created_at: u64,
+) -> (String, u64) {
+    let mut ts = created_at;
+    while s.compactions.iter().any(|c| c.created_at == ts) {
+        ts += 1;
+    }
+    let id = format!("cmp_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let preview: String = summary_body.chars().take(280).collect();
+    let folded = folded_msgs.len();
+    s.compactions.push(CompactionArchive {
+        id: id.clone(),
+        created_at: ts,
+        folded,
+        manual,
+        summary: preview,
+        messages: folded_msgs,
+    });
+    (id, ts)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Session {
     #[serde(flatten)]
@@ -149,6 +201,9 @@ pub struct Session {
     /// 老会话没有此字段，默认 None，读取时按空计划处理。
     #[serde(default)]
     pub plan: Option<PlanState>,
+    /// 上下文压缩归档（每次压缩折叠掉的原始消息），老会话默认空。
+    #[serde(default)]
+    pub compactions: Vec<CompactionArchive>,
 }
 
 /// Per-turn usage snapshot persisted alongside the session so every assistant
@@ -587,6 +642,7 @@ impl SessionStore {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         if let Err(e) = self.persist(&s).await {
             tracing::error!("session {}: persist failed: {e}", s.meta.id);
@@ -1568,7 +1624,11 @@ impl SessionStore {
         if keep_from == 0 {
             return Ok(0);
         }
-        s.messages.drain(0..keep_from);
+        let folded_msgs: Vec<StoredMessage> = s.messages.drain(0..keep_from).collect();
+        let now = crate::event::now_ms();
+        // 旧调用方只传摘要正文：按正文里「by hand / to fit the window」判手动。
+        let manual = summary.contains("summarised by hand");
+        let (_archive_id, ts) = push_compaction_archive(s, folded_msgs, summary, manual, now);
         s.messages.insert(
             0,
             StoredMessage {
@@ -1579,7 +1639,7 @@ impl SessionStore {
                 turn: String::new(),
                 hidden: false,
                 rpc_id: String::new(),
-                created_at: crate::event::now_ms(),
+                created_at: ts,
             },
         );
         s.meta.updated_at = crate::event::now_ms();
@@ -1602,6 +1662,7 @@ impl SessionStore {
         id: &str,
         fold_neutral: usize,
         summary: &str,
+        manual: bool,
     ) -> Result<usize, HarnessError> {
         if fold_neutral == 0 {
             return Ok(0);
@@ -1641,7 +1702,10 @@ impl SessionStore {
         if cut == 0 {
             return Ok(0);
         }
-        s.messages.drain(0..cut);
+        // 被折叠的原始消息先完整归档（供「回看压缩前的原始对话」），再从 messages 删。
+        let folded_msgs: Vec<StoredMessage> = s.messages.drain(0..cut).collect();
+        let now = crate::event::now_ms();
+        let (_archive_id, ts) = push_compaction_archive(s, folded_msgs, summary, manual, now);
         s.messages.insert(
             0,
             StoredMessage {
@@ -1652,7 +1716,8 @@ impl SessionStore {
                 turn: String::new(),
                 hidden: false,
                 rpc_id: String::new(),
-                created_at: crate::event::now_ms(),
+                // 与归档的 created_at 同值：前端据此把 .cmpnote 对到归档。
+                created_at: ts,
             },
         );
         s.meta.updated_at = crate::event::now_ms();
@@ -1663,6 +1728,41 @@ impl SessionStore {
 
     pub async fn get_goal(&self, id: &str) -> Option<GoalState> {
         self.load(id).await.and_then(|s| s.goal)
+    }
+
+    /// 会话的压缩归档**元数据列表**（不含 messages 正文，供会话消息接口附带；
+    /// 按发生顺序）。老会话没有归档 → 空列表。
+    pub async fn compaction_meta(&self, id: &str) -> Vec<CompactionArchive> {
+        // 先走缓存，未命中回源磁盘（照 get_goal 的 load 兜底）。
+        let meta = {
+            let mut cache = self.cache.lock().await;
+            cache.get(id).map(|s| s.compactions.clone())
+        };
+        let mut list = match meta {
+            Some(v) => v,
+            None => self.load(id).await.map(|s| s.compactions).unwrap_or_default(),
+        };
+        for a in list.iter_mut() {
+            a.messages.clear();
+        }
+        list
+    }
+
+    /// 读取单份压缩归档（含被折叠的原始消息全文）。找不到会话或归档 → None。
+    pub async fn compaction_archive(&self, id: &str, archive_id: &str) -> Option<CompactionArchive> {
+        let hit = {
+            let mut cache = self.cache.lock().await;
+            cache
+                .get(id)
+                .and_then(|s| s.compactions.iter().find(|c| c.id == archive_id).cloned())
+        };
+        match hit {
+            Some(a) => Some(a),
+            None => self
+                .load(id)
+                .await
+                .and_then(|s| s.compactions.into_iter().find(|c| c.id == archive_id)),
+        }
     }
 
     /// 会话级系统提示词。空串表示「跟随全局」。
@@ -2252,6 +2352,7 @@ mod tests {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         store.insert_full(s.clone()).await.expect("first insert ok");
         let back = store.load("s_import1").await.expect("reload");
@@ -2272,6 +2373,7 @@ mod tests {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         bad.meta.id = String::new();
         assert!(store.insert_full(bad).await.is_err());
@@ -2304,6 +2406,7 @@ mod tests {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         store.insert_full(s).await.expect("seed source session");
         "s_fork_src".into()
@@ -2492,6 +2595,7 @@ mod tests {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         assert!(store.insert_full(evil.clone()).await.is_err());
         evil.meta.id = "s_import_ok".into();
@@ -2692,6 +2796,7 @@ mod tests {
             team: Some(team),
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Session = serde_json::from_str(&json).expect("deserialize");
@@ -2827,6 +2932,7 @@ mod tests {
                 team: None,
                 turn_stats: Default::default(),
                 plan: None,
+                compactions: Vec::new(),
             })
             .await
             .expect("seed messages");
@@ -2950,6 +3056,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // ---------- 压缩归档（回看压缩前原始对话） ----------
+
+    /// 一次压缩：被折叠的原始消息完整进归档（parts/displays/turn/created_at 原样），
+    /// 摘要检查点的 created_at 与归档一致；meta 列表不带正文；重开 store 仍读得到。
+    #[tokio::test]
+    async fn compact_store_archives_folded_messages_verbatim() {
+        let (store, id, root) = store_with_tool_group().await;
+        let before = store.messages(&id).await;
+        assert_eq!(before.len(), 4);
+        let folded = store.compact_store(&id, 3, "摘要").await.unwrap();
+        assert_eq!(folded, 3);
+        let meta = store.compaction_meta(&id).await;
+        assert_eq!(meta.len(), 1);
+        assert!(meta[0].messages.is_empty(), "meta 列表不携带归档正文");
+        assert_eq!(meta[0].folded, 3);
+        assert_eq!(meta[0].messages.len(), 0);
+        assert!(meta[0].id.starts_with("cmp_"));
+        assert!(!meta[0].manual, "旧入口按摘要正文判定非手动");
+        let msgs = store.messages(&id).await;
+        assert_eq!(meta[0].created_at, msgs[0].created_at, "检查点与归档共用 created_at");
+        let a = store.compaction_archive(&id, &meta[0].id).await.expect("archive exists");
+        assert_eq!(a.messages.len(), 3);
+        for i in 0..3 {
+            assert_eq!(
+                serde_json::to_value(&a.messages[i]).unwrap(),
+                serde_json::to_value(&before[i]).unwrap(),
+                "archived message {i} must be byte-identical to the original"
+            );
+        }
+        assert!(store.compaction_archive(&id, "cmp_missing").await.is_none());
+        // 落盘：换一个 store 实例（冷缓存）走磁盘读。
+        let store2 = SessionStore::with_root(root.clone());
+        let meta2 = store2.compaction_meta(&id).await;
+        assert_eq!(meta2.len(), 1);
+        let a2 = store2.compaction_archive(&id, &meta2[0].id).await.expect("archive from disk");
+        assert_eq!(a2.messages.len(), 3);
+        assert_eq!(a2.messages[1].role, "assistant");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 旧 compact_store 入口：摘要正文里带 "summarised by hand" 时归档标记为手动。
+    #[tokio::test]
+    async fn compact_store_marks_manual_from_summary_body() {
+        let (store, id, root) = store_with_tool_group().await;
+        let folded = store
+            .compact_store(&id, 1, "summary (summarised by hand) 摘要")
+            .await
+            .unwrap();
+        assert_eq!(folded, 1);
+        let meta = store.compaction_meta(&id).await;
+        assert_eq!(meta.len(), 1);
+        assert!(meta[0].manual);
+        assert_eq!(store.compaction_archive(&id, &meta[0].id).await.unwrap().messages.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 多次压缩（手动 + 自动）：各自一份归档、按顺序追加、互不覆盖；
+    /// 第二次折叠的正是第一次的摘要检查点。
+    #[tokio::test]
+    async fn compactions_append_in_order_and_keep_each_archive() {
+        let (store, id, root) = store_with_tool_group().await;
+        // 第一次：手动 /compact，折前 3 条。
+        let f1 = store.compact_store_neutral(&id, 3, "摘要一 manual body", true).await.unwrap();
+        assert_eq!(f1, 3);
+        // 追加一条新消息 → messages = [摘要一, next, 再来一轮]。
+        store.append_message(&id, user_text("再来一轮")).await.unwrap();
+        // 第二次：自动压缩，折前 1 条（= 上一次的摘要检查点）。
+        let f2 = store.compact_store_neutral(&id, 1, "摘要二 auto body", false).await.unwrap();
+        assert_eq!(f2, 1);
+        let meta = store.compaction_meta(&id).await;
+        assert_eq!(meta.len(), 2, "两次压缩两份归档");
+        assert!(meta[0].created_at < meta[1].created_at, "按发生顺序");
+        assert!(meta[0].manual && !meta[1].manual, "manual 标记区分手动/自动");
+        assert_ne!(meta[0].id, meta[1].id);
+        let a1 = store.compaction_archive(&id, &meta[0].id).await.unwrap();
+        let a2 = store.compaction_archive(&id, &meta[1].id).await.unwrap();
+        assert_eq!(a1.messages.len(), 3);
+        assert_eq!(a2.messages.len(), 1);
+        assert!(
+            message_text(&a2.messages[0].parts).unwrap_or_default().contains("摘要一"),
+            "第二次折叠的是第一次的摘要检查点，不是原始消息"
+        );
+        // 当前时间线只剩第二条摘要 + 两条消息。
+        let cur = store.messages(&id).await;
+        assert!(message_text(&cur[0].parts).unwrap_or_default().contains("摘要二"));
+        // 冷缓存重开后两份归档都在。
+        let store2 = SessionStore::with_root(root.clone());
+        let meta2 = store2.compaction_meta(&id).await;
+        assert_eq!(meta2.len(), 2);
+        assert_eq!(store2.compaction_archive(&id, &meta2[0].id).await.unwrap().messages.len(), 3);
+        assert_eq!(store2.compaction_archive(&id, &meta2[1].id).await.unwrap().messages.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 老会话没有 compactions 字段也能反序列化（归档列表为空，不报错）。
+    #[test]
+    fn legacy_session_without_compactions_loads_empty() {
+        // v0.5.39 之前的会话文件：没有 compactions 字段，消息也没有 displays。
+        let old = r#"{ "id": "s_old", "title": "旧会话", "workspace": "", "created_at": 1,
+            "updated_at": 2, "messages": [
+            {"role":"user","parts":{"User":[{"Text":"hi"}]}} ] }"#;
+        let s: Session = serde_json::from_str(old).expect("legacy session still parses");
+        assert!(s.compactions.is_empty());
+        assert_eq!(s.messages.len(), 1);
+    }
+
     // ---------- parse_summary_head ----------
 
     /// 元数据字符串值里出现 "messages" 字面量（值恰好等于它、或以它结尾），
@@ -2984,6 +3196,7 @@ mod tests {
             team: None,
             turn_stats: Default::default(),
             plan: None,
+            compactions: Vec::new(),
         }
     }
 

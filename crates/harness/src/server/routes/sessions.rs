@@ -335,7 +335,12 @@ pub(crate) async fn session_messages(
     // WebView 的 JSON 解析直接 OOM；`?ui=1` 专供界面使用，其他客户端仍走原格式。
     if ui {
         let messages = stored.into_iter().map(compact_message_for_ui).collect::<Vec<_>>();
-        return Json(json!({"messages": messages, "turnStats": turn_stats})).into_response();
+        // 压缩归档只下发元数据（id/created_at/folded/manual/summary），正文按需走
+        // GET /api/sessions/{id}/compactions/{cid} 懒取——避免每次打开会话把全部
+        // 归档正文塞进主 messages 响应（OOM 老问题）。
+        let compactions = state.store.compaction_meta(&id).await;
+        return Json(json!({"messages": messages, "turnStats": turn_stats,
+            "compactions": compactions})).into_response();
     }
     // `neutral` 必须由已经裁过的 `stored` 来算：让 store 自己再读一遍全文
     // 会把刚省下的几十 MB 又发一次。
@@ -350,6 +355,26 @@ pub(crate) async fn session_messages(
         })
         .collect::<Vec<_>>();
     Json(json!({"messages": stored, "neutral": msgs, "turnStats": turn_stats})).into_response()
+}
+
+/// 读取某次上下文压缩的归档原文：`GET /api/sessions/{id}/compactions/{cid}`。
+/// 返回被折叠的原始消息（走 compact_message_for_ui 瘦身，保留 displays 供 UI 原样
+/// 重放思考 / 工具卡 / 附件）。归档不存在 → 404。
+pub(crate) async fn session_compaction(
+    State(state): State<SharedState>,
+    Path((id, cid)): Path<(String, String)>,
+) -> Response {
+    match state.store.compaction_archive(&id, &cid).await {
+        Some(mut a) => {
+            a.messages = a.messages.into_iter().map(compact_message_for_ui).collect();
+            Json(json!({"archive": a})).into_response()
+        }
+        None => (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("compaction archive {cid} not found in session {id}")})),
+        )
+            .into_response(),
+    }
 }
 
 /// UI 专用消息瘦身：去掉 UI 忽略的 Image 部件（与 displays.data 重复），以及在

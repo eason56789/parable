@@ -495,6 +495,19 @@ pub(crate) async fn session_messages(
 `neutral` = the same set parsed back into `provider::Msg` (messages that fail to parse are
 silently dropped from `neutral` but still present in `messages`).
 
+**Query params:**
+
+- `limit=<n>` — only the most recent `n` stored messages (mobile first paint).
+- `ui=1` (desktop UI replay) — response is `{"messages": [...], "turnStats": {...}, "compactions": [...]}`:
+  `messages` are passed through `compact_message_for_ui` (drops `Image` parts duplicated in
+  `displays.data`, clears `ToolResult.content` when a display exists); `neutral` is omitted;
+  **`compactions`** is the list of this session's context-compaction **archive metadata**
+  (`CompactionArchive` with `messages: []` — id, created_at, folded, manual, summary).
+  Archive bodies are fetched lazily via `GET /api/sessions/{id}/compactions/{cid}` so opening
+  a session never ships every archive's full message bodies. Old sessions without archives
+  return `"compactions": []`. The archive's `created_at` equals the `created_at` of the
+  `[context compacted…]` checkpoint message it belongs to (the UI matches on this).
+
 `StoredMessage` (serde default names, snake_case):
 
 ```rust
@@ -552,6 +565,42 @@ DisplayKind::Image{..}             => json!({"kind":"image","media_type":s,"data
 {"User":  [ {"Text": "..."} ]}
 {"Assistant": [ {"Text": "..."}, {"Thinking": {...}}, {"ToolUse": {...}} ]}
 ```
+
+---
+
+### 3.3b `GET /api/sessions/{id}/compactions/{cid}` — context-compaction archive
+
+Returns one archived snapshot of the original messages folded by a context compaction
+(manual `/compact` or automatic). The archive is pushed to `Session.compactions`
+(`#[serde(default)] compactions: Vec<CompactionArchive>`, so old session files load with an
+empty list) **before** `compact_store_neutral` drains the messages. Multiple compactions
+append multiple archives in chronological order; each checkpoint's `created_at` equals its
+archive's `created_at`.
+
+```rust
+pub struct CompactionArchive {
+    pub id: String,            // "cmp_<12 hex>"
+    pub created_at: u64,       // == checkpoint message created_at (bumped on collision)
+    pub folded: usize,         // = messages.len()
+    pub manual: bool,          // true for /compact, false for auto compaction
+    pub summary: String,       // preview (first 280 chars of the summary body)
+    pub messages: Vec<StoredMessage>, // original folded messages, verbatim
+}
+```
+
+**Response `200`:**
+
+```json
+{ "archive": { "id": "cmp_1a2b3c4d5e6f", "created_at": 1767229205000, "folded": 12,
+               "manual": false, "summary": "…",
+               "messages": [ /* StoredMessage[] through compact_message_for_ui */ ] } }
+```
+
+`archive.messages` preserve `parts` / `displays` / `turn` / `created_at` / `hidden` so the UI
+can replay the original conversation read-only (user bubbles, thinking, tool cards, text,
+attachments, timestamps). Missing session or archive → `404 {"error": "compaction archive … not found…"}`.
+Historical sessions compacted before v0.5.39 have no archives (their folded messages were
+already dropped) → `"compactions": []` on the messages endpoint, no archive entries.
 
 ---
 
@@ -1741,19 +1790,25 @@ pub struct Usage {
 ```
 A third variant (from `compact_history`) is `json!({"note": "compacted"})` — only a `note` key.
 
-**`compaction`** — `agent.rs:1010` (manual) / `agent.rs:1821` (auto)
+**`compaction`** — manual `/compact` and automatic compaction in `agent.rs`
 ```rust
-                    json!({"turnId": "", "compacted": folded, "remaining": KEEP + 1, "manual": true}),
-```
-```rust
-                            json!({"turnId": turn_id, "compacted": n,
-                                   "remaining": history.len()}),
+// manual (/compact)
+json!({"turnId": "", "compacted": folded, "remaining": KEEP + 1, "manual": true,
+       "archiveId": archive_id}),
+// auto
+json!({"turnId": turn_id, "compacted": n, "remaining": history.len(),
+       "archiveId": archive_id}),
 ```
 ```json
 { "type":"compaction", "sessionId":"s_...", "seq":50, "ts":1767229205000,
-  "turnId":"t_...", "compacted":12, "remaining":7 }
+  "turnId":"t_...", "compacted":12, "remaining":7, "manual":false,
+  "archiveId":"cmp_1a2b3c4d5e6f" }
 ```
 (the manual variant adds `"manual": true` and has `"turnId": ""`)
+`archiveId` identifies the `CompactionArchive` holding the folded original messages
+(read it back via `GET /api/sessions/{id}/compactions/{archiveId}`); the live UI uses it
+to insert a compaction separator with a “view original conversation” entry. The manual
+`/compact` HTTP reply also carries `archiveId`.
 
 **`model.auto`** — `agent.rs:1886`, `1950`
 ```rust
