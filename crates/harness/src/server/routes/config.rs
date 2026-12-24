@@ -222,6 +222,15 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                 "cd" => cfg.cd = val.as_u64().unwrap_or(650) as u32,
                 "blur" => cfg.blur = val.as_u64().unwrap_or(8) as u32,
                 "sf" => cfg.sf = val.as_f64().unwrap_or(1.5) as f32,
+                "trStagger" | "tr_stagger" => {
+                    cfg.tr_stagger = val.as_u64().unwrap_or(45).min(140) as u32
+                }
+                "trDur" | "tr_dur" => {
+                    cfg.tr_dur = val.as_u64().unwrap_or(880).clamp(300, 1600) as u32
+                }
+                "trDist" | "tr_dist" => {
+                    cfg.tr_dist = val.as_u64().unwrap_or(26).clamp(8, 64) as u32
+                }
                 "anim" => cfg.anim = val.as_f64().unwrap_or(1.0) as f32,
                 "stream" => cfg.stream = val.as_bool().unwrap_or(true),
                 "think" => cfg.think = val.as_bool().unwrap_or(true),
@@ -915,5 +924,18 @@ mod tests {
         mask_voice_entry(&mut empty);
         assert_eq!(empty["key"], json!(""));
         assert_eq!(empty["hasKey"], json!(false));
+    }
+
+    #[test]
+    fn merge_text_rise_animation_three_fields_with_clamps() {
+        let mut c = Config::default();
+        assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (45, 880, 26));
+        merge_config(&mut c, &json!({"trStagger": 90, "trDur": 1200, "trDist": 48}));
+        assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (90, 1200, 48));
+        // snake_case 同样识别，越界值收口到滑块合法区间。
+        merge_config(&mut c, &json!({"tr_stagger": 999, "tr_dur": 50, "tr_dist": 999}));
+        assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (140, 300, 64));
+        merge_config(&mut c, &json!({"trStagger": 0, "trDur": 1600, "trDist": 8}));
+        assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (0, 1600, 8));
     }
 }

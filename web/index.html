@@ -35,7 +35,7 @@
 /* 4px 基准间距网格 */
 --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
 /* 字号阶梯（px）：caption / secondary / body / section / chat / page / stat / title */
---fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Parable Sans Digits","Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+--fs-caption:11px;--fs-secondary:12px;--fs-body:13px;--fs-section:14px;--fs-chat:16px;--fs-page:18px;--fs-stat:22px;--fs-title:26px;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;--serif:"Parable Sans Digits","Source Serif 4",ui-serif,Georgia,"Songti SC","Noto Serif CJK SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"PingFang SC","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",monospace;--chat:var(--serif);--fs:16px;--w:760px;--blur:8px;--sf:1.5;--tr-stagger:45ms;--tr-dur:880ms;--tr-dist:26px;--cd:calc(.65s * var(--animd));--animd:1;--anim:1;--animd-keep:1;--code-bg:#1e1e1e;--code-fg:#d4d4d4;--code-ln:#9ca3af;--uch1:#0b7fff;--uch2:#1e8a3e;--uch3:#9e77ed;--uch4:#e03131;--uch5:#e07b00;--uch6:#0aa7a7;--qe:cubic-bezier(.42,0,.58,1);--qeio:cubic-bezier(.65,0,.35,1);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}}
 :root[data-theme="dark"]{--bg:#262624;--side:#1f1e1d;--fg:#faf9f5;--fg2:#9c9a92;--line:rgba(222,220,209,.15);--input:#30302e;--bubble:#141413;--hov:rgba(222,220,209,.08);--accent-focus:#e8896b;--danger-text:#ff6b5e;--diff-add:#46bf72;--diff-del:#ff5c5c;--warn:#d8b13f;--ok:#4cc264;--done:#80BEFF;--unread:#ff6b5e;--danger-bg:#b13a30;--uch1:#4099ff;--uch2:#46bf72;--uch3:#7b5ce5;--uch4:#ff5c5c;--uch5:#ff8a30;--uch6:#42c8c8}
 *{box-sizing:border-box}
@@ -307,9 +307,13 @@ body.chat #main::after{opacity:1}
 .cb pre .cl::before{content:counter(cl);flex:none;width:2.6em;padding-right:1em;text-align:right;color:var(--code-ln);user-select:none}
 .cb pre .cl>span{white-space:pre}
 .cb pre.wrapit .cl>span{white-space:pre-wrap;word-break:break-word;flex:1;min-width:0}
-.c{display:inline-block;white-space:pre;transform-origin:50% 60%;animation:pop var(--cd) cubic-bezier(.16,.84,.3,1) both}
+.c{display:inline-block;white-space:pre;animation:charRise var(--tr-dur,880ms) cubic-bezier(.2,.86,.24,1) both;animation-delay:var(--tr-delay,0ms)}
 .w{white-space:nowrap}
-@keyframes pop{from{opacity:0;transform:scale(var(--sf));filter:blur(var(--blur))}to{opacity:1;transform:scale(1)}}
+@keyframes charRise{
+  0%{opacity:0;transform:translate3d(0,var(--tr-dist,26px),0)}
+  58%{opacity:1}
+  100%{opacity:1;transform:translate3d(0,0,0)}
+}
 .th{margin:6px 0;font:13px/1.5 var(--sans);color:var(--fg2)}
 .thh{display:flex;align-items:center;gap:6px;min-height:22px;background:none;border:0;cursor:pointer;padding:2px 0;color:inherit}
 .thh svg,.thh .tico svg{width:14px;height:14px;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}
@@ -4374,8 +4378,13 @@ const L = {
     lineHeighth:'正文行距倍数：1.3 紧凑、1.5 适中、1.8 疏松',
     codeSizeh:'代码块、diff、终端输出的字号',
     densityh:'消息之间的留白，不影响字号',
-    side:'默认展开侧边栏', stream:'逐字模糊动画', speed:'出字间隔', cd:'单字动画时长',
-    blur:'模糊强度', sf:'初始放大倍数', anim_visual:'视觉效果', anim_bgfx:'背景效果', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', blurOff:'关闭模糊动画', blurOffH:'一键关闭所有模糊效果：流式逐字模糊、消息与弹层入场模糊、数字翻转模糊、卡片与窗口毛玻璃以及背景图模糊；位移、淡入等其它动画不受影响。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
+    side:'默认展开侧边栏', stream:'逐字浮起动画', anim_text:'文字动画',
+    trStagger:'字间延迟', trDur:'单字时长', trDist:'上移距离',
+    trStaggerH:'相邻两个字符开始入场的间隔；小于单字时长时前后字会自然重叠。',
+    trDurH:'单个字符从下方浮起到完全不透明的时长。',
+    trDistH:'每个字符入场时向上平移的距离。',
+    speed:'出字间隔', cd:'单字动画时长',
+    blur:'模糊强度', sf:'初始放大倍数', anim_visual:'视觉效果', anim_bgfx:'背景效果', animRate:'全局动画速率', animOff:'关闭所有动画', animOffH:'一键停用全部过渡、逐字打字与粒子动效。命令行走光与工具/思考的展开动画会保留，速率调节随之失效。', blurOff:'关闭模糊动画', blurOffH:'一键关闭所有模糊效果：消息与弹层入场模糊、数字翻转模糊、卡片与窗口毛玻璃以及背景图模糊；逐字浮起、位移、淡入等其它动画不受影响。', animRateH:'1× 为标准速度；大于 1 更快，小于 1 更慢。全局生效，不只是文字。', pv:'动画预览', play:'播放', reset:'恢复默认设置',
     toast:'操作失败，请重试',
     export:'导出对话', exported:'已导出为 Markdown', export_none:'当前还没有对话',
     cm_pin:'置顶', cm_unpin:'取消置顶', cm_rename:'重命名', cm_cpid:'复制对话 ID', cm_delete:'删除', cm_renamed:'已重命名',
@@ -4853,9 +4862,13 @@ const L = {
     lineHeighth:'Body line height: 1.3 tight, 1.5 normal, 1.8 loose',
     codeSizeh:'Code blocks, diffs and terminal output',
     densityh:'Spacing between messages, not font size',
-    accent:'Accent color', side:'Open sidebar by default', stream:'Blur-in text animation',
+    accent:'Accent color', side:'Open sidebar by default', stream:'Character rise animation', anim_text:'Text animation',
+    trStagger:'Character interval', trDur:'Character duration', trDist:'Rise distance',
+    trStaggerH:'Delay between adjacent characters starting; when shorter than the duration they overlap naturally.',
+    trDurH:'How long one character takes to rise from below to fully opaque.',
+    trDistH:'Upward travel distance each character moves while entering.',
     speed:'Character interval', cd:'Per-character duration', blur:'Blur strength', sf:'Initial scale',
-    anim_visual:'Visual effects', anim_bgfx:'Wallpaper effects', animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', blurOff:'Disable blur animations', blurOffH:'Turns off every blur effect: streaming character blur, message/popover enter blur, rolling digit blur, card/window backdrop blur and wallpaper blur. Other motion (transforms, fades) keeps working.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
+    anim_visual:'Visual effects', anim_bgfx:'Wallpaper effects', animRate:'Global animation speed', animOff:'Disable all animations', animOffH:'Stops every transition, character-by-character typing and particle effect. The command shimmer and tool/thinking expand animations are kept; the speed setting has no effect while on.', blurOff:'Disable blur animations', blurOffH:'Turns off every blur effect: message/popover enter blur, rolling digit blur, card/window backdrop blur and wallpaper blur. Character rise, transforms and fades keep working.', animRateH:'1× is normal; above 1 is faster, below 1 slower. Applies globally, not just to text.', pv:'Animation preview', play:'Play', reset:'Reset to defaults',
     toast:'Action failed, please try again',
     export:'Export conversation', exported:'Exported as Markdown', export_none:'No conversation yet',
     cm_pin:'Pin', cm_unpin:'Unpin', cm_rename:'Rename', cm_cpid:'Copy conversation ID', cm_delete:'Delete', cm_renamed:'Renamed',
@@ -5038,7 +5051,7 @@ const DEF = {
   bgColor:'#1e1e1e',
   // 窗口毛玻璃（仅桌面壳）：总开关 + 通透度（0 最实、100 最透）。
   glass:true, glassLevel:35,
-  speed:22, cd:650, blur:8, sf:1.5, anim:1, animOff:false, blurOff:false, stream:true, think:true, toolThink:false, side:true,
+  speed:22, cd:650, blur:8, sf:1.5, trStagger:45, trDur:880, trDist:26, anim:1, animOff:false, blurOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
   searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
@@ -5285,6 +5298,14 @@ function apply(pushToServer) {
   st.setProperty('--w', S.w + 'px');
   st.setProperty('--blur', S.blurOff ? '0px' : S.blur + 'px');
   st.setProperty('--sf', S.sf);
+  // 逐字浮起动画：字间延迟 / 单字时长 / 上移距离。关闭动画或全局速率同样作用于这里。
+  const trRate = S.anim || 1;
+  const trStagger = Math.max(0, Math.round((S.trStagger ?? 45) / trRate));
+  const trDur = Math.max(1, Math.round((S.trDur ?? 880) / trRate));
+  const trDist = Math.max(0, +(S.trDist ?? 26));
+  st.setProperty('--tr-stagger', trStagger + 'ms');
+  st.setProperty('--tr-dur', S.animOff ? '0ms' : trDur + 'ms');
+  st.setProperty('--tr-dist', trDist + 'px');
   // --cd 是逐字打字每字的间隔；关闭动画时归 0（JS 侧也会跳过逐字包装，
   // 这里同步是为了任何遗漏的 .c 节点也瞬间完成）。
   st.setProperty('--cd', S.animOff ? '0ms' : Math.max(1, Math.round(S.cd / S.anim)) + 'ms');
@@ -5362,7 +5383,7 @@ function settingsPatch() {
   return {
         lang: S.lang, name: S.name, theme: S.theme, font: S.font, size: S.size,
         width: S.w, accent: S.accent, speed: S.speed, cd: S.cd, blur: S.blur,
-        sf: S.sf, anim: S.anim, animOff: S.animOff, blurOff: S.blurOff, stream: S.stream, think: S.think, side: S.side,
+        sf: S.sf, trStagger: S.trStagger, trDur: S.trDur, trDist: S.trDist, anim: S.anim, animOff: S.animOff, blurOff: S.blurOff, stream: S.stream, think: S.think, side: S.side,
         uiSize: S.uiSize, lineHeight: S.lineHeight, codeSize: S.codeSize, density: S.density,
         bgColor: S.bgColor,
         prefs: S.prefs, systemPrompt: S.systemPrompt, systemPromptRaw: S.systemPromptRaw, injections: S.injections, builtinTemplate: S.builtinTemplate, userNickname: S.userNickname, assistantName: S.assistantName, locale: S.locale, independentPrompt: S.independentPrompt, model: S.model, permissionMode: S.perm, thinkingLevel: S.lvl, searchKey: S.searchKey, anysearchKey: S.anysearchKey, searchPref: S.spref, searchProviders: S.searchProviders, followupMode: S.followupMode,
@@ -7380,6 +7401,11 @@ function iwrite(st, text, sig) {
     return a;
   };
   const inCode = () => !!(st.inl && st.inl.tagName === 'CODE');
+  // 逐字浮起：字间延迟由每个字自己的 animation-delay 控制（非阻塞）。
+  // 流式增量里同一批到的字符按顺序错峰；批量渲染共用 st.ink 计数器。
+  let chunkIdx = 0;
+  const trStep = Math.max(0, Math.round((S.trStagger ?? 45) / (S.anim || 1)));
+  const trDelay = n => Math.min(Math.max(0, n) * trStep, 900);
   const appendNode = node => {
     if (st.inl) { st.cur = st.ih; st.inl = null; }
     st.ih.append(node);
@@ -7400,7 +7426,8 @@ function iwrite(st, text, sig) {
     e.textContent = ch;
     // 共享 ink 计数器：整块（列表/提交）一次性渲染时逐字错峰，
     // 否则同帧创建的字符动画全部同步起跑，糊成一片。
-    if (st.ink) { e.style.animationDelay = Math.min(st.ink.n * 7, 420) + 'ms'; st.ink.n++; }
+    const d = st.ink ? trDelay(st.ink.n++) : trDelay(chunkIdx++);
+    if (d > 0) e.style.animationDelay = d + 'ms';
     return e;
   };
   for (let i = 0; i < s.length && !(sig && sig.stop); i++) {
@@ -17803,12 +17830,12 @@ const SC = {
     // 下面的速率是细调，两者语义不同、互不替代。
     { k:'animOff', t:'tg', l:'animOff', h:'animOffH' },
     { k:'blurOff', t:'tg', l:'blurOff', h:'blurOffH' },
+    { t:'hd', l:'anim_text' },
     { k:'stream', t:'tg', l:'stream' },
     { k:'anim', t:'rg', l:'animRate', h:'animRateH', min:0.25, max:4, step:0.05, u:'×' },
-    { k:'speed', t:'rg', l:'speed', min:6, max:120, step:2, u:'ms' },
-    { k:'cd', t:'rg', l:'cd', min:200, max:1600, step:50, u:'ms' },
-    { k:'blur', t:'rg', l:'blur', min:0, max:20, step:1, u:'px' },
-    { k:'sf', t:'rg', l:'sf', min:1, max:3, step:0.1, u:'×' },
+    { k:'trStagger', t:'rg', l:'trStagger', h:'trStaggerH', min:0, max:140, step:5, u:'ms' },
+    { k:'trDur', t:'rg', l:'trDur', h:'trDurH', min:300, max:1600, step:20, u:'ms' },
+    { k:'trDist', t:'rg', l:'trDist', h:'trDistH', min:8, max:64, step:1, u:'px' },
     { t:'pv' },
     // ── 视觉效果：窗口毛玻璃与背景图的透明度/模糊/亮度/缩放/裁剪，全部集中在动画页 ──
     { t:'hd', l:'anim_visual' },
@@ -17893,7 +17920,7 @@ const TAB_KW = {
   p:'权限 文件 工具 命令 规则 允许 禁止 permission mode 接管 电脑 desktop takeover 鼠标 键盘',
   ws:'工作区 目录 文件夹 项目 切换 添加 workspace directory folder project switch add',
   phone:'手机 配对 二维码 远程 连接 扫码 phone pairing qr remote connect',
-  n:'动画 流式 速度 模糊 animation stream blur',
+  n:'动画 流式 逐字 浮起 上移 位移 延迟 速度 模糊 animation stream blur stagger rise translate',
   bg:'背景 底图 壁纸 图片 模糊 亮度 透明度 缩放 wallpaper background image blur brightness opacity',
   net:'网络 代理 proxy http https 证书',
   d:'数据 保留 清理 删除 data retention cleanup',
@@ -19174,14 +19201,15 @@ function panel() {
         ct.className = '';
         ct.innerHTML = '<button class="btn">' + t('play') + '</button><div id="pv" style="margin-top:12px"></div>';
         ct.firstChild.onclick = () => {
-          if (pvs) pvs.stop = true;
-          pvs = { stop: false };
-          $('#pv').innerHTML = '';
-          inline($('#pv'),
+          const pv = $('#pv');
+          pv.innerHTML = '';
+          // 整段一次性建好、由每个字符自己的 animation-delay 错峰浮起：
+          // 与消息里的逐字入场共用同一套变量，预览不是另一套假动画。
+          renderBlock(pv,
             S.lang === 'zh'
-              ? '逐字符模糊放大，像墨水在纸上化开。**Each character** settles into focus.'
-              : 'Each character blurs in and **settles into focus**, like ink spreading on paper.',
-            pvs, false);
+              ? '每个字轻轻浮起，前后交叠不阻塞。**Each character** rises into place.'
+              : 'Each character rises and **settles into place**, overlapping without blocking.',
+            { n: 0 }, false);
         };
       } else if (c.t === 'mcp') {
         ct.className = '';
@@ -27262,7 +27290,7 @@ async function boot() {
       lang: c.lang ?? S.lang, name: c.name ?? S.name, theme: c.theme ?? S.theme,
       font: c.font ?? S.font, size: c.size ?? S.size, w: c.width ?? S.w,
       accent: c.accent ?? S.accent, speed: c.speed ?? S.speed, cd: c.cd ?? S.cd,
-      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, anim: c.anim ?? S.anim, animOff: c.anim_off ?? S.animOff, blurOff: c.blur_off ?? S.blurOff,
+      blur: c.blur ?? S.blur, sf: c.sf ?? S.sf, trStagger: c.tr_stagger ?? S.trStagger, trDur: c.tr_dur ?? S.trDur, trDist: c.tr_dist ?? S.trDist, anim: c.anim ?? S.anim, animOff: c.anim_off ?? S.animOff, blurOff: c.blur_off ?? S.blurOff,
       stream: c.stream ?? S.stream,
       think: c.think ?? S.think,
       side: c.side ?? S.side,
