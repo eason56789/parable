@@ -310,7 +310,8 @@ body.chat #main::after{opacity:1}
 @keyframes pop{from{opacity:0;transform:scale(var(--sf));filter:blur(var(--blur))}to{opacity:1;transform:scale(1)}}
 .th{margin:0 0 6px;font:14px var(--sans);color:var(--fg2)}
 .thh{display:flex;align-items:center;gap:4px;background:none;border:0;cursor:pointer;padding:4px 0;color:inherit}
-.thh svg{width:14px;height:14px;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}.th.open .thh svg{transform:rotate(180deg)}
+.thh svg{width:14px;height:14px;transition:transform calc(.45s * var(--animd)) cubic-bezier(.32,.72,0,1)}.th.open .thh .thchev svg{transform:rotate(180deg)}
+.th .tico{display:inline-flex;flex:none;width:15px;height:15px;align-items:center;justify-content:center}.th .tico svg{width:100%;height:100%}
 /* 走光（shimmer）—— 对齐 ZCode 的 TextShimmer。
  *
  * ZCode 的实现（packages/ui/src/components/ai-elements/shimmer.tsx，源自
@@ -3878,6 +3879,11 @@ const IC = {
   bili:'<rect x="2.6" y="6.2" width="14.8" height="10.2" rx="2.6"/><path d="M6.6 2.9L9 5.6M13.4 2.9L11 5.6"/><path d="M7.6 10v2.4M12.4 10v2.4"/>'
 };
 const ic = n => '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (IC[n] || IC.file) + '</svg>';
+/* DeepSeek Harness 风格「原子/轨道」图标：两条斜交椭圆 + 中心点。
+ * 单独赋值（不进 IC 对象字面量），避免多智能体合并冲突。 */
+IC.atom = '<ellipse cx="10" cy="10" rx="7" ry="3" transform="rotate(45 10 10)"/><ellipse cx="10" cy="10" rx="7" ry="3" transform="rotate(-45 10 10)"/><circle cx="10" cy="10" r="1.3" fill="currentColor" stroke="none"/>';
+/** 思考行标题头：原子图标 + 标题 + 仅 chevron 参与旋转的折叠箭头。 */
+const thinkHeadHTML = title => '<button class="thh"><span class="tico">' + ic('atom') + '</span>' + title + '<span class="thchev">' + ic('chev') + '</span></button>';
 
 /** 当前运行的版本号：由后端 /api/status 动态提供，随安装包自动更新。 */
 let APP_VER = '';
@@ -11059,8 +11065,8 @@ function renderReasoning(text) {
   if (!curThinkEl) {
     curThinkEl = document.createElement('div');
     curThinkEl.className = 'th open';
-    curThinkEl.innerHTML = '<button class="thh"><span class="shim">' + t('thinking') + '</span>' +
-      ic('chev') + '</button><div class="thb"><div class="thbody"></div></div>';
+    curThinkEl.innerHTML = thinkHeadHTML('<span class="shim">' + t('thinking') + '</span>') +
+      '<div class="thb"><div class="thbody"></div></div>';
     shimSync(curThinkEl.querySelector('.shim'));
     const thinkEl = curThinkEl;
     bindThink(thinkEl);
@@ -15294,10 +15300,10 @@ async function openSession(id, focusMsg) {
           if (S.toolThink === false && aHasTool) continue;
           const th = document.createElement('div');
           th.className = 'th';
-          th.innerHTML = '<button class="thh"><span></span>' + ic('chev') +
-            '</button><div class="thb"><div class="thbody"></div></div>';
+          th.innerHTML = thinkHeadHTML('<span class="tht"></span>') +
+            '<div class="thb"><div class="thbody"></div></div>';
           bindThink(th);
-          th.querySelector('.thh span').textContent = thinkLabel(p.ms);
+          th.querySelector('.thh .tht').textContent = thinkLabel(p.ms);
           th.querySelector('.thbody').textContent = p.text || '';
           fitThink(th);
           ensureA().append(th);
@@ -26061,10 +26067,10 @@ function spAgentTranscript(host, msgs) {
       if (p.k === 'think') {
         const th = document.createElement('div');
         th.className = 'th';
-        th.innerHTML = '<button class="thh"><span></span>' + ic('chev') +
-          '</button><div class="thb"><div class="thbody"></div></div>';
+        th.innerHTML = thinkHeadHTML('<span class="tht"></span>') +
+          '<div class="thb"><div class="thbody"></div></div>';
         bindThink(th);
-        th.querySelector('.thh span').textContent = thinkLabel(p.ms);
+        th.querySelector('.thh .tht').textContent = thinkLabel(p.ms);
         th.querySelector('.thbody').textContent = p.text || '';
         fitThink(th);
         ensureA().append(th);
