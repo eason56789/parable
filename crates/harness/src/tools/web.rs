@@ -527,13 +527,28 @@ fn decode_entities(s: &str) -> String {
 const SEARCH_PER_PLATFORM_SECS: u64 = 12;
 const SEARCH_ENGINE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
+#[derive(Debug, Clone)]
+struct EngineSearchResult {
+    text: String,
+    items: Vec<SearchItem>,
+}
+
+struct AnySearchOutcome {
+    count: usize,
+    text: String,
+    items: Vec<SearchItem>,
+    err: Option<String>,
+}
+
 /// 单个搜索源的一次抓取：固定公共搜索 URL，手动 6 跳重定向，每跳独立
 /// 「解析→校验→钉住 IP」。`direct=true` 时不走全局代理（单引擎容错回退）。
+/// 除了给模型的纯文本，还会把 HTML 结果页解析成结构化条目，供界面统一渲染。
 async fn search_engine_once(
+    label: &str,
     url: &str,
     per_engine: usize,
     direct: bool,
-) -> Result<String, String> {
+) -> Result<EngineSearchResult, String> {
     let mut current = url.to_string();
     let mut resp = None;
     for _ in 0..6 {
@@ -577,11 +592,8 @@ async fn search_engine_once(
     let (body, _) = read_body_capped(resp, MAX_BODY_BYTES)
         .await
         .map_err(|e| format!("读取失败: {e}"))?;
-    let text = if ctype.contains("html") || body.trim_start().starts_with('<') {
-        html_to_text(&body)
-    } else {
-        body
-    };
+    let is_html = ctype.contains("html") || body.trim_start().starts_with('<');
+    let text = if is_html { html_to_text(&body) } else { body.clone() };
     if is_blocked(&text) {
         return Err("该平台返回了反爬验证页，未取得结果".to_string());
     }
@@ -589,28 +601,38 @@ async fn search_engine_once(
     if clipped.trim().is_empty() {
         return Err("无结果".to_string());
     }
-    Ok(clipped)
+    let items = if is_html { parse_engine_items(label, &body) } else { Vec::new() };
+    Ok(EngineSearchResult { text: clipped, items })
 }
 
 /// 单个搜索源带容错：先按配置（可能走代理）尝试，失败且当前配置了代理时
 /// 立刻直连重试一次。只影响这一个引擎，不影响其它引擎的并发结果。
-async fn search_engine_attempt(url: &str, per_engine: usize) -> Result<String, String> {
-    let run = |direct: bool, url: String| async move {
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(SEARCH_PER_PLATFORM_SECS),
-            search_engine_once(&url, per_engine, direct),
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(_) => Err(format!("超时（>{SEARCH_PER_PLATFORM_SECS}s）")),
+async fn search_engine_attempt(
+    label: &str,
+    url: &str,
+    per_engine: usize,
+) -> Result<EngineSearchResult, String> {
+    let url = url.to_string();
+    let label = label.to_string();
+    let run = |direct: bool, url: String| {
+        let label = label.clone();
+        async move {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(SEARCH_PER_PLATFORM_SECS),
+                search_engine_once(&label, &url, per_engine, direct),
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(_) => Err(format!("超时（>{SEARCH_PER_PLATFORM_SECS}s）")),
+            }
         }
     };
-    let first = run(false, url.to_string()).await;
+    let first = run(false, url.clone()).await;
     if first.is_ok() || !crate::config::has_proxy() {
         return first;
     }
-    match run(true, url.to_string()).await {
+    match run(true, url).await {
         Ok(v) => Ok(v),
         Err(e2) => Err(format!(
             "{}；直连回退失败: {e2}",
@@ -623,7 +645,7 @@ async fn search_engine_attempt(url: &str, per_engine: usize) -> Result<String, S
 async fn anysearch_with_fallback(
     key: &str,
     query: &str,
-) -> Option<(usize, String, Option<String>)> {
+) -> Option<AnySearchOutcome> {
     let once = |direct: bool, key: String, query: String| async move {
         let mut b = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(6))
@@ -637,11 +659,11 @@ async fn anysearch_with_fallback(
         };
         match tokio::time::timeout(
             std::time::Duration::from_secs(SEARCH_PER_PLATFORM_SECS),
-            anysearch_call(&ac, &key, &query, 8, "", "", "", None, false),
+            anysearch_call_with_items(&ac, &key, &query, 8, "", "", "", None, false),
         )
         .await
         {
-            Ok(Ok((n, text))) => Ok((n, text)),
+            Ok(Ok((n, text, items))) => Ok((n, text, items)),
             Ok(Err(e)) => Err(e.to_string()),
             Err(_) => Err(format!("超时（>{SEARCH_PER_PLATFORM_SECS}s）")),
         }
@@ -661,9 +683,28 @@ async fn anysearch_with_fallback(
         }
     };
     match final_res {
-        Ok((n, text)) => Some((n, text, None)),
-        Err(e) => Some((0, String::new(), Some(e))),
+        Ok((n, text, items)) => Some(AnySearchOutcome { count: n, text, items, err: None }),
+        Err(e) => Some(AnySearchOutcome { count: 0, text: String::new(), items: Vec::new(), err: Some(e) }),
     }
+}
+
+/// AnySearch 调用一次同时产出渲染文本与结构化条目（供多平台统一卡片使用）。
+async fn anysearch_call_with_items(
+    client: &reqwest::Client,
+    key: &str,
+    query: &str,
+    max_results: u32,
+    tag: &str,
+    zone: &str,
+    language: &str,
+    params: Option<&Value>,
+    need_content: bool,
+) -> Result<(usize, String, Vec<SearchItem>), HarnessError> {
+    let v = anysearch_call_raw(client, key, query, max_results, tag, zone, language, params).await?;
+    let items = parse_anysearch_items(&v, need_content)?;
+    let n = items.len();
+    let text = parse_anysearch(&v, need_content)?.1;
+    Ok((n, text, items))
 }
 
 /// 搜索档位：`quick` = 轻量单次搜索（少量结果，够简单事实题直接作答）；
@@ -777,6 +818,9 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
         if deep { "" } else { "（quick 快速档）" }
     );
     let mut ok_count = 0usize;
+    // 界面统一成结构化搜索卡片：每个平台最多取若干条，跨平台按 URL/标题去重。
+    let per_engine_display = if deep { 5 } else { 3 };
+    let mut display_items: Vec<SearchItem> = Vec::new();
 
     // AnySearch 与各引擎**并发**抓取，每个源独立超时；AnySearch 走带容错的
     // helper（代理失败自动直连回退）。
@@ -791,7 +835,7 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
 
     let engine_futs = engines.into_iter().map(|(label, url)| {
         async move {
-            let res = search_engine_attempt(&url, per_engine).await;
+            let res = search_engine_attempt(label, &url, per_engine).await;
             (label, url, res)
         }
     });
@@ -799,13 +843,14 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
     let (anysearch_res, engine_res) =
         tokio::join!(anysearch_fut, futures::future::join_all(engine_futs));
 
-    if let Some((n, text, err)) = anysearch_res {
+    if let Some(res) = anysearch_res {
         out.push_str("\n【AnySearch】\n");
-        match err {
-            None if n > 0 => {
+        match res.err {
+            None if res.count > 0 => {
                 ok_count += 1;
-                out.push_str(&text);
+                out.push_str(&res.text);
                 out.push('\n');
+                append_display_items(&mut display_items, res.items, "AnySearch", per_engine_display);
             }
             None => out.push_str("(无结果)\n"),
             Some(e) => out.push_str(&format!("(请求失败: {e})\n")),
@@ -815,10 +860,11 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
     for (label, url, res) in engine_res {
         out.push_str(&format!("\n【{label}】\nURL: {url}\n"));
         match res {
-            Ok(text) => {
+            Ok(fetched) => {
                 ok_count += 1;
-                out.push_str(&text);
+                out.push_str(&fetched.text);
                 out.push('\n');
+                append_display_items(&mut display_items, fetched.items, label, per_engine_display);
             }
             Err(e) => out.push_str(&format!("({e})\n")),
         }
@@ -829,13 +875,14 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
     // quick 档不兜底：轻量单搜就是要一次到齐，别偷偷扩成第二个供应商。
     if deep && ok_count == 0 && engines_on && !anysearch_on {
         let key2 = anysearch_key(ctx);
-        if let Some((n, text, err)) = anysearch_with_fallback(&key2, &query).await {
+        if let Some(res) = anysearch_with_fallback(&key2, &query).await {
             out.push_str("\n【AnySearch · 兜底】\n");
-            match err {
-                None if n > 0 => {
+            match res.err {
+                None if res.count > 0 => {
                     ok_count += 1;
-                    out.push_str(&text);
+                    out.push_str(&res.text);
                     out.push('\n');
+                    append_display_items(&mut display_items, res.items, "AnySearch", per_engine_display);
                 }
                 None => out.push_str("(无结果)\n"),
                 Some(e) => out.push_str(&format!("(请求失败: {e})\n")),
@@ -849,12 +896,338 @@ pub async fn multi_search(a: &Value, ctx: &ToolCtx) -> Result<ToolOutcome, Harne
         total_platforms
     ));
 
+    let display = if display_items.is_empty() {
+        DisplayKind::Plain(out.clone())
+    } else {
+        DisplayKind::Search {
+            query: query.clone(),
+            provider: if engines_on { "multi".into() } else { "anysearch".into() },
+            depth: depth.as_str().into(),
+            items: display_items,
+        }
+    };
     Ok(ToolOutcome {
         ok: ok_count > 0,
         title: format!("Searched “{query}” · {ok_count}/{total_platforms} platforms"),
-        display: DisplayKind::Plain(out.clone()),
+        display,
         for_model: out,
     })
+}
+
+fn append_display_items(
+    all: &mut Vec<SearchItem>,
+    items: Vec<SearchItem>,
+    source: &str,
+    limit: usize,
+) {
+    let mut added = 0usize;
+    for mut it in items {
+        if added >= limit {
+            break;
+        }
+        let url = clean_result_url(&it.url);
+        let title = it.title.trim().to_string();
+        if title.is_empty() || !is_http_url(&url) {
+            continue;
+        }
+        let bare = url.trim_end_matches('/').to_lowercase();
+        if all.iter().any(|x| x.url.trim_end_matches('/').to_lowercase() == bare) {
+            continue;
+        }
+        it.title = title;
+        it.url = url;
+        it.source = source.to_string();
+        all.push(it);
+        added += 1;
+    }
+}
+
+fn is_http_url(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("http://") || u.starts_with("https://")
+}
+
+fn clean_result_url(raw: &str) -> String {
+    let u = decode_entities(raw.trim()).trim().to_string();
+    if let Some(rest) = u.strip_prefix("//") {
+        format!("https://{rest}")
+    } else {
+        u
+    }
+}
+
+fn inline_text(fragment: &str) -> String {
+    html_to_text(fragment)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let pat = format!(
+        r#"(?is)\b{}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
+        regex::escape(name)
+    );
+    let re = regex::Regex::new(&pat).ok()?;
+    let caps = re.captures(tag)?;
+    let raw = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3))?.as_str();
+    Some(decode_entities(raw).trim().to_string())
+}
+
+fn find_first_attr_value(html: &str, name: &str) -> Option<String> {
+    let tag_re = regex::Regex::new(r#"(?is)<[a-zA-Z][^>]*>"#).ok()?;
+    for m in tag_re.find_iter(html) {
+        if let Some(v) = html_attr(m.as_str(), name) {
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn first_anchor_href_title(fragment: &str) -> Option<(String, String)> {
+    let re = regex::Regex::new(r#"(?is)<a\b([^>]*)>(.*?)</a>"#).ok()?;
+    for caps in re.captures_iter(fragment) {
+        let attrs = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let inner = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let Some(href) = html_attr(attrs, "href") else { continue; };
+        if href.trim().is_empty() {
+            continue;
+        }
+        let title = inline_text(inner);
+        if !title.is_empty() {
+            return Some((href, title));
+        }
+    }
+    None
+}
+
+fn heading_anchor(block: &str) -> Option<(String, String)> {
+    let re = regex::Regex::new(r#"(?is)<h[123]\b[^>]*>.*?</h[123]>"#).ok()?;
+    for m in re.find_iter(block) {
+        if let Some(x) = first_anchor_href_title(m.as_str()) {
+            return Some(x);
+        }
+    }
+    None
+}
+
+fn first_regex_text(html: &str, pat: &str) -> String {
+    let Ok(re) = regex::Regex::new(pat) else { return String::new(); };
+    for caps in re.captures_iter(html) {
+        let inner = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let text = inline_text(inner);
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    String::new()
+}
+
+fn percent_decode(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        if b[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(b[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn ddg_real_url(href: &str) -> String {
+    let h = clean_result_url(href);
+    if let Some(idx) = h.find("uddg=") {
+        let rest = &h[idx + 5..];
+        let val = rest.split('&').next().unwrap_or("");
+        if !val.is_empty() {
+            return percent_decode(val);
+        }
+    }
+    h
+}
+
+fn sogou_real_url(href: &str) -> String {
+    let u = clean_result_url(href);
+    if u.starts_with('/') {
+        format!("https://www.sogou.com{u}")
+    } else {
+        u
+    }
+}
+
+fn parse_engine_items(label: &str, html: &str) -> Vec<SearchItem> {
+    let l = label.to_ascii_lowercase();
+    if l.contains("bing") {
+        parse_bing_results(html)
+    } else if l.contains("baidu") || label.contains("百度") {
+        parse_baidu_results(html)
+    } else if label.contains("360") {
+        parse_so_results(html)
+    } else if l.contains("duckduckgo") {
+        parse_ddg_results(html)
+    } else if l.contains("sogou") || label.contains("搜狗") {
+        parse_sogou_results(html)
+    } else {
+        Vec::new()
+    }
+}
+
+fn parse_bing_results(html: &str) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    let Ok(start_re) = regex::Regex::new(r#"(?is)<li\b[^>]*class=["'][^"']*\bb_algo\b[^"']*["'][^>]*>"#) else {
+        return items;
+    };
+    let starts: Vec<usize> = start_re.find_iter(html).map(|m| m.start()).collect();
+    for (i, &s) in starts.iter().enumerate() {
+        let e = starts.get(i + 1).copied().unwrap_or(html.len());
+        let block = &html[s..e];
+        let Some((href, title)) = heading_anchor(block) else { continue; };
+        let url = clean_result_url(&href);
+        if !is_http_url(&url) {
+            continue;
+        }
+        let snippet = first_regex_text(block, r#"(?is)<p\b[^>]*>(.*?)</p>"#);
+        items.push(SearchItem { title, url, source: String::new(), date: String::new(), snippet });
+    }
+    items
+}
+
+fn parse_baidu_results(html: &str) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    let Ok(card_re) = regex::Regex::new(r#"(?is)<div\b[^>]*\bmu=["']([^"']+)["'][^>]*>"#) else {
+        return items;
+    };
+    let mut starts = Vec::new();
+    let mut mus = Vec::new();
+    for caps in card_re.captures_iter(html) {
+        if let (Some(m), Some(u)) = (caps.get(0), caps.get(1)) {
+            starts.push(m.start());
+            mus.push(decode_entities(u.as_str()));
+        }
+    }
+    for (i, &s) in starts.iter().enumerate() {
+        let e = starts.get(i + 1).copied().unwrap_or(html.len());
+        let block = &html[s..e];
+        let Some((_href, title)) = heading_anchor(block) else { continue; };
+        let land = find_first_attr_value(block, "data-landurl").unwrap_or_default();
+        let raw_url = if !land.is_empty() { land } else { mus.get(i).cloned().unwrap_or_default() };
+        let url = clean_result_url(&raw_url);
+        if !is_http_url(&url) {
+            continue;
+        }
+        let snippet = first_regex_text(
+            block,
+            r#"(?is)<div\b[^>]*class=["'][^"']*\bc-abstract\b[^"']*["'][^>]*>(.*?)</div>"#,
+        );
+        items.push(SearchItem { title, url, source: String::new(), date: String::new(), snippet });
+    }
+    items
+}
+
+fn parse_so_results(html: &str) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    let Ok(start_re) = regex::Regex::new(r#"(?is)<li\b[^>]*class=["'][^"']*\bres-list\b[^"']*["'][^>]*>"#) else {
+        return items;
+    };
+    let starts: Vec<usize> = start_re.find_iter(html).map(|m| m.start()).collect();
+    for (i, &s) in starts.iter().enumerate() {
+        let e = starts.get(i + 1).copied().unwrap_or(html.len());
+        let block = &html[s..e];
+        let Some((href, title)) = heading_anchor(block) else { continue; };
+        let md = find_first_attr_value(block, "data-mdurl").unwrap_or_default();
+        let raw_url = if !md.is_empty() { md } else { href };
+        let url = clean_result_url(&raw_url);
+        if !is_http_url(&url) {
+            continue;
+        }
+        let snippet = first_regex_text(
+            block,
+            r#"(?is)<span\b[^>]*class=["'][^"']*\bres-list-summary\b[^"']*["'][^>]*>(.*?)</span>"#,
+        );
+        items.push(SearchItem { title, url, source: String::new(), date: String::new(), snippet });
+    }
+    items
+}
+
+fn parse_ddg_results(html: &str) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    let Ok(re) = regex::Regex::new(
+        r#"(?is)<a\b([^>]*\bclass=["'][^"']*\bresult__a\b[^"']*["'][^>]*)>(.*?)</a>"#,
+    ) else {
+        return items;
+    };
+    for caps in re.captures_iter(html) {
+        let attrs = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let inner = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let Some(href) = html_attr(attrs, "href") else { continue; };
+        let url = ddg_real_url(&href);
+        if !is_http_url(&url) {
+            continue;
+        }
+        let title = inline_text(inner);
+        if title.is_empty() {
+            continue;
+        }
+        let snippet = first_regex_text(
+            caps.get(0).map(|m| m.as_str()).unwrap_or(""),
+            r#"(?is)<a\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>(.*?)</a>"#,
+        );
+        items.push(SearchItem { title, url, source: String::new(), date: String::new(), snippet });
+    }
+    items
+}
+
+fn parse_sogou_blocks(html: &str, pat: &str) -> Vec<SearchItem> {
+    let mut items = Vec::new();
+    let Ok(start_re) = regex::Regex::new(pat) else { return items; };
+    let starts: Vec<usize> = start_re.find_iter(html).map(|m| m.start()).collect();
+    for (i, &s) in starts.iter().enumerate() {
+        let e = starts.get(i + 1).copied().unwrap_or(html.len());
+        let block = &html[s..e];
+        let Some((href, title)) = heading_anchor(block) else { continue; };
+        let url = sogou_real_url(&href);
+        if !is_http_url(&url) {
+            continue;
+        }
+        let snippet = first_regex_text(block, r#"(?is)<p\b[^>]*>(.*?)</p>"#);
+        items.push(SearchItem { title, url, source: String::new(), date: String::new(), snippet });
+    }
+    items
+}
+
+fn parse_sogou_results(html: &str) -> Vec<SearchItem> {
+    let mut items = parse_sogou_blocks(
+        html,
+        r#"(?is)<div\b[^>]*class=["'][^"']*\bvrwrap\b[^"']*["'][^>]*>"#,
+    );
+    if items.is_empty() {
+        items = parse_sogou_blocks(
+            html,
+            r#"(?is)<div\b[^>]*class=["'][^"']*\brb\b[^"']*["'][^>]*>"#,
+        );
+    }
+    items
 }
 
 /// DeepSeek Search API (`POST /v1/tools/search`) — DeepSeek's in-house search
@@ -1136,21 +1509,6 @@ async fn anysearch_call_raw(
         )));
     }
     Ok(v)
-}
-
-async fn anysearch_call(
-    client: &reqwest::Client,
-    key: &str,
-    query: &str,
-    max_results: u32,
-    tag: &str,
-    zone: &str,
-    language: &str,
-    params: Option<&Value>,
-    need_content: bool,
-) -> Result<(usize, String), HarnessError> {
-    let v = anysearch_call_raw(client, key, query, max_results, tag, zone, language, params).await?;
-    parse_anysearch(&v, need_content)
 }
 
 async fn anysearch_call_items(
@@ -1580,5 +1938,59 @@ mod tests {
         assert_eq!(p["kind"], "search");
         assert_eq!(p["depth"], "quick");
         assert_eq!(p["provider"], "anysearch");
+    }
+
+    #[test]
+    fn multi_engine_parsers_extract_structured_items() {
+        let bing = r#"<ol id="b_results"><li class="b_algo" data-id><h2><a href="https://df.qq.com/main.shtml">《<strong>三角洲行动</strong>》官网</a></h2><p class="b_lineclamp">第一段摘要</p></li><li class="b_algo"><h2><a href="https://baike.baidu.com/item/x">三角洲行动_百度百科</a></h2><p>第二段</p></li></ol>"#;
+        let bi = parse_bing_results(bing);
+        assert_eq!(bi.len(), 2);
+        assert_eq!(bi[0].title, "《三角洲行动》官网");
+        assert_eq!(bi[0].url, "https://df.qq.com/main.shtml");
+        assert_eq!(bi[0].snippet, "第一段摘要");
+
+        let baidu = r#"<div class="result c-container" mu="https://df.qq.com/main.shtml"><h3 class="t ec_title"><div><a href="http://www.baidu.com/baidu.php?url=x" data-landurl="https://df.qq.com/cp/a.html">《<font color=#CC0000>三角洲行动</font>》新赛季</a></div></h3><div class="dqc2rye c-abstract">百科摘要</div></div><div class="result c-container" mu="https://baike.baidu.com/item/%E4%B8%89%E8%A7%92"><h3 class="t"><a href="http://www.baidu.com/link?url=y">三角洲行动_百度百科</a></h3></div>"#;
+        let bd = parse_baidu_results(baidu);
+        assert_eq!(bd.len(), 2);
+        assert_eq!(bd[0].url, "https://df.qq.com/cp/a.html");
+        assert_eq!(bd[0].title, "《三角洲行动》新赛季");
+        assert_eq!(bd[1].url, "https://baike.baidu.com/item/%E4%B8%89%E8%A7%92");
+
+        let so = r#"<li class="res-list"><h3 class="res-title"><a href="https://www.so.com/link?m=1" data-mdurl="https://df.qq.com/">纵是棋子<em>三角洲行动</em></a></h3><span class="res-list-summary">360 摘要</span></li>"#;
+        let si = parse_so_results(so);
+        assert_eq!(si.len(), 1);
+        assert_eq!(si[0].url, "https://df.qq.com/");
+        assert_eq!(si[0].title, "纵是棋子三角洲行动");
+        assert_eq!(si[0].snippet, "360 摘要");
+
+        let ddg = r#"<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F%25E4%25B8%25AD%25E6%2596%2587&amp;rut=abc">DDG <b>title</b></a>"#;
+        let di = parse_ddg_results(ddg);
+        assert_eq!(di.len(), 1);
+        assert_eq!(di[0].url, "https://example.com/%E4%B8%AD%E6%96%87");
+        assert_eq!(di[0].title, "DDG title");
+
+        let sogou = r#"<div class="vrwrap"><h3 class="vr-title"><a href="/link?url=abc">搜狗标题</a></h3><p class="str_info">搜狗摘要</p></div>"#;
+        let gi = parse_sogou_results(sogou);
+        assert_eq!(gi.len(), 1);
+        assert_eq!(gi[0].url, "https://www.sogou.com/link?url=abc");
+        assert_eq!(gi[0].title, "搜狗标题");
+    }
+
+    #[test]
+    fn multi_display_items_dedupe_and_cap_per_engine() {
+        let mk = |i: usize, host: &str| SearchItem {
+            title: format!("T{i}"),
+            url: format!("https://{host}/{i}"),
+            source: String::new(),
+            date: String::new(),
+            snippet: String::new(),
+        };
+        let mut all = Vec::new();
+        append_display_items(&mut all, vec![mk(1, "a"), mk(2, "b"), mk(3, "c")], "必应", 2);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].source, "必应");
+        append_display_items(&mut all, vec![mk(1, "a"), mk(4, "d")], "百度", 2);
+        assert_eq!(all.len(), 3, "duplicate URL should be dropped across engines");
+        assert_eq!(all[2].url, "https://d/4");
     }
 }
