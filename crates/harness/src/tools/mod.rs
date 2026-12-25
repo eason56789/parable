@@ -645,6 +645,79 @@ fn bool_prop(desc: &str) -> Value {
     json!({"type":"boolean","description": desc})
 }
 
+/// 递归导图节点 schema（`set_tree` / `mindmap_create.tree` 复用）。
+/// Rust 侧递归生成 JSON Schema；深度封顶避免展开成无限大对象。
+fn mindmap_tree_node_schema(depth: u32) -> Value {
+    let children = if depth < 8 {
+        json!({
+            "type": "array",
+            "description": "子节点数组（递归同结构）",
+            "items": mindmap_tree_node_schema(depth + 1),
+        })
+    } else {
+        json!({"type": "array", "items": {"type": "object"}})
+    };
+    json!({
+        "type": "object",
+        "description": "导图节点：text 必填；其余属性可选；children 为递归子节点",
+        "properties": {
+            "text": str_prop("节点文本（必填，1..4000 字符）"),
+            "note": str_prop("备注（Markdown，可选）"),
+            "icon": str_prop("emoji 或内置图标名（可选）"),
+            "color": str_prop("调色板 key 或 #hex 颜色（可选）"),
+            "status": str_prop("状态：none | todo | doing | done | blocked（可选）"),
+            "priority": str_prop("优先级：none | low | medium | high | urgent（可选）"),
+            "progress": int_prop("进度 0..100（可选）"),
+            "tags": json!({"type":"array","items":{"type":"string"},"description":"标签数组（可选）"}),
+            "children": children,
+        },
+        "required": ["text"],
+    })
+}
+
+/// `mindmap_apply` 的单条 op schema（契约 §3；op 类型与字段见工具描述）。
+fn mindmap_op_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "单条思维导图操作（契约 §3）：顶层 op 字段标识类型，其余字段按类型填写",
+        "properties": {
+            "op": str_prop("操作类型：add_node | update_node | delete_node | move_node | set_position | clear_positions | add_edge | update_edge | delete_edge | update_map | set_tree"),
+            "node_id": str_prop("待更新/删除/移动/定位的节点 id"),
+            "new_parent_id": str_prop("move_node：新父节点 id"),
+            "index": int_prop("同级插入位置（缺省末尾）"),
+            "text": str_prop("节点文本"),
+            "note": str_prop("备注（Markdown）"),
+            "icon": str_prop("emoji 或图标名"),
+            "color": str_prop("调色板 key 或 #hex"),
+            "text_color": str_prop("文字色 #hex"),
+            "shape": str_prop("rounded | pill | rect | underline | cloud | card"),
+            "status": str_prop("none | todo | doing | done | blocked"),
+            "priority": str_prop("none | low | medium | high | urgent"),
+            "progress": int_prop("0..100"),
+            "collapsed": bool_prop("是否折叠"),
+            "tags": json!({"type":"array","items":{"type":"string"}}),
+            "assignee": str_prop("负责人（成员名或 session id）"),
+            "task_id": str_prop("关联的团队任务 id"),
+            "link": str_prop("外部链接 URL"),
+            "clear_fields": json!({"type":"array","items":{"type":"string"},"description":"要置空的可空字段：assignee|task_id|link|text_color|color|icon|note"}),
+            "cascade": bool_prop("delete_node：true=级联删除后代；false=子节点提升到本节点父级"),
+            "source": str_prop("add_edge：起点节点 id"),
+            "target": str_prop("add_edge：终点节点 id"),
+            "edge_id": str_prop("update_edge / delete_edge：边 id"),
+            "label": str_prop("边标签"),
+            "kind": str_prop("relation | dependency | flow"),
+            "style": str_prop("solid | dashed | dotted"),
+            "x": json!({"type":"number","description":"set_position：世界坐标 x"}),
+            "y": json!({"type":"number","description":"set_position：世界坐标 y"}),
+            "title": str_prop("update_map：导图标题"),
+            "description": str_prop("update_map：导图描述"),
+            "layout": str_prop("right | left | both | org | radial | fishbone"),
+            "keep_root": bool_prop("set_tree：true=复用根节点 id"),
+            "tree": mindmap_tree_node_schema(0),
+        },
+    })
+}
+
 // ------------------------------------------------------------------ images
 
 /// 扩展名 → 图片 MIME。只认常见的截图/网页图片格式。
@@ -739,6 +812,8 @@ const GATED_INFO_TOOLS: &[&str] = &[
     "schedule_view",
     "team_task_list",
     "team_task_get",
+    "mindmap_list",
+    "mindmap_get",
     "settings_get",
     "list_models",
     "read_skill",
@@ -1299,6 +1374,128 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "owner": str_prop("Agent name of the root or any teammate for reassign; omit to unassign"),
                 }), &["task_id","expected_revision","action"]),
             },
+            // ---- 思维导图（团队页共享导图，契约 docs/design/team-mindmap.md §4.4）----
+            ToolSpec {
+                name: "mindmap_list".into(),
+                description: "列出当前会话树中的思维导图（id、标题、版本、节点/边数量、布局、是否当前选中）。无导图时返回空列表，可再调用 mindmap_create。".into(),
+                input_schema: obj(json!({}), &[]),
+            },
+            ToolSpec {
+                name: "mindmap_get".into(),
+                description: "读取一张思维导图。缺省读取当前选中导图；format=tree（默认）返回可直接继续编辑的递归大纲（含节点 id、parentId、文本、备注、状态、优先级、进度、标签、任务、负责人及 children），format=full 返回完整导图 JSON。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省使用当前选中的导图"),
+                    "format": json!({"type":"string","enum":["tree","full"],"description":"返回结构：tree=递归大纲（默认）；full=完整导图 JSON"}),
+                }), &[]),
+            },
+            ToolSpec {
+                name: "mindmap_create".into(),
+                description: "新建一张思维导图。若提供 tree，创建后用 set_tree 重建整棵结构（复用根节点 id，清空旧边）。".into(),
+                input_schema: obj(json!({
+                    "title": str_prop("导图标题（1..120 字符；缺省「AI 生成导图」）"),
+                    "template": json!({"type":"string","enum":["blank","team","project","study","meeting","brainstorm"],"description":"初始模板；未知值回退 blank（默认 blank）"}),
+                    "tree": mindmap_tree_node_schema(0),
+                }), &["title"]),
+            },
+            ToolSpec {
+                name: "mindmap_apply".into(),
+                description: "批量原子应用一组思维导图操作（CAS：expected_revision 必须等于当前版本，版本冲突时报 stale revision）。一个批次要么全部成功要么不改。op 类型与字段（契约 §3）：add_node{parent_id?,index?,text,note?,icon?,color?,status?,priority?,progress?,tags?,assignee?,task_id?,link?,shape?,collapsed?}；update_node{node_id,text?,note?,icon?,color?,text_color?,shape?,status?,priority?,progress?,collapsed?,tags?,assignee?,task_id?,link?,clear_fields?}；delete_node{node_id,cascade?}；move_node{node_id,new_parent_id,index?}；set_position{node_id,x,y}；clear_positions{}；add_edge{source,target,label?,kind?,style?,color?,arrow_start?,arrow_end?}；update_edge{edge_id,label?,kind?,style?,color?,arrow_start?,arrow_end?,clear_fields?}；delete_edge{edge_id}；update_map{title?,description?,layout?,theme?,settings?}；set_tree{keep_root?,tree}。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省使用当前选中的导图"),
+                    "expected_revision": int_prop("CAS 版本号（必填）：必须等于当前导图版本，否则返回 stale revision 冲突"),
+                    "label": str_prop("本次改动的简短说明（记入活动日志，可选）"),
+                    "ops": json!({"type":"array","description":"操作数组（非空，单批最多 200 条）","items": mindmap_op_schema()}),
+                }), &["expected_revision","ops"]),
+            },
+            ToolSpec {
+                name: "mindmap_add_node".into(),
+                description: "在导图中新增一个节点。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "parent_id": str_prop("父节点 id；缺省挂到根节点"),
+                    "text": str_prop("节点文本（必填）"),
+                    "note": str_prop("备注（Markdown，可选）"),
+                    "icon": str_prop("emoji 或图标名（可选）"),
+                    "color": str_prop("调色板 key 或 #hex（可选）"),
+                    "status": str_prop("none | todo | doing | done | blocked（可选）"),
+                    "priority": str_prop("none | low | medium | high | urgent（可选）"),
+                    "progress": int_prop("进度 0..100（可选）"),
+                    "tags": json!({"type":"array","items":{"type":"string"},"description":"标签数组（可选）"}),
+                    "assignee": str_prop("负责人（成员名或 session id，可选）"),
+                    "task_id": str_prop("关联的团队任务 id（可选）"),
+                    "link": str_prop("外部链接 URL（可选）"),
+                    "index": int_prop("同级插入位置（缺省末尾）"),
+                }), &["text"]),
+            },
+            ToolSpec {
+                name: "mindmap_update_node".into(),
+                description: "更新导图中已有节点的属性；只应用出现的字段，clear_fields 把对应可空字段置空。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "node_id": str_prop("待更新节点 id（必填）"),
+                    "text": str_prop("替换节点文本"),
+                    "note": str_prop("替换备注（Markdown）"),
+                    "icon": str_prop("替换图标"),
+                    "color": str_prop("替换颜色"),
+                    "text_color": str_prop("替换文字色 #hex"),
+                    "shape": str_prop("rounded | pill | rect | underline | cloud | card"),
+                    "status": str_prop("none | todo | doing | done | blocked"),
+                    "priority": str_prop("none | low | medium | high | urgent"),
+                    "progress": int_prop("0..100"),
+                    "collapsed": bool_prop("是否折叠"),
+                    "tags": json!({"type":"array","items":{"type":"string"},"description":"替换标签数组"}),
+                    "assignee": str_prop("负责人（成员名或 session id）"),
+                    "task_id": str_prop("关联的团队任务 id"),
+                    "link": str_prop("外部链接 URL"),
+                    "clear_fields": json!({"type":"array","items":{"type":"string"},"description":"置空字段：assignee|task_id|link|text_color|color|icon|note"}),
+                }), &["node_id"]),
+            },
+            ToolSpec {
+                name: "mindmap_delete_node".into(),
+                description: "删除导图中的一个节点。cascade=true（默认）级联删除其后代与关联边；cascade=false 把直接子节点提升到被删节点的父级。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "node_id": str_prop("待删除节点 id（必填）"),
+                    "cascade": bool_prop("true=级联删除后代（默认）；false=子节点提升"),
+                }), &["node_id"]),
+            },
+            ToolSpec {
+                name: "mindmap_move_node".into(),
+                description: "把节点移动到另一节点下（重挂载）或同级重排；禁止挂到自身后代形成环。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "node_id": str_prop("待移动节点 id（必填）"),
+                    "new_parent_id": str_prop("新父节点 id（必填）"),
+                    "index": int_prop("在新父级下的插入位置（缺省末尾）"),
+                }), &["node_id","new_parent_id"]),
+            },
+            ToolSpec {
+                name: "mindmap_set_tree".into(),
+                description: "用递归树重建整张导图：keep_root=true（默认）复用根节点 id，清空旧边，所有节点重新生成 id；保留未要求删除的内容。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "tree": mindmap_tree_node_schema(0),
+                    "keep_root": bool_prop("true=复用根节点 id（默认）；false=整树重建"),
+                }), &["tree"]),
+            },
+            ToolSpec {
+                name: "mindmap_link_nodes".into(),
+                description: "在两个节点之间添加一条额外关系线（树边由父子关系派生，不用此工具）。便捷工具：缺省 map_id 用当前导图，缺省 expected_revision 自动取当前版本。".into(),
+                input_schema: obj(json!({
+                    "map_id": str_prop("导图 id；缺省当前导图"),
+                    "expected_revision": int_prop("CAS 版本号；缺省自动取当前版本"),
+                    "source": str_prop("起点节点 id（必填）"),
+                    "target": str_prop("终点节点 id（必填）"),
+                    "label": str_prop("边标签（可选）"),
+                    "kind": str_prop("relation | dependency | flow（默认 relation）"),
+                    "style": str_prop("solid | dashed | dotted（默认 solid）"),
+                }), &["source","target"]),
+            },
             // ---- computer use (reference: ZCode CUA / Anthropic computer tool / Playwright ariaSnapshot) ----
             // 观察主流：browser_snapshot 一次返回 a11y 树（带稳定 ref + 视口坐标）
             // + 截图；动作优先按 ref（动作期实时解析，失效明确报错），坐标兜底。
@@ -1839,6 +2036,11 @@ skill matches the current request, then follow the steps it contains. Read-only.
             }
             "team_task_create" | "team_task_list" | "team_task_get" | "team_task_update" => {
                 self.team_tool(name, args, ctx).await
+            }
+            "mindmap_list" | "mindmap_get" | "mindmap_create" | "mindmap_apply"
+            | "mindmap_add_node" | "mindmap_update_node" | "mindmap_delete_node"
+            | "mindmap_move_node" | "mindmap_set_tree" | "mindmap_link_nodes" => {
+                self.mindmap_tool(name, args, ctx).await
             }
             other if other.starts_with("mcp_") => {
                 ctx.authorize(other, "mcp", Risk::Shell).await?;
@@ -3536,6 +3738,604 @@ you cannot switch models yourself.",
             }),
         );
     }
+
+    // ---------------------------------------------------------------- 思维导图
+
+    /// 导图所在的根会话：子代理归属到其根，无 subagents 挂载时以本会话为根。
+    async fn mm_root(&self, ctx: &ToolCtx) -> String {
+        match &ctx.subagents {
+            Some(sub) => self.team_root(sub, &ctx.session_id).await,
+            None => ctx.session_id.clone(),
+        }
+    }
+
+    /// AI 操作来源：kind=ai，byName 取目录里的成员名（兜底 lead）。
+    async fn mm_author(&self, ctx: &ToolCtx) -> crate::mindmap::OpAuthor {
+        let name = match &ctx.subagents {
+            Some(sub) => sub
+                .catalog
+                .find_by_session(&ctx.session_id)
+                .await
+                .map(|c| c.name)
+                .unwrap_or_else(|| "lead".to_string()),
+            None => "lead".to_string(),
+        };
+        crate::mindmap::OpAuthor::ai(name)
+    }
+
+    /// 发布 `team.mindmap` SSE（前端实时同步依赖该事件）。
+    fn mm_publish(
+        &self,
+        hub: &EventHub,
+        root: &str,
+        map_id: &str,
+        revision: u64,
+        action: &str,
+        by_name: &str,
+        label: &str,
+        node_id: Option<&str>,
+    ) {
+        hub.publish(
+            root,
+            "team.mindmap",
+            json!({
+                "mapId": map_id,
+                "revision": revision,
+                "action": action,
+                "by": "ai",
+                "byName": by_name,
+                "label": label,
+                "nodeId": node_id,
+            }),
+        );
+    }
+
+    async fn mindmap_tool(
+        &self,
+        name: &str,
+        a: &Value,
+        ctx: &ToolCtx,
+    ) -> Result<ToolOutcome, HarnessError> {
+        match name {
+            "mindmap_list" => {
+                let root = self.mm_root(ctx).await;
+                let doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let summaries = crate::mindmap::list_summaries(&doc);
+                let n = summaries.len();
+                let body = json!({
+                    "ok": true,
+                    "activeMapId": doc.active_map_id,
+                    "maps": summaries,
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("读取思维导图（共 {n} 张）"),
+                    display: DisplayKind::Plain(format!("{n} 张思维导图")),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_get" => {
+                let root = self.mm_root(ctx).await;
+                let doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let map = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?;
+                let format = a.get("format").and_then(|v| v.as_str()).unwrap_or("tree");
+                if format == "full" {
+                    let body = json!({ "ok": true, "map": map });
+                    return Ok(ToolOutcome {
+                        ok: true,
+                        title: format!("读取导图「{}」", map.title),
+                        display: DisplayKind::Plain(format!("{}（{} 节点）", map.title, map.nodes.len())),
+                        for_model: serde_json::to_string(&body).unwrap_or_default(),
+                    });
+                }
+                // tree：递归大纲（足够模型直接继续编辑），省略 position 等引擎字段。
+                let root_node = map
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == map.root_id)
+                    .cloned();
+                let mut root_v = match root_node {
+                    Some(n) => mm_node_brief(&n),
+                    None => json!({ "id": map.root_id, "text": map.title }),
+                };
+                let children = mm_tree_value(map, map.root_id.as_str());
+                if !children.is_empty() {
+                    root_v["children"] = json!(children);
+                }
+                let edges: Vec<Value> = map
+                    .edges
+                    .iter()
+                    .map(|e| {
+                        json!({
+                            "id": e.id,
+                            "source": e.source,
+                            "target": e.target,
+                            "label": e.label,
+                            "kind": e.kind,
+                            "style": e.style,
+                            "color": e.color,
+                            "arrowStart": e.arrow_start,
+                            "arrowEnd": e.arrow_end,
+                        })
+                    })
+                    .collect();
+                let body = json!({
+                    "ok": true,
+                    "mapId": map.id,
+                    "revision": map.revision,
+                    "title": map.title,
+                    "layout": map.layout,
+                    "theme": map.theme,
+                    "settings": map.settings,
+                    "rootId": map.root_id,
+                    "root": root_v,
+                    "edges": edges,
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("读取导图「{}」", map.title),
+                    display: DisplayKind::Plain(format!("{}（{} 节点）", map.title, map.nodes.len())),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_create" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                ctx.authorize("mindmap_create", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let title = a
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "AI 生成导图".to_string());
+                let template = a.get("template").and_then(|v| v.as_str()).unwrap_or("blank");
+                let map = crate::mindmap::create_map(&mut doc, title.trim(), template, &author)?;
+
+                let tree: Option<crate::mindmap::TreeNodeInput> = a
+                    .get("tree")
+                    .filter(|v| !v.is_null())
+                    .map(|v| {
+                        serde_json::from_value(v.clone())
+                            .map_err(|e| HarnessError::Tool(format!("invalid tree: {e}")))
+                    })
+                    .transpose()?;
+
+                let mut final_map = map;
+                let mut applied_tree = false;
+                if let Some(tree) = tree {
+                    let op = crate::mindmap::MindMapOp::SetTree {
+                        keep_root: Some(true),
+                        tree,
+                    };
+                    let res = crate::mindmap::apply_ops(
+                        &mut doc,
+                        &final_map.id,
+                        final_map.revision,
+                        &author,
+                        "生成导图结构",
+                        &[op],
+                    )?;
+                    final_map = res.map;
+                    applied_tree = true;
+                }
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(
+                    &ctx.hub,
+                    &root,
+                    &final_map.id,
+                    final_map.revision,
+                    if applied_tree { "ops" } else { "create" },
+                    &by_name,
+                    &format!("新建导图「{}」", final_map.title),
+                    None,
+                );
+                let body = json!({
+                    "ok": true,
+                    "mapId": final_map.id,
+                    "revision": final_map.revision,
+                    "rootId": final_map.root_id,
+                    "title": final_map.title,
+                    "nodeCount": final_map.nodes.len(),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("新建导图「{}」", final_map.title),
+                    display: DisplayKind::Plain(format!(
+                        "已创建导图「{}」（{} 节点）",
+                        final_map.title,
+                        final_map.nodes.len()
+                    )),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_apply" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_apply", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = a
+                    .get("expected_revision")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| HarnessError::Tool("`expected_revision` is required".into()))?;
+                let ops = mm_parse_ops(a)?;
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("AI 编辑");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &ops,
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                let node_id = res.created.first().map(|c| c.id.as_str());
+                self.mm_publish(
+                    &ctx.hub,
+                    &root,
+                    &res.map.id,
+                    res.map.revision,
+                    "ops",
+                    &by_name,
+                    label,
+                    node_id,
+                );
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "applied": res.applied,
+                    "created": res.created,
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("编辑导图「{}」", res.map.title),
+                    display: DisplayKind::Plain(format!(
+                        "应用 {} 条改动（版本 {}）",
+                        res.applied, res.map.revision
+                    )),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_add_node" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_add_node", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let op = crate::mindmap::MindMapOp::AddNode {
+                    id: None,
+                    parent_id: mm_str(a, "parent_id"),
+                    index: a.get("index").and_then(|v| v.as_u64()).map(|n| n as usize),
+                    text: a.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    note: mm_str(a, "note"),
+                    icon: mm_str(a, "icon"),
+                    color: mm_str(a, "color"),
+                    status: mm_str(a, "status"),
+                    priority: mm_str(a, "priority"),
+                    progress: a.get("progress").and_then(|v| v.as_u64()).map(|n| n.clamp(0, 100) as u8),
+                    tags: mm_array(a, "tags"),
+                    assignee: mm_str(a, "assignee"),
+                    task_id: mm_str(a, "task_id"),
+                    link: mm_str(a, "link"),
+                    shape: None,
+                    collapsed: None,
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("新增节点");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                let node_id = res.created.first().map(|c| c.id.as_str());
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, node_id);
+                let created = res.created.first().cloned();
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "created": created,
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("新增节点（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!("新增 1 个节点（版本 {}）", res.map.revision)),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_update_node" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_update_node", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let op = crate::mindmap::MindMapOp::UpdateNode {
+                    node_id: a.get("node_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    text: mm_str(a, "text"),
+                    note: mm_str(a, "note"),
+                    icon: mm_str(a, "icon"),
+                    color: mm_str(a, "color"),
+                    text_color: mm_str(a, "text_color"),
+                    shape: mm_str(a, "shape"),
+                    status: mm_str(a, "status"),
+                    priority: mm_str(a, "priority"),
+                    progress: a.get("progress").and_then(|v| v.as_u64()).map(|n| n.clamp(0, 100) as u8),
+                    collapsed: a.get("collapsed").and_then(|v| v.as_bool()),
+                    tags: mm_array(a, "tags"),
+                    assignee: mm_str(a, "assignee"),
+                    task_id: mm_str(a, "task_id"),
+                    link: mm_str(a, "link"),
+                    clear_fields: mm_array(a, "clear_fields"),
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("更新节点");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, None);
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "nodeId": a.get("node_id").and_then(|v| v.as_str()),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("更新节点（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!("更新 1 个节点（版本 {}）", res.map.revision)),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_delete_node" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_delete_node", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let op = crate::mindmap::MindMapOp::DeleteNode {
+                    node_id: a.get("node_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    cascade: a.get("cascade").and_then(|v| v.as_bool()),
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("删除节点");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, None);
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "nodeCount": res.map.nodes.len(),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("删除节点（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!("删除完成（版本 {}）", res.map.revision)),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_move_node" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_move_node", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let op = crate::mindmap::MindMapOp::MoveNode {
+                    node_id: a.get("node_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    new_parent_id: a.get("new_parent_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    index: a.get("index").and_then(|v| v.as_u64()).map(|n| n as usize),
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("移动节点");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, None);
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("移动节点（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!("移动完成（版本 {}）", res.map.revision)),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_set_tree" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_set_tree", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let tree: crate::mindmap::TreeNodeInput = a
+                    .get("tree")
+                    .filter(|v| !v.is_null())
+                    .map(|v| serde_json::from_value(v.clone()).map_err(|e| HarnessError::Tool(format!("invalid tree: {e}"))))
+                    .transpose()?
+                    .ok_or_else(|| HarnessError::Tool("`tree` is required".into()))?;
+                let keep_root = a.get("keep_root").and_then(|v| v.as_bool()).unwrap_or(true);
+                let op = crate::mindmap::MindMapOp::SetTree {
+                    keep_root: Some(keep_root),
+                    tree,
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("重建导图结构");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, None);
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "nodeCount": res.map.nodes.len(),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("重建导图（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!(
+                        "结构已重建（{} 节点，版本 {}）",
+                        res.map.nodes.len(), res.map.revision
+                    )),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "mindmap_link_nodes" => {
+                let root = self.mm_root(ctx).await;
+                let lock = ctx.store.mindmap_lock(&root).await;
+                let _g = lock.lock().await;
+                let mut doc = ctx
+                    .store
+                    .get_mindmaps(&root)
+                    .await
+                    .unwrap_or_else(|| crate::mindmap::ensure_state(None));
+                let current = mm_resolve(&doc, a.get("map_id").and_then(|v| v.as_str()))?.clone();
+                ctx.authorize("mindmap_link_nodes", &root, Risk::Write).await?;
+                let author = self.mm_author(ctx).await;
+                let expected = mm_expected_revision(a, current.revision);
+                let source = a.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let target = a.get("target").and_then(|v| v.as_str()).unwrap_or("");
+                if source.is_empty() || target.is_empty() {
+                    return Err(HarnessError::Tool("`source` and `target` are required".into()));
+                }
+                let op = crate::mindmap::MindMapOp::AddEdge {
+                    id: None,
+                    source: source.to_string(),
+                    target: target.to_string(),
+                    label: mm_str(a, "label"),
+                    kind: mm_str(a, "kind"),
+                    style: mm_str(a, "style"),
+                    color: None,
+                    arrow_start: None,
+                    arrow_end: None,
+                };
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("添加关系线");
+                let res = crate::mindmap::apply_ops(
+                    &mut doc,
+                    &current.id,
+                    expected,
+                    &author,
+                    label,
+                    &[op],
+                )?;
+                ctx.store.set_mindmaps(&root, Some(doc)).await?;
+                let by_name = author.name.clone();
+                self.mm_publish(&ctx.hub, &root, &res.map.id, res.map.revision, "ops", &by_name, label, None);
+                let body = json!({
+                    "ok": true,
+                    "mapId": res.map.id,
+                    "revision": res.map.revision,
+                    "edgeCount": res.map.edges.len(),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("添加关系线（版本 {}）", res.map.revision),
+                    display: DisplayKind::Plain(format!("已添加关系线（版本 {}）", res.map.revision)),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            other => Err(HarnessError::Tool(format!("unknown mindmap tool: {other}"))),
+        }
+    }
 }
 
 /// Read a JSON array of strings, ignoring non-string entries.
@@ -3548,6 +4348,104 @@ fn string_array(a: &Value, key: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// 字符串参数：空串视为缺省。
+fn mm_str(a: &Value, key: &str) -> Option<String> {
+    a.get(key)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// 字符串数组：空数组视为缺省。
+fn mm_array(a: &Value, key: &str) -> Option<Vec<String>> {
+    let v = string_array(a, key);
+    if v.is_empty() { None } else { Some(v) }
+}
+
+/// 便捷工具的 CAS 版本号：显式 expected_revision 优先，缺省取当前版本。
+fn mm_expected_revision(a: &Value, current: u64) -> u64 {
+    a.get("expected_revision").and_then(|v| v.as_u64()).unwrap_or(current)
+}
+
+/// 解析 `mindmap_apply` 的 ops 数组；逐条反序列化，错误转 Tool 错误。
+fn mm_parse_ops(a: &Value) -> Result<Vec<crate::mindmap::MindMapOp>, HarnessError> {
+    let arr = a
+        .get("ops")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| HarnessError::Tool("`ops` must be an array".into()))?;
+    let mut ops = Vec::with_capacity(arr.len());
+    for v in arr {
+        let op: crate::mindmap::MindMapOp = serde_json::from_value(v.clone())
+            .map_err(|e| HarnessError::Tool(format!("invalid op: {e}")))?;
+        ops.push(op);
+    }
+    Ok(ops)
+}
+
+/// 解析目标导图：显式 map_id 优先，缺省取当前选中导图；都没有则报错。
+fn mm_resolve<'a>(
+    doc: &'a crate::mindmap::MindMapState,
+    map_id: Option<&str>,
+) -> Result<&'a crate::mindmap::MindMap, HarnessError> {
+    if let Some(id) = map_id.filter(|s| !s.is_empty()) {
+        crate::mindmap::find_map(doc, id).ok_or_else(|| {
+            HarnessError::NotFound(format!("mind map `{id}` not found"))
+        })
+    } else {
+        crate::mindmap::active_map(doc).ok_or_else(|| {
+            HarnessError::Other(
+                "no mind map yet: call mindmap_create first, or create one from the team page"
+                    .into(),
+            )
+        })
+    }
+}
+
+/// 节点精简描述（tree 大纲用，省略 position/order/时间戳等引擎字段）。
+fn mm_node_brief(node: &crate::mindmap::MindMapNode) -> Value {
+    json!({
+        "id": node.id,
+        "parentId": node.parent_id,
+        "text": node.text,
+        "note": node.note,
+        "icon": node.icon,
+        "color": node.color,
+        "shape": node.shape,
+        "status": node.status,
+        "priority": node.priority,
+        "progress": node.progress,
+        "collapsed": node.collapsed,
+        "tags": node.tags,
+        "assignee": node.assignee,
+        "taskId": node.task_id,
+        "link": node.link,
+    })
+}
+
+/// 递归把父子关系展开成带 children 的大纲树。
+fn mm_tree_value(
+    map: &crate::mindmap::MindMap,
+    parent_id: &str,
+) -> Vec<Value> {
+    let mut kids: Vec<&crate::mindmap::MindMapNode> = map
+        .nodes
+        .iter()
+        .filter(|n| n.parent_id.as_deref() == Some(parent_id))
+        .collect();
+    kids.sort_by_key(|n| n.order);
+    kids
+        .into_iter()
+        .map(|n| {
+            let mut v = mm_node_brief(n);
+            let children = mm_tree_value(map, n.id.as_str());
+            if !children.is_empty() {
+                v["children"] = json!(children);
+            }
+            v
+        })
+        .collect()
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -4532,6 +5430,75 @@ mod tests {
         ] {
             assert!(names.contains(&want), "{want} must be declared");
         }
+    }
+
+    #[test]
+    fn mindmap_tools_are_declared() {
+        let specs = Registry::new(std::path::PathBuf::from(".")).specs();
+        let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
+        for want in [
+            "mindmap_list",
+            "mindmap_get",
+            "mindmap_create",
+            "mindmap_apply",
+            "mindmap_add_node",
+            "mindmap_update_node",
+            "mindmap_delete_node",
+            "mindmap_move_node",
+            "mindmap_set_tree",
+            "mindmap_link_nodes",
+        ] {
+            assert!(names.contains(&want), "{want} must be declared");
+        }
+    }
+
+    #[test]
+    fn mindmap_tool_schemas_are_declared() {
+        let specs = Registry::new(std::path::PathBuf::from(".")).build_specs();
+        let find = |name: &str| {
+            specs
+                .iter()
+                .find(|s| s.name == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("tool {name} must be declared"))
+        };
+        // mindmap_apply：expected_revision 与 ops 必填。
+        let apply = find("mindmap_apply");
+        let req: Vec<&str> = apply
+            .input_schema
+            .get("required")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        assert!(req.contains(&"expected_revision"));
+        assert!(req.contains(&"ops"));
+        assert!(apply.description.contains("add_node"));
+        assert!(apply.description.contains("set_tree"));
+        // 便捷工具必填项。
+        for (tool, want) in [
+            ("mindmap_add_node", "text"),
+            ("mindmap_update_node", "node_id"),
+            ("mindmap_delete_node", "node_id"),
+            ("mindmap_move_node", "node_id"),
+            ("mindmap_set_tree", "tree"),
+            ("mindmap_link_nodes", "source"),
+        ] {
+            let spec = find(tool);
+            let required: Vec<&str> = spec
+                .input_schema
+                .get("required")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            assert!(required.contains(&want), "{tool} must require {want}");
+        }
+        // set_tree 的 tree schema 是递归对象（含 text 属性）。
+        let tree = find("mindmap_set_tree")
+            .input_schema
+            .pointer("/properties/tree")
+            .cloned()
+            .unwrap_or_else(|| panic!("mindmap_set_tree.tree schema missing"));
+        assert!(tree.pointer("/properties/text").is_some());
     }
 
     #[test]

@@ -1677,6 +1677,19 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         if let Some(team) = self.store.get_team(&team_root).await.filter(|t| t.enabled) {
             system.push_str(&team_policy(team.live_tasks().len()));
         }
+        // Mind map: the shared board lives with the root session too. Read the
+        // map count once per turn; never leak titles/revisions/node content into
+        // the system prompt (keeps the stable prefix cache-friendly).
+        let mm_count = self
+            .store
+            .get_mindmaps(&team_root)
+            .await
+            .as_ref()
+            .map(|s| s.maps.len())
+            .unwrap_or(0);
+        if mm_count > 0 {
+            system.push_str(&mindmap_policy(mm_count));
+        }
         // 智能体库 profile 的人设：子轮经 SpawnRequest.system_prompt →
         // TurnOptions.system_extra 带进来，放在末尾，压过前面的一切常规段。
         // 它是用户配置（与 systemPromptRaw 同级），不是不可信数据。
@@ -4314,6 +4327,22 @@ answer; do not answer from a guess about what a teammate would have found.\n",
         ));
     }
     s
+}
+
+/// 思维导图策略：仅在根会话存在导图时注入。只使用导图数量，不把标题、
+/// revision、节点内容写进 system prompt（保前缀缓存）。
+fn mindmap_policy(map_count: usize) -> String {
+    format!(
+        "\n\n# Mind map\n\
+The team page has an editable mind map. When the user asks to view, modify, or generate one: \
+first call `mindmap_get` to read the current structure, then edit directly with the `mindmap_*` \
+tools — do not just describe the changes in text. Prefer `mindmap_set_tree` / `mindmap_apply` for \
+bulk structural edits, and the convenience tools (`mindmap_add_node`, `mindmap_update_node`, \
+`mindmap_delete_node`, `mindmap_move_node`, `mindmap_link_nodes`) for small tweaks. Keep anything \
+the user did not ask to remove, and keep node text concise. Each AI change syncs to the UI in real \
+time and can be undone from the team page. Finish with a brief summary of what changed.\n\
+There {map_count} mind map(s) on the board right now.\n"
+    )
 }
 
 /// 构造内置 system prompt。配置由调用方传入（内存 `Arc<RwLock<Config>>`
