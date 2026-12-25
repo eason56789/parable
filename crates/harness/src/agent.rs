@@ -405,7 +405,12 @@ pub struct TurnOptions {
     /// `<task-notification>` 机器文本；`/messages` 会过滤 hidden 消息，
     /// `turn.start` 也不再带 `text`，界面只多出一条助手回复。
     pub hidden_user: bool,
+    /// 极简模式：精简系统提示词，工具只暴露 [MINIMAL_TOOLS] 五个基础工具。
+    pub minimal_mode: bool,
 }
+
+/// 极简模式允许的工具名，与 `tools/mod.rs` 里 `ToolSpec.name` 的实际取值对齐。
+pub const MINIMAL_TOOLS: [&str; 5] = ["read_file", "write_file", "bash", "glob", "grep"];
 
 impl Default for TurnOptions {
     fn default() -> Self {
@@ -419,6 +424,7 @@ impl Default for TurnOptions {
             model_label: String::new(),
             rpc_id: String::new(),
             hidden_user: false,
+            minimal_mode: false,
         }
     }
 }
@@ -970,6 +976,7 @@ impl AgentRuntime {
                 opts.model_sel = meta.model.clone();
             }
             opts.thinking_level = meta.thinking_level;
+            opts.minimal_mode = meta.minimal_mode;
         }
         if let Err(e) = self.start_turn(session_id, &text, Vec::new(), opts).await {
             tracing::warn!("session {session_id}: 后台任务通知起轮失败: {e}");
@@ -1535,6 +1542,20 @@ impl AgentRuntime {
         workspace: &PathBuf,
         opts: &TurnOptions,
     ) -> String {
+        // 极简模式：整段使用精简提示词，跳过所有附加段（目标/插件/记忆/技能/
+        // 智能体库/项目指令/团队/注入等），工具只暴露 MINIMAL_TOOLS 五个基础工具。
+        if opts.minimal_mode {
+            return format!(
+                "Concise assistant. Workspace: `{}`.\n\n\
+                 Tools only:\n\
+                 - read_file: read a file\n\
+                 - write_file: create or overwrite a file\n\
+                 - bash: run shell commands\n\
+                 - glob: find files by pattern\n\
+                 - grep: search file contents",
+                workspace.display()
+            );
+        }
         // 双真相修复：从内存配置（Arc<RwLock<Config>>）读取，不再每次
         // Config::load() 读盘——读盘版本既慢又会和运行中的配置漂移。
         let mut system = {
@@ -2060,16 +2081,25 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                 .await;
             steps += 1;
 
-            // 智能体库 profile 的工具白名单：白名单外的工具不进模型清单。
-            let tools = if opts.tool_filter.is_empty() {
-                registry.specs()
+            // 工具白名单：智能体库 profile 的显式 tool_filter 优先；非极简模式下
+            // 白名单即 tool_filter。极简模式下白名单必须始终 ⊆ MINIMAL_TOOLS：
+            // tool_filter 为空时用 MINIMAL_TOOLS，非空时取 tool_filter ∩ MINIMAL_TOOLS。
+            // 白名单外的工具不进模型清单。
+            let mut allow_set: Option<std::collections::HashSet<&str>> = if !opts.tool_filter.is_empty() {
+                Some(opts.tool_filter.iter().map(|s| s.as_str()).collect())
             } else {
-                let allow: std::collections::HashSet<&str> = opts
-                    .tool_filter
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect();
-                std::sync::Arc::new(
+                None
+            };
+            if opts.minimal_mode {
+                let base: std::collections::HashSet<&str> = MINIMAL_TOOLS.iter().copied().collect();
+                allow_set = Some(match allow_set {
+                    None => base,
+                    Some(existing) => existing.into_iter().filter(|t| base.contains(t)).collect(),
+                });
+            }
+            let tools = match &allow_set {
+                None => registry.specs(),
+                Some(allow) => std::sync::Arc::new(
                     registry
                         .specs()
                         .iter()
@@ -2890,14 +2920,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
             }
 
             let mut i = 0usize;
-            // 智能体库工具白名单：白名单外的调用直接回错误 tool_result，
+            // 工具白名单：白名单外的调用直接回错误 tool_result，
             // 不进入执行（清单过滤只管"看不见"，这里管"调不到"）。
-            let tool_allow: Option<std::collections::HashSet<&str>> =
-                if opts.tool_filter.is_empty() {
-                    None
-                } else {
-                    Some(opts.tool_filter.iter().map(|s| s.as_str()).collect())
-                };
+            // allow_set 与上面构造模型清单时的口径一致（含极简模式退化白名单）。
+            let tool_allow: Option<std::collections::HashSet<&str>> = allow_set.clone();
             'tools: while i < calls.len() {
                 if cancel.is_cancelled() {
                     break 'tools;

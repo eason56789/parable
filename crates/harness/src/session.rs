@@ -86,6 +86,11 @@ pub struct SessionSummary {
     /// 不需要迁移。优先级：会话级 > 全局 raw > 全局附加说明。
     #[serde(default)]
     pub system_prompt: String,
+    /// 极简模式：会话级开关。开启后使用精简系统提示词，且只暴露
+    /// read_file / write_file / bash / glob / grep 五个基础工具。
+    /// 老会话缺省 false，不需要迁移。
+    #[serde(default)]
+    pub minimal_mode: bool,
 }
 
 /// A message the user sent while a turn was already running.
@@ -411,6 +416,7 @@ impl Default for SessionSummary {
             thinking_level: 2,
             outcome: String::new(),
             dot: false,
+            minimal_mode: false,
         }
     }
 }
@@ -672,6 +678,7 @@ impl SessionStore {
         s.meta.model = from.meta.model.clone();
         s.meta.permission_mode = from.meta.permission_mode.clone();
         s.meta.thinking_level = from.meta.thinking_level;
+        s.meta.minimal_mode = from.meta.minimal_mode;
         if let Err(e) = self.persist(&s).await {
             tracing::error!("session {}: fork persist failed: {e}", s.meta.id);
         }
@@ -2787,6 +2794,7 @@ mod tests {
                 outcome: String::new(),
             dot: false,
             system_prompt: String::new(),
+            minimal_mode: false,
             },
             messages: Vec::new(),
             pending: Vec::new(),

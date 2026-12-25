@@ -294,9 +294,21 @@ body.chat #main::after{opacity:1}
 .ab ol{margin:0 0 .9em;padding-left:1.5em}
 .ab blockquote{margin:.4em 0 .9em;padding:2px 0 2px 12px;border-left:3px solid var(--line);color:var(--fg2)}
 .ab hr{border:0;border-top:1px solid var(--line);margin:1em 0}
-.ab table{border-collapse:collapse;margin:.4em 0 .9em;font-size:.92em;max-width:100%;display:block;overflow-x:auto}
-.ab th,.ab td{border:1px solid var(--line);padding:5px 11px;text-align:left;vertical-align:top}
+/* Markdown 表格：外层 .tblw 提供圆角外框并充当横向滚动容器，单元格只画内侧分隔线
+   （外框由容器画），overflow 裁剪保证表头底色与单元格不溢出圆角。
+   宽度 fit-content：短表贴合内容宽度，宽表被 max-width 限制后在容器内部滚动。 */
+.ab .tblw{width:fit-content;max-width:100%;margin:.4em 0 .9em;border:1px solid var(--line);border-radius:10px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain}
+/* .ab .tblw 与 .ab>:last-child 同权重且声明更晚，这里显式补回“末项不留底边距” */
+.ab>.tblw:last-child,.abtx>.tblw:last-child{margin-bottom:0}
+.ab .tblw>table{border-collapse:separate;border-spacing:0;margin:0;font-size:.92em}
+.ab th,.ab td{border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:5px 11px;text-align:left;vertical-align:top}
 .ab th{background:var(--hov);font-weight:600;white-space:nowrap}
+/* 最右列不画右边框、tbody 最后一行不画下边框：外框交给 .tblw，避免与外框叠成双线 */
+.ab tr>:last-child{border-right:0}
+.ab tbody tr:last-child>td{border-bottom:0}
+/* 只有表头的流式骨架：空 tbody 不占位，表头下边框收掉，避免与外框底边叠成双线 */
+.ab tbody:empty{display:none}
+.ab .tblw:has(tbody:empty) thead tr>*{border-bottom:0}
 .ab tr:nth-child(even) td{background:color-mix(in srgb,var(--hov) 40%,transparent)}
 .cb{border:.5px solid var(--line);border-radius:10px;overflow:hidden;margin:0 0 .9em;background:var(--side);transition:background-color calc(.6s * var(--animd))}
 .ch2{display:flex;justify-content:space-between;align-items:center;padding:6px 8px 6px 14px;font:12px var(--sans);color:var(--fg2)}
@@ -788,6 +800,10 @@ textarea::placeholder{color:var(--fg2)}
 .tools{min-width:0}
 /* 计划模式开启时的可见标识 */
 #planflag{display:none;align-items:center;gap:4px;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font:12px var(--sans);white-space:nowrap}
+/* 极简模式切换按钮：常驻显示，开启时高亮为强调色 */
+#minflag.on{color:var(--accent)}
+#minflag.on:hover{color:var(--accent)}
+#minflag .minlab{font:12px var(--sans)}
 /* 模型弹层：position:fixed + JS 摆位（placeMM）。原先贴在胶囊上用 absolute
    right:0/bottom:100%，窗口一矮或面板一窄就直接顶出屏幕——fixed 才能按视口
    夹取左上角。 */
@@ -3355,27 +3371,17 @@ body.kbopen{height:var(--vvh,100%)}
   #chat{padding-top:6px}
 }
 
-/* ---- 搜索结果卡片面板（tool card, display.kind === 'search'） ---- */
-.srlist{display:flex;flex-direction:column;gap:10px;padding:12px;max-height:540px;overflow:auto}
+/* ---- 联网搜索结果列表（tool card, display.kind === 'search'） ---- */
+/* 顶部灰字中文引号查询词 + 编号蓝色链接有序列表（参照目标样式：无卡片边框/域名/摘要/外链图标）。 */
+.srlist.sr-links{display:flex;flex-direction:column;gap:8px;padding:10px 12px;max-height:540px;overflow:auto}
 .srppg .srlist{max-height:none}
-.sritem{background:var(--bubble);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
-.srhead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2);min-width:0}
-.srfav{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:linear-gradient(140deg,#4aa3ff,#7a5cff);color:#fff;flex:none}
-.srsrc{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.srdate{flex:none;opacity:.75}
-.srtitle{font-size:15px;font-weight:700;line-height:1.45;color:var(--fg);text-decoration:none;display:block;word-break:break-word}
-a.srtitle:hover{color:var(--accent);text-decoration:underline}
-.srsnip{font-size:13px;line-height:1.65;color:var(--fg2);white-space:pre-wrap;word-break:break-word}
-.srp-empty{color:var(--fg2);font-size:13px;padding:8px 2px}
-/* 搜索档位徽标：quick = 简单事实题的单次轻量搜；deep = 复杂调研 */
-.srdepthrow{display:flex}
-.srdepth{display:inline-flex;align-items:center;font-size:11px;font-weight:600;line-height:18px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--fg2);background:var(--bubble)}
-.srdepth.quick{color:#2f9e6e;border-color:rgba(47,158,110,.45)}
-.srdepth.deep{color:#6d5cff;border-color:rgba(109,92,255,.45)}
-.srlist.sr-quick{gap:8px}
-.srlist.sr-quick .sritem{padding:10px 12px}
-.srlist.sr-quick .srtitle{font-size:14px}
-.srlist.sr-quick .srsnip{font-size:12.5px}
+.srq{color:var(--fg2);font-size:13px;line-height:1.5;word-break:break-word}
+ol.srlinks{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;color:var(--uch1)}
+ol.srlinks li{min-width:0}
+ol.srlinks li::marker{color:var(--uch1)}
+ol.srlinks a{color:var(--uch1);text-decoration:none;display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:0;transition:opacity calc(.16s * var(--animd))}
+ol.srlinks a:hover{text-decoration:underline;border-bottom:0}
+.srp-empty{color:var(--fg2);font-size:13px;padding:2px 2px}
 
 /* ---- 设置 → 搜索供应商管理页（RikkaHub 风格卡片列表） ---- */
 .srppg .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
@@ -3636,7 +3642,7 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
           <textarea id="ta" rows="1" autofocus></textarea>
           <div class="tools">
             <button class="ib" id="attbtn" data-ic="clip" title="添加附件"></button>
-            <span style="position:relative"><button class="ms" id="tb2"><span data-ic="tune" style="display:grid"></span><span id="pml"></span></button><div class="pop" id="tp"></div></span><span id="planflag"></span><span class="fl"></span>
+            <span style="position:relative"><button class="ms" id="tb2"><span data-ic="tune" style="display:grid"></span><span id="pml"></span></button><div class="pop" id="tp"></div></span><span id="planflag"></span><button class="ms" id="minflag" type="button" title=""></button><span class="fl"></span>
             <span style="position:relative"><button class="ms" id="mb"><span id="ml"></span><span data-ic="chev" style="display:grid"></span></button><div class="pop" id="mm"></div></span>
             <button class="ib" id="micbtn" data-ic="mic" title="语音输入"></button>
             <button class="send" id="sd" disabled></button>
@@ -4456,6 +4462,7 @@ const L = {
     att_uploading:'上传中…', att_fail:'附件上传失败：', att_reveal:'点击打开文件所在位置',
     sysprev_empty:'（空 — 下一轮会话将没有 system 提示词）', sysprev_fail:'预览失败：',
     plan_mode:'计划模式', plan_mode_h:'先制定计划，经确认后再执行', plan_badge:'计划',
+    minimal:'极简模式', minimal_h:'精简系统提示词，只暴露 read_file / write_file / bash / glob / grep 五个基础工具', minimal_badge:'极简',
     plan_title:'计划审阅', plan_empty:'暂无计划。开启计划模式后，agent 会先探索环境并提交计划。',
     plan_pending:'待批准', plan_approved:'已批准', plan_changes:'要求修改', plan_exit:'退出计划模式',
     plan_approve:'批准并执行', plan_changes_btn:'要求修改', plan_feedback_ph:'写下修改意见（agent 将在计划模式内修订并提交新版本）…',
@@ -4945,6 +4952,7 @@ const L = {
     att_uploading:'Uploading…', att_fail:'Attachment upload failed: ', att_reveal:'Open file location',
     sysprev_empty:'(empty — the next turn will have no system prompt)', sysprev_fail:'Preview failed: ',
     plan_mode:'Plan mode', plan_mode_h:'Draft a plan first and wait for approval before running', plan_badge:'Plan',
+    minimal:'Minimal mode', minimal_h:'Concise system prompt; only read_file / write_file / bash / glob / grep are exposed', minimal_badge:'Minimal',
     plan_title:'Plan review', plan_empty:'No plan yet. In plan mode the agent explores first and submits a plan.',
     plan_pending:'Pending approval', plan_approved:'Approved', plan_changes:'Changes requested', plan_exit:'Exit plan mode',
     plan_approve:'Approve & run', plan_changes_btn:'Request changes', plan_feedback_ph:'Type feedback (the agent revises and resubmits in plan mode)…',
@@ -5073,7 +5081,7 @@ const DEF = {
   speed:22, cd:650, blur:8, sf:1.5, trStagger:45, trDur:880, trDist:26, charAnim:'rise', anim:1, animOff:false, blurOff:false, stream:true, think:true, toolThink:false, side:true,
   prefs:'', systemPrompt:'', systemPromptRaw:'', model:'', perm:'ask', lvl:2,
   injections:[], builtinTemplate:'', userNickname:'', assistantName:'', locale:'', independentPrompt:false,
-  searchKey:'', anysearchKey:'', spref:'auto', plan:false, mem:true, memAuto:true, followupMode:'queue',
+  searchKey:'', anysearchKey:'', spref:'auto', plan:false, minimal:false, mem:true, memAuto:true, followupMode:'queue',
   searchProviders:[{kind:'anysearch',name:'AnySearch',enabled:true},{kind:'deepseek',name:'DeepSeek',enabled:true},{kind:'engines',name:'多引擎抓取',enabled:true}],
   // 精装修新增：Agent 行为 / 通知 / 会话管理 / 代码块 / 网络与隐私 / 输入
   compactionEnabled:true, compactionPct:85, askAutoResolve:false, keepAwake:false, ctxWarnPct:80,
@@ -5092,10 +5100,12 @@ const DEF = {
 // 本地缓存不落敏感字段：搜索/模型 API Key 只由服务端 /config 下发到内存，
 // localStorage 里即便残留旧版本写入的密钥也在读入时剥掉（A-04）。
 const SECRET_KEYS = ['searchKey', 'anysearchKey'];
+// 会话级开关：只由后端会话元数据驱动，不进全局本地缓存，避免串到别的对话。
+const NONPERSIST_KEYS = ['minimal'];
 function sanitizeSettings(src) {
   const out = {};
   for (const k of Object.keys(src || {})) {
-    if (SECRET_KEYS.includes(k)) continue;
+    if (SECRET_KEYS.includes(k) || NONPERSIST_KEYS.includes(k)) continue;
     if (k === 'profiles' && Array.isArray(src[k])) {
       out.profiles = src[k].map(p => { const q = { ...(p || {}) }; delete q.key; return q; });
       continue;
@@ -5369,6 +5379,15 @@ function apply(pushToServer) {
     if (pf) {
       pf.style.display = S.plan ? 'inline-flex' : 'none';
       pf.textContent = t('plan_badge');
+    }
+  }
+  // 极简模式切换按钮（输入框工具行上，权限模式旁）
+  {
+    const mf = $('#minflag');
+    if (mf) {
+      mf.classList.toggle('on', !!S.minimal);
+      mf.title = t('minimal_h');
+      mf.innerHTML = ic('min') + '<span class="minlab">' + t('minimal_badge') + '</span>';
     }
   }
 
@@ -7963,7 +7982,11 @@ function renderTable(host, text) {
   // 空的 tbody 不占位，看起来就是稳定的骨架。
   tbl.append(thead);
   tbl.append(tbody);
-  host.append(tbl);
+  // 外层 .tblw 负责圆角外框与横向滚动（样式见 .ab .tblw）；table 本身不再做滚动容器。
+  const wrap = document.createElement('div');
+  wrap.className = 'tblw';
+  wrap.append(tbl);
+  host.append(wrap);
 }
 
 function renderList(host, text, ordered, ink, noanim) {
@@ -10338,6 +10361,7 @@ function fillToolCard(e, display, ok, title, animate) {
   // bash 的命令本体由下面的 `$ 命令` 行承担（ZCode 同款），这里绝不能
   // 再贴一遍 `bash({...})` 的 JSON —— 那正是「调用记录里一坨参数」的来源。
   const argsLoud = display.kind !== 'shell' && display.kind !== 'diff' &&
+    display.kind !== 'search' &&
     toolName !== 'bash' && toolName !== 'shell' &&
     !toolName.startsWith('doc_') && e.dataset.args;
   if (argsLoud) {
@@ -10509,46 +10533,25 @@ function fillToolCard(e, display, ok, title, animate) {
     ).join('');
     body.append(d);
   } else if (display.kind === 'search') {
-    // 统一搜索工具的结构化结果：每条 = [来源图标] 来源 · 日期 / 粗体标题 / 灰色摘要，
-    // 纵向单列卡片（参考用户给的「搜索结果」面板样式）。
-    // depth：quick = 简单事实题的单次轻量搜索（少量结果）；deep = 复杂调研。
+    // 联网搜索：顶部灰字中文引号查询词 + 编号蓝色链接有序列表。
+    // 结构化结果来自 deepseek_search / anysearch_search；engines 多源仍是 Plain 纯文本，走默认分支。
     const items = display.items || [];
-    const prov = { anysearch: 'AnySearch', deepseek: 'DeepSeek', engines: (S.lang === 'zh' ? '多引擎' : 'Engines') }[display.provider] || '';
-    const depth = String(display.depth || '');
-    const depthTxt = depth === 'deep' ? (S.lang === 'zh' ? '深度' : 'Deep')
-      : depth === 'quick' ? (S.lang === 'zh' ? '快速' : 'Quick') : '';
-    diff.textContent = (prov ? prov + ' · ' : '') + (depthTxt ? depthTxt + ' · ' : '') + items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
-    const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (err) { return ''; } };
+    const query = String(display.query || '').trim();
     const safeHttp = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+    diff.textContent = items.length + (S.lang === 'zh' ? ' 条结果' : ' results');
     const wrap = document.createElement('div');
-    wrap.className = 'srlist' + (depth === 'quick' || depth === 'deep' ? ' sr-' + depth : '');
-    if (depth) wrap.dataset.depth = depth;
-    const chip = depthTxt
-      ? '<div class="srdepthrow"><span class="srdepth ' + (depth === 'deep' ? 'deep' : 'quick') + '">' +
-        esc(depth === 'deep'
-          ? (S.lang === 'zh' ? '深度搜索 · 多源覆盖' : 'Deep search · multi-source')
-          : (S.lang === 'zh' ? '快速搜索 · 单次轻量' : 'Quick search · single shot')) +
-        '</span></div>'
-      : '';
+    wrap.className = 'srlist sr-links';
+    if (query) wrap.innerHTML = '<div class="srq">“' + esc(query) + '”</div>';
     if (!items.length) {
-      wrap.innerHTML = chip + '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
+      wrap.innerHTML += '<div class="srp-empty">' + esc(S.lang === 'zh' ? '没有搜到结果' : 'No results') + '</div>';
     } else {
-      wrap.innerHTML = chip + items.map(it => {
+      wrap.innerHTML += '<ol class="srlinks">' + items.map(it => {
         const u = safeHttp(it.url);
-        const src = String(it.source || hostOf(it.url) || prov || 'web');
-        const date = String(it.date || '');
-        const initial = (src.trim().slice(0, 1) || 'W').toUpperCase();
         const title = String(it.title || it.url || '');
-        return '<div class="sritem">' +
-          '<div class="srhead"><span class="srfav">' + esc(initial) + '</span>' +
-            '<span class="srsrc">' + esc(src) + '</span>' +
-            (date ? '<span class="srdate">' + esc(date) + '</span>' : '') +
-          '</div>' +
-          (u ? '<a class="srtitle" href="' + esc(u) + '">' + esc(title) + '</a>'
-             : '<div class="srtitle">' + esc(title) + '</div>') +
-          (it.snippet ? '<div class="srsnip">' + esc(String(it.snippet)) + '</div>' : '') +
-        '</div>';
-      }).join('');
+        return '<li>' + (u
+          ? '<a href="' + esc(u) + '" title="' + esc(u) + '">' + esc(title) + '</a>'
+          : '<span>' + esc(title) + '</span>') + '</li>';
+      }).join('') + '</ol>';
     }
     body.append(wrap);
   } else if (display.kind === 'presented') {
@@ -11111,6 +11114,7 @@ async function sendPending(q, atts, mode) {
         permission_mode: S.perm,
         thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
         plan_mode: !!S.plan,
+        minimal_mode: !!S.minimal,
         delivery: mode
       }
     });
@@ -12467,7 +12471,8 @@ async function run(q) {
         permission_mode: S.perm,
         // 契约：永远发 0-3，0 = 显式关闭思考
         thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
-        plan_mode: !!S.plan
+        plan_mode: !!S.plan,
+        minimal_mode: !!S.minimal
       }
     });
     // 等待期间用户切走/新建会话：这个响应不属于当前界面。
@@ -14020,7 +14025,8 @@ async function resendUser(el, text) {
         text: text,
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0))
+        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        minimal_mode: !!S.minimal
       }
     });
     if (gen !== convGen || !conv || conv.id !== sid) return;
@@ -14182,7 +14188,8 @@ async function regenFrom(el, fromArg, keepEl) {
         retry: true,
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0))
+        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        minimal_mode: !!S.minimal
       }
     });
     if (gen !== convGen || !conv || conv.id !== sid) return;
@@ -15157,6 +15164,7 @@ async function loadSessions(quiet) {
       dot: !!s.dot,
       // 会话级系统提示词：右键菜单据此显示「自定义」标记
       sp: s.system_prompt || '',
+      mn: !!s.minimal_mode,
     }));
     renderSidebar();
     refreshTimes();
@@ -15589,6 +15597,9 @@ async function openSession(id, focusMsg) {
     }
     const cv = CONVS.find(c => c.id === id) || {};
     conv = { id, title: cv.t || '', workspace: res.workspace || cv.ws || '' };
+    // 极简模式随会话恢复：优先 messages 接口下发的 minimalMode，回落到侧栏记录。
+    S.minimal = !!(res.minimalMode ?? cv.mn);
+    apply();
     // 计划模式草稿/版本：刷新、切会话后从后端恢复。
     loadPlan();
     // 侧边栏绑定到对话：切到这个会话就换回它自己的那一套标签。
@@ -16845,6 +16856,7 @@ function newChat() {
   stopTurnProbe();
   sync();
   conv = null;
+  S.minimal = false;
   PLAN = null; PLAN_VER = null; closePlan(); renderPlan();
   // 新对话有自己的侧栏记录（__none__ 槽）；上一会话的那一套已经写盘。
   spConvSync();
@@ -17351,7 +17363,9 @@ function tpRender() {
   ).join('') +
   '<div class="csep" style="margin:6px 7px"></div>' +
   '<div class="mi" data-plan="1"><div>' + t('plan_mode') + '<small>' + t('plan_mode_h') + '</small></div>' +
-  (S.plan ? ic('check') : '') + '</div>';
+  (S.plan ? ic('check') : '') + '</div>' +
+  '<div class="mi" data-min="1"><div>' + t('minimal') + '<small>' + t('minimal_h') + '</small></div>' +
+  (S.minimal ? ic('check') : '') + '</div>';
 }
 $('#tb2').onclick = e => {
   e.stopPropagation();
@@ -17369,12 +17383,29 @@ $('#tp').onclick = e => {
     toast(t('plan_mode') + ' · ' + (S.plan ? 'ON' : 'OFF'));
     return;
   }
+  if (e.target.closest('[data-min]')) {
+    toggleMinimal();
+    return;
+  }
   const x = e.target.closest('[data-pk]');
   if (!x) return;
   S.perm = x.dataset.pk;
   apply();
   tpRender();
 };
+// 极简模式：切换当前会话的极简开关，随会话落库。
+function toggleMinimal() {
+  S.minimal = !S.minimal;
+  if (conv && conv.id) {
+    const c = CONVS.find(x => x.id === conv.id);
+    if (c) c.mn = S.minimal;
+    api('/sessions/' + conv.id, { method: 'PATCH', body: { minimal_mode: S.minimal } }).catch(() => {});
+  }
+  apply();
+  tpRender();
+  toast(t('minimal') + ' · ' + (S.minimal ? 'ON' : 'OFF'));
+}
+$('#minflag').onclick = toggleMinimal;
 /* #comp 定位：始终以 bottom:0 为锚，落地页再用像素级 --comp-shift 上移居中。
    旧写法用 bottom:50% + translateY(50%)，百分比随 #comp 实时高度变化，
    落地页内容收起/展开（输入多行、问答面板）时会连同 0.8s 过渡一起抖动。 */

@@ -36,6 +36,12 @@ pub(crate) struct ChatReq {
     /// `rpcId`；不带就只是少一个回显，消息本身照常落库。
     #[serde(default, alias = "request_id")]
     rpc_id: String,
+    /// 极简模式：会话级开关。
+    ///
+    /// `Some(v)`：本轮按 v 走，并把 v 写回会话元数据；`None`（调用方未携带，
+    /// 如侧聊/自动化/其他客户端）：沿用会话已存元数据，读不到按 false，不覆盖存储。
+    #[serde(default)]
+    minimal_mode: Option<bool>,
 }
 
 pub(crate) async fn chat(
@@ -82,6 +88,23 @@ pub(crate) async fn chat(
     } else {
         req.permission_mode.clone()
     };
+    // 极简模式：Some(v) 落进会话元数据并用于本轮；None（未携带字段，如侧聊/
+    // 自动化/其他客户端）沿用会话已存元数据，读不到按 false，不覆盖存储。
+    let minimal = match req.minimal_mode {
+        Some(v) => {
+            let _ = state
+                .store
+                .update_meta(&sid, |m| m.minimal_mode = v)
+                .await;
+            v
+        }
+        None => state
+            .store
+            .load_readonly(&sid)
+            .await
+            .map(|s| s.meta.minimal_mode)
+            .unwrap_or(false),
+    };
     let opts = TurnOptions {
         model_sel: req.model.clone(),
         permission_mode: mode,
@@ -89,6 +112,7 @@ pub(crate) async fn chat(
         thinking_level: req.thinking_level.min(3),
         plan_mode: req.plan_mode,
         rpc_id: req.rpc_id.clone(),
+        minimal_mode: minimal,
         ..TurnOptions::default()
     };
 

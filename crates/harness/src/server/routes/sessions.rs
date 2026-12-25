@@ -235,10 +235,17 @@ pub(crate) async fn retry_message(
     }
     // 权限模式沿用全局配置（与 /api/chat 无显式模式时一致），而不是
     // current_turn_options —— 唤醒/重试链会残留上一轮的 ask，把本该
-    // 自动执行的工具卡进确认门。
+    // 自动执行的工具卡进确认门。极简模式沿用会话自身保存的开关。
     let mode = state.config.read().await.permission_mode.clone();
+    let minimal = state
+        .store
+        .load_readonly(&id)
+        .await
+        .map(|s| s.meta.minimal_mode)
+        .unwrap_or(false);
     let opts = TurnOptions {
         permission_mode: mode,
+        minimal_mode: minimal,
         ..TurnOptions::default()
     };
     match state.agent.start_turn(&id, "", Vec::new(), opts).await {
@@ -334,19 +341,16 @@ pub(crate) async fn session_messages(
     // normParts 也根本不消费 Image。会话大到几十 MB 时，这两份重复内容会让
     // WebView 的 JSON 解析直接 OOM；`?ui=1` 专供界面使用，其他客户端仍走原格式。
     if ui {
-        let workspace = state
-            .store
-            .load_readonly(&id)
-            .await
-            .map(|s| s.meta.workspace)
-            .unwrap_or_default();
+        let snapshot = state.store.load_readonly(&id).await;
+        let workspace = snapshot.as_ref().map(|s| s.meta.workspace.as_str()).unwrap_or_default();
+        let minimal = snapshot.as_ref().map(|s| s.meta.minimal_mode).unwrap_or(false);
         let messages = stored.into_iter().map(compact_message_for_ui).collect::<Vec<_>>();
         // 压缩归档只下发元数据（id/created_at/folded/manual/summary），正文按需走
         // GET /api/sessions/{id}/compactions/{cid} 懒取——避免每次打开会话把全部
         // 归档正文塞进主 messages 响应（OOM 老问题）。
         let compactions = state.store.compaction_meta(&id).await;
         return Json(json!({"messages": messages, "turnStats": turn_stats,
-            "compactions": compactions, "workspace": workspace})).into_response();
+            "compactions": compactions, "workspace": workspace, "minimalMode": minimal})).into_response();
     }
     // `neutral` 必须由已经裁过的 `stored` 来算：让 store 自己再读一遍全文
     // 会把刚省下的几十 MB 又发一次。
@@ -749,6 +753,9 @@ pub(crate) struct PatchSession {
     /// 侧栏状态小球的「未读」位：进会话时前端 PATCH false 消费。
     #[serde(default)]
     dot: Option<bool>,
+    /// 极简模式开关（会话级）。
+    #[serde(default)]
+    minimal_mode: Option<bool>,
 }
 
 pub(crate) async fn patch_session(
@@ -775,6 +782,9 @@ pub(crate) async fn patch_session(
             }
             if let Some(d) = r.dot {
                 m.dot = d;
+            }
+            if let Some(mn) = r.minimal_mode {
+                m.minimal_mode = mn;
             }
         })
         .await;
