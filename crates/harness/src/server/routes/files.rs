@@ -63,12 +63,17 @@ async fn within_allowed_roots(state: &SharedState, p: &std::path::Path) -> bool 
             allowed_roots.push(std::path::PathBuf::from(s.workspace));
         }
     }
-    // 当前配置的工作区即使还没开过任何会话，也要允许：文件树右键
+    // 当前配置的工作区与用户保存的工作区列表也要允许：文件树右键
     // 「在文件夹中显示」在首会话之前就可用，否则会以「不在工作区」被拒。
     {
         let cfg = state.config.read().await;
         if !cfg.workspace.is_empty() {
             allowed_roots.push(std::path::PathBuf::from(&cfg.workspace));
+        }
+        for w in &cfg.workspaces {
+            if !w.is_empty() {
+                allowed_roots.push(std::path::PathBuf::from(w));
+            }
         }
     }
     allowed_roots
@@ -229,12 +234,66 @@ pub(crate) fn is_image_name(name: &str) -> bool {
 ///
 /// Falls back to the process's current directory, matching how the agent
 /// runtime resolves an empty `workspace` setting.
+/// 当前工作区（尚未配置工作区时退回进程 CWD）。
+/// 注意：文件预览/读取如果来自某个历史会话，可以显式带 `root=<会话工作区>`，
+/// 见 `allowed_workspace`；否则老会话里的相对路径文件卡片会被错误地解析到
+/// 当前工作区，预览变成「只显示路径」、打开/定位报 file not found。
 pub(crate) async fn workspace_root(state: &AppState) -> std::path::PathBuf {
     let ws = state.config.read().await.workspace.clone();
     if ws.is_empty() {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     } else {
         std::path::PathBuf::from(ws)
+    }
+}
+
+/// 两个路径是否指向同一个根目录（Windows 大小写不敏感，兼容 `/` 与 `\`）。
+fn same_root(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let ca = a.canonicalize().ok();
+    let cb = b.canonicalize().ok();
+    let aa = ca.as_deref().unwrap_or(a);
+    let bb = cb.as_deref().unwrap_or(b);
+    crate::permission::inside_workspace(aa, bb)
+        && crate::permission::inside_workspace(bb, aa)
+}
+
+/// 校验前端显式传来的工作区根：只允许当前工作区或任一历史会话用过的工作区，
+/// 避免把文件读取接口变成任意目录读取入口。与 `/files/open`、`/files/reveal`
+/// 共用「历史会话工作区也在允许范围内」的口径。
+async fn allowed_workspace(state: &SharedState, raw: &str) -> Option<std::path::PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = std::path::PathBuf::from(raw);
+    let cur = workspace_root(state).await;
+    if same_root(&cur, &p) {
+        return Some(p);
+    }
+    for s in state.store.list("").await {
+        if !s.workspace.is_empty() && same_root(std::path::Path::new(&s.workspace), &p) {
+            return Some(p);
+        }
+    }
+    let cfg = state.config.read().await;
+    if !cfg.workspace.is_empty() && same_root(std::path::Path::new(&cfg.workspace), &p) {
+        return Some(p);
+    }
+    for w in &cfg.workspaces {
+        if !w.is_empty() && same_root(std::path::Path::new(w), &p) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 读取预览请求的工作区根：未传 `root` 时沿用当前工作区。
+async fn root_for_read(state: &SharedState, q: &std::collections::HashMap<String, String>) -> Result<std::path::PathBuf, Response> {
+    match q.get("root").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(raw) => allowed_workspace(state, raw)
+            .await
+            .ok_or_else(|| bad_request("root is not an allowed workspace")),
+        None => Ok(workspace_root(state).await),
     }
 }
 
@@ -269,7 +328,10 @@ pub(crate) async fn fs_file(
     State(state): State<SharedState>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let ws = workspace_root(&state).await;
+    let ws = match root_for_read(&state, &q).await {
+        Ok(ws) => ws,
+        Err(resp) => return resp,
+    };
     let path = q.get("path").cloned().unwrap_or_default();
     let offset = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(1);
     let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(500);
@@ -388,7 +450,10 @@ pub(crate) async fn fs_raw(
     if !check_auth(&headers, None, &state) {
         return unauthorized();
     }
-    let ws = workspace_root(&state).await;
+    let ws = match root_for_read(&state, &q).await {
+        Ok(ws) => ws,
+        Err(resp) => return resp,
+    };
     let path = q.get("path").cloned().unwrap_or_default();
     match crate::wsfs::read_image(&ws, &path) {
         Ok((bytes, mime, _name)) => {

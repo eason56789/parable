@@ -7242,6 +7242,7 @@ async function inline(cur, text, sig, inst, sp0) {
     a.dataset.pffile = '1';
     a.dataset.rel = f.rel;
     a.dataset.abs = f.abs;
+    a.dataset.root = f.root || '';
     a.dataset.name = f.name;
     a.dataset.label = label;
     if (f.title) a.dataset.title = f.title;
@@ -7409,6 +7410,7 @@ function iwrite(st, text, sig) {
     a.dataset.pffile = '1';
     a.dataset.rel = f.rel;
     a.dataset.abs = f.abs;
+    a.dataset.root = f.root || '';
     a.dataset.name = f.name;
     a.dataset.label = label;
     if (f.title) a.dataset.title = f.title;
@@ -8010,8 +8012,9 @@ function renderBlock(host, text, ink, noanim = true) {
     if (!key || seen.has(key)) return;
     seen.add(key);
     a.dataset.pfc = '1';
-    const f = { rel: a.dataset.rel || '', abs: a.dataset.abs || '', name: a.dataset.name || '',
-      previewable: pfCanPreview(a.dataset.name), label: a.dataset.label || '', title: a.dataset.title || '' };
+    const f = { rel: a.dataset.rel || '', abs: a.dataset.abs || '', root: a.dataset.root || '',
+      name: a.dataset.name || '', previewable: pfCanPreview(a.dataset.name),
+      label: a.dataset.label || '', title: a.dataset.title || '' };
     f.desc = pfDesc(f, f.label, f.title);
     files.push(f);
   }));
@@ -9370,7 +9373,7 @@ function buildChangeBar(ck, sid) {
       e.stopPropagation();
       // 「打开」= 在侧栏文件面板里定位到该文件（不是系统编辑器打开）。
       // 先用侧栏文件标签打开其所在目录，再让面板自己选中文件。
-      openInFilesPane(path);
+      openInFilesPane(path, pfRoot());
     };
   });
   const undoBtn = bar.querySelector('.chg-u');
@@ -9400,10 +9403,12 @@ function buildChangeBar(ck, sid) {
  * 面板按目录浏览：先打开文件所在目录，再让文件面板选中该文件。路径统一
  * 成 `/` 分隔（后端返回 Windows 反斜杠路径，面板用的是前者）。
  */
-function openInFilesPane(path) {
+function openInFilesPane(path, root) {
   const norm = String(path).replace(/\\/g, '/');
   const slash = norm.lastIndexOf('/');
   const dir = slash >= 0 ? norm.slice(0, slash) : '';
+  // 会话自己的工作区（老会话可能和当前工作区不同）；不传则沿用当前工作区。
+  const rootNorm = String(root || '').replace(/[\\/]+$/, '');
   // 复用同一个「文件」标签，避免每点一次文件就多开一个同名标签。
   const ex = SP.tabs.find(x => x.kind === 'files');
   let tab;
@@ -9414,14 +9419,15 @@ function openInFilesPane(path) {
     SP.active = tab.id;
     tab.st.path = dir;
     tab.st.q = '';
+    tab.st.root = rootNorm;
     // 复用标签时也切到「只看正文」：从工作区打开的文件不需要侧栏文件列表。
     tab.st.previewOnly = true;
     spRender();
   } else {
-    tab = spOpen('files', { path: dir, previewOnly: true });
+    tab = spOpen('files', { path: dir, previewOnly: true, root: rootNorm });
   }
   // spFilesOpen 需要目录树就绪后才能选中文件，放到下一帧再调。
-  setTimeout(() => { try { spFilesOpen(tab, norm); } catch (e) { /* 目录还没加载好就算了 */ } }, 60);
+  setTimeout(() => { try { spFilesOpen(tab, norm, rootNorm); } catch (e) { /* 目录还没加载好就算了 */ } }, 60);
   return tab;
 }
 
@@ -10060,6 +10066,12 @@ function pfExt(name) {
   return s.includes('.') ? s.split('.').pop() : '';
 }
 function pfCanPreview(name) { return !PF_BINARY_EXTS.has(pfExt(name)); }
+/** 当前会话自己的工作区根：文件卡片里的相对路径必须按会话工作区解析，
+ *  否则切到别的/空工作区后再看老会话，相对路径会被拼到当前工作区下，
+ *  预览变成错误里只剩一条路径、打开/定位报 file not found。 */
+function pfRoot() {
+  return String((conv && conv.workspace) || R2.root || '').replace(/[\\/]+$/, '');
+}
 async function pfOpenNative(abs) {
   if (!abs) return;
   try { await api('/files/open', { method: 'POST', body: { path: abs } }); }
@@ -10109,16 +10121,17 @@ function pfLocalLink(href) {
   if (!base || base === '.' || base === '..') return null;
   if (!/\.[A-Za-z0-9]{1,10}$/.test(base)) return null;
   let rel = '', abs = s;
+  const root = String(pfRoot() || '').replace(/[\\/]+$/, '').replace(/\\/g, '/');
   if (isAbs) {
     // 工作区内的绝对路径裁成相对路径；工作区外 rel 留空，abs 原样。
-    const root = String(R2.root || '').replace(/[\\/]+$/, '').replace(/\\/g, '/');
     const rs = s.replace(/\\/g, '/');
-    if (root && (rs === root || rs.startsWith(root + '/'))) rel = rs.slice(root.length + 1);
+    const rl = root.toLowerCase(), sl = rs.toLowerCase();
+    if (root && (sl === rl || sl.startsWith(rl + '/'))) rel = rs.slice(root.length + 1);
   } else {
     rel = s.replace(/^[./]+/, '');
-    abs = r2AbsPath(rel);
+    abs = r2AbsPath(rel, root);
   }
-  return { rel, abs, name: base, previewable: pfCanPreview(base), label: '', title: '', desc: '' };
+  return { rel, abs, name: base, previewable: pfCanPreview(base), root, label: '', title: '', desc: '' };
 }
 
 /** 卡片说明文案：Markdown title 优先；否则链接文字与文件名不同则用链接文字；
@@ -10151,7 +10164,7 @@ function pfFileCardEl(f, desc) {
     '</div></div>';
   const hit = card.querySelector('.pf-hit');
   hit.onclick = () => {
-    if (canPrev && f.rel) { try { openInFilesPane(f.rel); return; } catch (err) { /* 回退默认应用 */ } }
+    if (canPrev && f.rel) { try { openInFilesPane(f.rel, f.root || pfRoot()); return; } catch (err) { /* 回退默认应用 */ } }
     pfOpenNative(f.abs);
   };
   card.querySelector('[data-act="open"]').onclick = ev => { ev.stopPropagation(); pfOpenNative(f.abs); };
@@ -10540,7 +10553,7 @@ function fillToolCard(e, display, ok, title, animate) {
       grid.className = 'pfgrid' + (files.length === 1 ? ' pf-single' : '');
       shown.forEach(f => {
         const rel = String(f.rel || f.name || '');
-        const abs = r2AbsPath(String(f.path || rel));
+        const abs = r2AbsPath(String(f.path || rel), pfRoot());
         const name = String(f.name || rel.slice(rel.lastIndexOf('/') + 1) || rel);
         const canPrev = pfCanPreview(name);
         const ext = pfExt(name).toUpperCase();
@@ -10562,7 +10575,7 @@ function fillToolCard(e, display, ok, title, animate) {
           '</div></div>';
         const hit = card.querySelector('.pf-hit');
         hit.onclick = () => {
-          if (canPrev && rel) { try { openInFilesPane(rel); return; } catch (err) { /* 回退到默认应用 */ } }
+          if (canPrev && rel) { try { openInFilesPane(rel, pfRoot()); return; } catch (err) { /* 回退到默认应用 */ } }
           pfOpenNative(abs);
         };
         card.querySelector('[data-act="open"]').onclick = ev => { ev.stopPropagation(); pfOpenNative(abs); };
@@ -12272,7 +12285,7 @@ document.addEventListener('click', e => {
   e.preventDefault();
   e.stopImmediatePropagation();
   const rel = a.dataset.rel || '', abs = a.dataset.abs || '', name = a.dataset.name || '';
-  if (pfCanPreview(name) && rel) { try { openInFilesPane(rel); return; } catch (err) { /* 回退默认应用 */ } }
+  if (pfCanPreview(name) && rel) { try { openInFilesPane(rel, a.dataset.root || pfRoot()); return; } catch (err) { /* 回退默认应用 */ } }
   pfOpenNative(abs);
 }, true);
 
@@ -12406,7 +12419,7 @@ async function run(q) {
 
   const title = q ? q.slice(0, 28) : (atts[0] ? atts[0].name : '附件');
   if (!conv) {
-    conv = { id: null, title, workspace: '', pendingText: q || '' };
+    conv = { id: null, title, workspace: WS.workspace || '', pendingText: q || '' };
     document.body.classList.add('chat');
     $('#ttl').textContent = noEmoji(title);
     apply();
@@ -15560,7 +15573,8 @@ async function openSession(id, focusMsg) {
       await sleep(A(300));
       if (my !== openTok) return;
     }
-    conv = { id, title: (CONVS.find(c => c.id === id) || {}).t || '' };
+    const cv = CONVS.find(c => c.id === id) || {};
+    conv = { id, title: cv.t || '', workspace: res.workspace || cv.ws || '' };
     // 计划模式草稿/版本：刷新、切会话后从后端恢复。
     loadPlan();
     // 侧边栏绑定到对话：切到这个会话就换回它自己的那一套标签。
@@ -23540,14 +23554,15 @@ async function spFilesSearch(tab) {
   });
 }
 
-async function spFilesOpen(tab, path) {
+async function spFilesOpen(tab, path, root) {
   const host = $('#spbody');
   const box = host && host.querySelector('#spf-file');
   if (!box) return;
   box.innerHTML = '<div class="spempty">…</div>';
+  const rootQ = root ? '&root=' + encodeURIComponent(root) : '';
   let res;
   try {
-    res = await api('/fs/file?path=' + encodeURIComponent(path));
+    res = await api('/fs/file?path=' + encodeURIComponent(path) + rootQ);
   } catch (e) {
     box.innerHTML = '<div class="spempty">' + esc(e.message) + '</div>';
     return;
@@ -23558,9 +23573,9 @@ async function spFilesOpen(tab, path) {
   // 后端按魔数判过：是图片就渲染成可点开的预览，而不是拿二进制当文本。
   if (f.image) {
     tab.st.path = f.path;
-    const src = '/api/fs/raw?path=' + encodeURIComponent(f.path);
+    const src = '/api/fs/raw?path=' + encodeURIComponent(f.path) + rootQ;
     // 工作区绝对路径：右键「在资源管理器中打开」和「添加到聊天」都要它。
-    const abs = r2AbsPath(f.path);
+    const abs = r2AbsPath(f.path, root || R2.root || '');
     box.innerHTML =
       '<div class="spfmeta spimgmeta">' +
         ic('img') + '<span>' + esc(f.path) + '</span>' +
@@ -23656,7 +23671,7 @@ async function spRenderChanges(host, tab) {
         '<span class="btns"><button class="spbtn" data-a="open">' + esc(t('sp_changes_open')) + '</button></span>' +
       '</div><div class="spch-body"><div class="spempty">…</div></div>';
     view.querySelector('[data-a="open"]').onclick = () => {
-      openInFilesPane(active);
+      openInFilesPane(active, pfRoot());
     };
     const body = view.querySelector('.spch-body');
     try {
@@ -28225,11 +28240,12 @@ const R2_CTX_ICON = {
   folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.3h3.9l1.25 1.5h6.45v6.9H2.2z"/></svg>'
 };
 
-/** 把工作区相对路径拼成绝对路径：后端 reveal 校验的是真实存在且落在工作区内的路径。 */
-function r2AbsPath(p) {
+/** 把工作区相对路径拼成绝对路径：后端 reveal 校验的是真实存在且落在工作区内的路径。
+ *  rootOverride 传会话自己的工作区；不传沿用当前工作区 R2.root。 */
+function r2AbsPath(p, rootOverride) {
   if (!p) return p;
   if (/^([A-Za-z]:[\\/]|\\\\|\/)/.test(p)) return p;
-  const root = (R2.root || '').replace(/[\\/]+$/, '');
+  const root = String(rootOverride != null ? rootOverride : (R2.root || '')).replace(/[\\/]+$/, '');
   if (!root) return p;
   return root + (root.includes('\\') ? '\\' : '/') + p.replace(/^[\\/]+/, '');
 }

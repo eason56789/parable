@@ -334,13 +334,19 @@ pub(crate) async fn session_messages(
     // normParts 也根本不消费 Image。会话大到几十 MB 时，这两份重复内容会让
     // WebView 的 JSON 解析直接 OOM；`?ui=1` 专供界面使用，其他客户端仍走原格式。
     if ui {
+        let workspace = state
+            .store
+            .load_readonly(&id)
+            .await
+            .map(|s| s.meta.workspace)
+            .unwrap_or_default();
         let messages = stored.into_iter().map(compact_message_for_ui).collect::<Vec<_>>();
         // 压缩归档只下发元数据（id/created_at/folded/manual/summary），正文按需走
         // GET /api/sessions/{id}/compactions/{cid} 懒取——避免每次打开会话把全部
         // 归档正文塞进主 messages 响应（OOM 老问题）。
         let compactions = state.store.compaction_meta(&id).await;
         return Json(json!({"messages": messages, "turnStats": turn_stats,
-            "compactions": compactions})).into_response();
+            "compactions": compactions, "workspace": workspace})).into_response();
     }
     // `neutral` 必须由已经裁过的 `stored` 来算：让 store 自己再读一遍全文
     // 会把刚省下的几十 MB 又发一次。
