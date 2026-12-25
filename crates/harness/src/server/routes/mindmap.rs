@@ -841,6 +841,6 @@ pub(crate) async fn mindmap_ai_edit(
             "mapId": id,
         }))
         .into_response(),
-        Err(e) => server_error(e),
+        Err(e) => map_err(e),
     }
 }

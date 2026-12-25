@@ -256,6 +256,14 @@
       .replace(/&amp;/g, '&');
   }
 
+  /** 只允许 http/https/mailto 链接，挡住 javascript:/data: 等危险协议。 */
+  function safeLink(v) {
+    if (v == null) return null;
+    var s = String(v).trim();
+    if (!s) return null;
+    return /^(https?:\/\/|mailto:)/i.test(s) ? s : null;
+  }
+
   function listContains(list, v) { return list.indexOf(v) >= 0; }
 
   /* ------------------------------------------------------------------ */
@@ -281,8 +289,10 @@
       tags: Array.isArray(partial.tags) ? partial.tags.slice() : [],
       assignee: partial.assignee == null ? null : partial.assignee,
       taskId: partial.taskId == null ? null : partial.taskId,
-      link: partial.link == null ? null : partial.link,
-      position: isObj(partial.position) ? { x: partial.position.x, y: partial.position.y } : null,
+      link: safeLink(partial.link),
+      position: isObj(partial.position) && isFinite(Number(partial.position.x)) && isFinite(Number(partial.position.y))
+        ? { x: Number(partial.position.x), y: Number(partial.position.y) }
+        : null,
       createdBy: partial.createdBy || 'user',
       updatedAt: partial.updatedAt || 0
     };
@@ -588,7 +598,7 @@
     }
     function freshEdgeId() {
       var id = 'e-' + edgeSeq++;
-      while (nodeById(draft, id)) id = 'e-' + edgeSeq++;
+      while (draft.edges.some(function (e) { return e.id === id; })) id = 'e-' + edgeSeq++;
       return id;
     }
 
@@ -1605,6 +1615,7 @@
     stats: stats,
     activityText: activityText,
     fmtTime: fmtTime,
-    uid: uid
+    uid: uid,
+    safeLink: safeLink
   };
 });

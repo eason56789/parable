@@ -462,14 +462,15 @@
       const lines = [];
       lines.push(zh ? '【思维导图 AI 编辑】' : '[Mindmap AI Edit]');
       if (map) {
-        lines.push((zh ? '导图：' : 'Map: ') + '「' + escHtml(map.title || '') + '」' +
-          ' (id: ' + escHtml(map.id || '') + ', revision: ' + escHtml(map.revision || 0) + ')');
+        // 纯文本剪贴板内容不做 HTML 转义，否则 & < > 会变成实体乱码。
+        lines.push((zh ? '导图：' : 'Map: ') + '「' + String(map.title || '') + '」' +
+          ' (id: ' + String(map.id || '') + ', revision: ' + String(map.revision || 0) + ')');
       }
       if (selNode && state.contextEnabled) {
         const path = nodePath(map, selNode.id);
-        lines.push((zh ? '选中节点：' : 'Selected node: ') + '「' + escHtml(selNode.text) + '」' +
-          (path ? '（路径：' + escHtml(path) + '）' : '') +
-          ' (id: ' + escHtml(selNode.id) + ')');
+        lines.push((zh ? '选中节点：' : 'Selected node: ') + '「' + String(selNode.text || '') + '」' +
+          (path ? '（路径：' + String(path) + '）' : '') +
+          ' (id: ' + String(selNode.id || '') + ')');
       }
       const instr = state.draft.trim() || state.lastInstruction;
       if (instr) lines.push((zh ? '指令：' : 'Instruction: ') + instr);

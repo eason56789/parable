@@ -168,7 +168,9 @@ MindMapSnapshot { "revision": 3, "at": 0, "by": "user", "byName": "用户", "lab
 { "op": "add_edge", "id": "e-1"?, "source": "n-2", "target": "n-4", "label": "", "kind": "relation", "style": "solid", "color": null, "arrow_start": false, "arrow_end": true }
 { "op": "update_edge", "edge_id": "e-1", "label"?, "kind"?, "style"?, "color"?, "arrow_start"?, "arrow_end"?, "clear_fields"?: ["color","label"] }
 { "op": "delete_edge", "edge_id": "e-1" }
-{ "op": "update_map", "title"?, "description"?, "layout"?, "theme"?: {..完整 MindMapTheme..}, "settings"?: {..完整 MindMapSettings..} }
+{ "op": "update_map", "title"?, "description"?, "layout"?, "theme"?: {..MindMapTheme 的部分字段补丁..}, "settings"?: {..MindMapSettings 的部分字段补丁..} }
+// update_map 的 theme / settings 为「部分合并补丁」：只覆盖出现的字段，未出现的字段沿用当前值；合并后再 validate_theme / validate_settings。
+// add_node 的 index：在当前兄弟按 order 排序后的序列中插入（0=最前，缺省=末尾），插入点之后的兄弟 order 顺延 +1。
 { "op": "set_tree", "keep_root": true, "tree": { "text": "根", "note"?, "icon"?, "color"?, "status"?, "priority"?, "tags"?, "children"?: [ ...递归同结构... ] } }
 // set_tree 重建整棵树：keep_root=true 复用 rootId；清空旧 edges；所有节点重新生成 id（根保留 id）；清空所有旧 position（除非显式给 pos? 不支持）；order 归一化。
 ```

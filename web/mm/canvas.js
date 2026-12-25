@@ -590,14 +590,23 @@
         metaEl.appendChild(note);
       }
       if (node.link) {
-        var link = document.createElement("a");
-        link.className = "mm-node-link-ico";
-        link.title = node.link;
-        link.textContent = "🔗";
-        link.href = "#";
-        link.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-        link.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); });
-        metaEl.appendChild(link);
+        var safeUrl = MM.core && typeof MM.core.safeLink === "function" ? MM.core.safeLink(node.link) : null;
+        if (safeUrl) {
+          var link = document.createElement("a");
+          link.className = "mm-node-link-ico";
+          link.title = safeUrl;
+          link.textContent = "🔗";
+          link.href = safeUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+          link.addEventListener("click", function (e) {
+            e.preventDefault(); e.stopPropagation();
+            if (typeof host.openLink === "function") host.openLink(safeUrl);
+            else if (typeof window !== "undefined") window.open(safeUrl, "_blank", "noopener,noreferrer");
+          });
+          metaEl.appendChild(link);
+        }
       }
       if (node.assignee) {
         var ass = document.createElement("span");
@@ -1302,8 +1311,10 @@
       var ed = state.editing;
       if (!ed) return;
       ed.cancelled = true;
-      if (ed.textarea.parentNode) ed.textarea.parentNode.removeChild(ed.textarea);
+      // 必须先清 state.editing：removeChild 会同步触发 blur → commitEdit，重入时直接返回，
+      // 否则 commitEdit 先移除了 textarea，这里的 removeChild 会抛 NotFoundError。
       state.editing = null;
+      if (ed.textarea && ed.textarea.parentNode) ed.textarea.parentNode.removeChild(ed.textarea);
       if (!silent) render();
     }
 
@@ -1614,7 +1625,11 @@
       setHighlight: setHighlight,
       startConnect: startConnect,
       getMap: getMap,
-      beginEdit: beginEdit
+      beginEdit: beginEdit,
+      // 与 app / host 调用方对齐的别名（app.editNode / app.onResize / SSE 编辑保护）。
+      editNode: beginEdit,
+      resize: onResize,
+      isEditing: function () { return !!(state.editing && !state.editing.cancelled); }
     };
   }
 

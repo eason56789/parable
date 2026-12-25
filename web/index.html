@@ -7013,6 +7013,12 @@ function bindTeamPage(root) {
       onOpenChat: () => {
         try { if (MM.app && MM.app.unmount) MM.app.unmount(); } catch (e) {}
         go(null);
+      },
+      openLink: (url) => {
+        try {
+          if (/^https?:\/\//i.test(url)) openExternal(url);
+          else if (/^mailto:/i.test(url)) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click(); }
+        } catch (e) {}
       }
     }).catch(err => {
       host.innerHTML = '<div class="mm-empty">' + esc(String(err && err.message || err)) + '</div>';

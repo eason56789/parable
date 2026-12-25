@@ -245,6 +245,7 @@ var app = {
 
   els: {},
   timers: {},
+  modals: [],
   mq: null,
   disposed: false
 };
@@ -820,10 +821,20 @@ function isStaleError(e) {
   return msg.indexOf('stale revision') >= 0 || msg.indexOf('409') >= 0;
 }
 
-var REPLAYABLE_OPS = { update_node: 1, set_position: 1, update_map: 1, clear_positions: 1 };
+var REPLAYABLE_OPS = { update_node: 1, set_position: 1, update_map: 1, clear_positions: 1, add_node: 1 };
 
 function replayable(ops) {
   return ops.every(function (o) { return REPLAYABLE_OPS[o.op]; });
+}
+
+// 所有写请求（批量 ops、undo/redo）挂在同一条串行链上。
+// 队列内部保存的链永远处于 fulfilled 状态，失败只把 rejection 交给本次调用方，
+// 这样一次失败不会让后续编辑静默不提交。
+function enqueue(fn) {
+  var chain = app.opChain || Promise.resolve();
+  var next = chain.then(fn, fn);
+  app.opChain = next.then(function () {}, function () {});
+  return next;
 }
 
 function applyOps(ops, opts) {
@@ -832,9 +843,7 @@ function applyOps(ops, opts) {
   if (!ops.length) return Promise.resolve();
   opts = opts || {};
 
-  var chain = app.opChain || Promise.resolve();
-  app.opChain = chain.then(function () { return doApplyOps(ops, opts); });
-  return app.opChain;
+  return enqueue(function () { return doApplyOps(ops, opts); });
 }
 
 function doApplyOps(ops, opts) {
@@ -933,40 +942,40 @@ function refreshMap() {
     .catch(function () {});
 }
 
-function undo() {
+function doUndoRedo(kind) {
   if (!app.map) return Promise.resolve();
   app.saving = true; renderToolbar();
-  return api('/mindmaps/' + encodeURIComponent(app.activeId) + '/undo', {
-    method: 'POST', body: { session_id: sessionId(), expected_revision: app.map.revision }
-  }).then(function (resp) {
-    app.saving = false;
-    app.map = resp.map || app.map;
-    if (resp.maps) app.maps = resp.maps;
-    normalizeState();
-    renderAll();
-  }).catch(function (e) {
-    app.saving = false;
-    toast(String((e && e.message) || e));
-    return Promise.reject(e);
-  });
+  var retried = false;
+  function run() {
+    return api('/mindmaps/' + encodeURIComponent(app.activeId) + '/' + kind, {
+      method: 'POST', body: { session_id: sessionId(), expected_revision: app.map.revision }
+    }).then(function (resp) {
+      app.saving = false;
+      app.map = resp.map || app.map;
+      if (resp.maps) app.maps = resp.maps;
+      normalizeState();
+      renderAll();
+      return resp;
+    }).catch(function (e) {
+      if (isStaleError(e) && !retried) {
+        retried = true;
+        return refreshMap().then(function () { return run(); });
+      }
+      app.saving = false;
+      renderToolbar();
+      toast(String((e && e.message) || e));
+      return null;
+    });
+  }
+  return run();
+}
+
+function undo() {
+  return enqueue(function () { return doUndoRedo('undo'); });
 }
 
 function redo() {
-  if (!app.map) return Promise.resolve();
-  app.saving = true; renderToolbar();
-  return api('/mindmaps/' + encodeURIComponent(app.activeId) + '/redo', {
-    method: 'POST', body: { session_id: sessionId(), expected_revision: app.map.revision }
-  }).then(function (resp) {
-    app.saving = false;
-    app.map = resp.map || app.map;
-    if (resp.maps) app.maps = resp.maps;
-    normalizeState();
-    renderAll();
-  }).catch(function (e) {
-    app.saving = false;
-    toast(String((e && e.message) || e));
-    return Promise.reject(e);
-  });
+  return enqueue(function () { return doUndoRedo('redo'); });
 }
 
 // ---------------------------------------------------------------------------
@@ -1566,7 +1575,8 @@ function parseImportText(text) {
   if (!raw) return null;
   // JSON：完整 map / {tree} / 节点数组
   if (raw.charAt(0) === '{' || raw.charAt(0) === '[') {
-    var data = JSON.parse(raw);
+    var data;
+    try { data = JSON.parse(raw); } catch (e) { return null; }
     if (Array.isArray(data)) return { tree: { text: 'root', children: data } };
     if (data.tree) return { tree: data.tree, title: data.title };
     if (data.nodes) {
@@ -1635,13 +1645,17 @@ function openModal(opts) {
   function close() {
     wrap.remove();
     document.removeEventListener('keydown', onKey, true);
+    var i = app.modals.indexOf(handle);
+    if (i >= 0) app.modals.splice(i, 1);
   }
   function onKey(e) { if (e.key === 'Escape') close(); }
   wrap.appendChild(box);
   wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
   document.addEventListener('keydown', onKey, true);
   document.body.appendChild(wrap);
-  return { close: close, body: body, wrap: wrap, box: box };
+  var handle = { close: close, body: body, wrap: wrap, box: box };
+  app.modals.push(handle);
+  return handle;
 }
 
 // ---- 新建导图弹窗 ------------------------------------------------------------
@@ -1963,6 +1977,7 @@ function makeHost() {
     getMembers: function () { return app.members; },
     toast: toast,
     confirm: function (msg, opts) { return confirmBox(msg, opts); },
+    confirmBox: function (msg, opts) { return confirmBox(msg, opts); },
     lang: ctx().lang || 'zh',
     isZh: isZh(),
     t: t,
@@ -1992,7 +2007,8 @@ function makeHost() {
     startConnect: function () { if (app.canvas && typeof app.canvas.startConnect === 'function') app.canvas.startConnect(); },
     editNodeEnded: function () { renderAll({ skipInspector: true }); },
     refreshTeam: refreshTeam,
-    openChat: typeof ctx().onOpenChat === 'function' ? ctx().onOpenChat : null
+    openChat: typeof ctx().onOpenChat === 'function' ? ctx().onOpenChat : null,
+    openLink: typeof ctx().openLink === 'function' ? ctx().openLink : null
   };
 }
 
@@ -2173,6 +2189,35 @@ function onNarrow() {
 // SSE
 // ---------------------------------------------------------------------------
 
+function applySseRefresh(payload) {
+  refreshMap().then(function () {
+    if (payload.nodeId && existsNode(payload.nodeId) && app.canvas && app.canvas.flashNodes) {
+      app.canvas.flashNodes([payload.nodeId]);
+    }
+    app.busyAi = false;
+    if (app.ai && typeof app.ai.setBusy === 'function') app.ai.setBusy(false);
+    renderAll({ skipInspector: true });
+  });
+}
+
+// 内联编辑 / 拖拽进行中时把 SSE 刷新推迟到提交结束，而不是固定 600ms 后打断输入。
+function scheduleSseRefresh(payload) {
+  var key = 'mm-sse-refresh';
+  if (app.timers[key]) clearTimeout(app.timers[key]);
+  var tries = 0;
+  function tick() {
+    var editing = app.canvas && typeof app.canvas.isEditing === 'function' && app.canvas.isEditing();
+    if (editing && tries < 75) {
+      tries += 1;
+      app.timers[key] = setTimeout(tick, 400);
+      return;
+    }
+    delete app.timers[key];
+    applySseRefresh(payload);
+  }
+  app.timers[key] = setTimeout(tick, 400);
+}
+
 function onSse(ev) {
   if (!app.mounted || !ev) return;
   var type = ev.type || ev.event || '';
@@ -2190,17 +2235,10 @@ function onSse(ev) {
     // 内联编辑 / 拖拽中：延迟刷新，避免打断。
     var editing = app.canvas && typeof app.canvas.isEditing === 'function' && app.canvas.isEditing();
     if (editing) {
-      setTimeout(function () { refreshMap().then(function () { renderAll({ skipInspector: true }); }); }, 600);
+      scheduleSseRefresh(payload);
       return;
     }
-    refreshMap().then(function () {
-      if (payload.nodeId && existsNode(payload.nodeId) && app.canvas && app.canvas.flashNodes) {
-        app.canvas.flashNodes([payload.nodeId]);
-      }
-      app.busyAi = false;
-      if (app.ai && typeof app.ai.setBusy === 'function') app.ai.setBusy(false);
-      renderAll({ skipInspector: true });
-    });
+    applySseRefresh(payload);
     return;
   }
 
@@ -2256,17 +2294,34 @@ function mount(rootEl, ctxConfig) {
 
 function unmount() {
   unbindEvents();
+  // 关闭挂在 body 上的弹窗/菜单，避免切页后残留。
+  if (app.modals && app.modals.length) {
+    app.modals.slice().forEach(function (m) { try { m.close(); } catch (e) {} });
+    app.modals = [];
+  }
+  try { closeMenu(); } catch (e) {}
+  if (document.body) {
+    document.body.querySelectorAll('.mm-modal-wrap, .mm-menu').forEach(function (n) { n.remove(); });
+  }
   if (app.canvas && typeof app.canvas.destroy === 'function') { try { app.canvas.destroy(); } catch (e) {} }
   if (app.inspector && typeof app.inspector.destroy === 'function') { try { app.inspector.destroy(); } catch (e) {} }
   if (app.outline && typeof app.outline.destroy === 'function') { try { app.outline.destroy(); } catch (e) {} }
   if (app.ai && typeof app.ai.destroy === 'function') { try { app.ai.destroy(); } catch (e) {} }
   Object.keys(app.timers).forEach(function (k) { clearTimeout(app.timers[k]); });
+  app.timers = {};
   if (app.rootEl) app.rootEl.innerHTML = '';
   app.canvas = app.inspector = app.outline = app.ai = null;
   app.mounted = false;
   app.map = null;
   app.maps = [];
   app.activeId = null;
+  app.presenting = false;
+  app.saving = false;
+  app.busyAi = false;
+  app.opChain = Promise.resolve();
+  app.selection = { nodes: [], edges: [], primary: null };
+  app.fitted = {};
+  app.ignoreSseUntil = 0;
 }
 
 MM.app = {

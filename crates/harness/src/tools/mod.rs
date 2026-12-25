@@ -1424,8 +1424,10 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "tags": json!({"type":"array","items":{"type":"string"},"description":"标签数组（可选）"}),
                     "assignee": str_prop("负责人（成员名或 session id，可选）"),
                     "task_id": str_prop("关联的团队任务 id（可选）"),
-                    "link": str_prop("外部链接 URL（可选）"),
+                    "link": str_prop("外部链接 URL（http/https/mailto，可选）"),
                     "index": int_prop("同级插入位置（缺省末尾）"),
+                    "shape": str_prop("rounded | pill | rect | underline | cloud | card（可选）"),
+                    "collapsed": bool_prop("是否折叠子节点（可选）"),
                 }), &["text"]),
             },
             ToolSpec {
@@ -1494,6 +1496,9 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "label": str_prop("边标签（可选）"),
                     "kind": str_prop("relation | dependency | flow（默认 relation）"),
                     "style": str_prop("solid | dashed | dotted（默认 solid）"),
+                    "color": str_prop("边颜色 key 或 #hex（可选）"),
+                    "arrow_start": bool_prop("起点是否带箭头（可选）"),
+                    "arrow_end": bool_prop("终点是否带箭头（缺省 true）"),
                 }), &["source","target"]),
             },
             // ---- computer use (reference: ZCode CUA / Anthropic computer tool / Playwright ariaSnapshot) ----
@@ -4051,8 +4056,8 @@ you cannot switch models yourself.",
                     assignee: mm_str(a, "assignee"),
                     task_id: mm_str(a, "task_id"),
                     link: mm_str(a, "link"),
-                    shape: None,
-                    collapsed: None,
+                    shape: mm_str(a, "shape"),
+                    collapsed: a.get("collapsed").and_then(|v| v.as_bool()),
                 };
                 let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("新增节点");
                 let res = crate::mindmap::apply_ops(
@@ -4303,9 +4308,9 @@ you cannot switch models yourself.",
                     label: mm_str(a, "label"),
                     kind: mm_str(a, "kind"),
                     style: mm_str(a, "style"),
-                    color: None,
-                    arrow_start: None,
-                    arrow_end: None,
+                    color: mm_str(a, "color"),
+                    arrow_start: a.get("arrow_start").and_then(|v| v.as_bool()),
+                    arrow_end: a.get("arrow_end").and_then(|v| v.as_bool()),
                 };
                 let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("添加关系线");
                 let res = crate::mindmap::apply_ops(

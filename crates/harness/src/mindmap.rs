@@ -38,6 +38,8 @@ const MAX_TAG_LEN: usize = 32;
 const MAX_TAGS: usize = 16;
 const MAX_LINK_LEN: usize = 2_000;
 const MAX_BATCH_OPS: usize = 200;
+/// `set_tree` 输入树的最大嵌套深度（根为 0），防止深递归导致栈溢出。
+const MAX_TREE_DEPTH: usize = 64;
 const MAX_ID_LEN: usize = 32;
 const MAX_COLOR_LEN: usize = 64;
 const MAX_LABEL_LEN: usize = 200;
@@ -1218,8 +1220,16 @@ pub fn duplicate_map(
 
     let mut nodes = Vec::with_capacity(source_nodes.len());
     for n in &source_nodes {
-        let new_id = old_to_new[&n.id].clone();
-        let parent_id = n.parent_id.as_ref().map(|p| old_to_new[p].clone());
+        let new_id = old_to_new
+            .get(&n.id)
+            .cloned()
+            .ok_or_else(|| err_tool("cannot duplicate: source map has a node without an id mapping"))?;
+        let parent_id = match n.parent_id.as_ref() {
+            Some(p) => Some(old_to_new.get(p).cloned().ok_or_else(|| {
+                err_tool(format!("cannot duplicate: node `{}` references missing parent `{p}`", n.id))
+            })?),
+            None => None,
+        };
         nodes.push(MindMapNode {
             id: new_id,
             parent_id,
@@ -1250,8 +1260,12 @@ pub fn duplicate_map(
         state.next_edge_number += 1;
         edges.push(MindMapEdge {
             id: new_id,
-            source: old_to_new[&e.source].clone(),
-            target: old_to_new[&e.target].clone(),
+            source: old_to_new.get(&e.source).cloned().ok_or_else(|| {
+                err_tool(format!("cannot duplicate: edge `{}` references missing source `{}`", e.id, e.source))
+            })?,
+            target: old_to_new.get(&e.target).cloned().ok_or_else(|| {
+                err_tool(format!("cannot duplicate: edge `{}` references missing target `{}`", e.id, e.target))
+            })?,
             label: e.label.clone(),
             kind: e.kind.clone(),
             style: e.style.clone(),
@@ -1263,7 +1277,10 @@ pub fn duplicate_map(
         });
     }
 
-    let new_root = old_to_new[&source_root].clone();
+    let new_root = old_to_new
+        .get(&source_root)
+        .cloned()
+        .ok_or_else(|| err_tool(format!("cannot duplicate: source root node `{source_root}` is missing")))?;
 
     let map = MindMap {
         id: new_map_id.clone(),
@@ -1525,6 +1542,13 @@ fn validate_node_fields(
     }
     if let Some(link) = link {
         check_len(link, "node.link", MAX_LINK_LEN)?;
+        let trimmed = link.trim();
+        if !trimmed.is_empty() {
+            let lower = trimmed.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+                return Err(err_tool("node.link must start with http://, https:// or mailto:"));
+            }
+        }
     }
     if let Some(progress) = progress {
         if progress > 100 {
@@ -1604,18 +1628,39 @@ fn apply_add_node(
     )?;
 
     let new_id = gen_node_id(node_counter, id, map)?;
-    let sibling_count = sibling_count(map, &parent_id);
-    let insert_at = clamp_index(*index, sibling_count);
+    // 按现有兄弟的 order 排序后决定插入位置，并把新节点真正插入到 nodes 序列中。
+    let mut siblings: Vec<(u32, usize)> = map
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent_id.as_deref() == Some(parent_id.as_str()))
+        .map(|(i, n)| (n.order, i))
+        .collect();
+    siblings.sort_by_key(|&(order, i)| (order, i));
+    let insert_at = clamp_index(*index, siblings.len());
     let text = trim_required(text, "node.text", MAX_TEXT_LEN)?.to_string();
     let tags = tags.map(|t| normalize_tags(t, "node.tags")).transpose()?;
     let now = now_millis();
+
+    // 插入点之后的兄弟 order 顺延一位，给新节点让出 insert_at。
+    for n in map.nodes.iter_mut() {
+        if n.parent_id.as_deref() == Some(parent_id.as_str()) && n.order >= insert_at as u32 {
+            n.order += 1;
+        }
+    }
+    let insert_vec_idx = siblings
+        .get(insert_at)
+        .map(|&(_, next_idx)| next_idx)
+        .or_else(|| siblings.last().map(|&(_, last_idx)| last_idx + 1))
+        .unwrap_or(map.nodes.len())
+        .min(map.nodes.len());
 
     let node = MindMapNode {
         id: new_id.clone(),
         parent_id: Some(parent_id.clone()),
         text: text.clone(),
         note: note.unwrap_or_default().to_string(),
-        order: 0,
+        order: insert_at as u32,
         icon: icon.unwrap_or_default().to_string(),
         color: color.unwrap_or_default().to_string(),
         text_color: None,
@@ -1632,15 +1677,20 @@ fn apply_add_node(
         created_by: author.kind.clone(),
         updated_at: now,
     };
-    map.nodes.push(node);
+    map.nodes.insert(insert_vec_idx, node);
     normalize_orders(map);
 
-    // 兄弟序列中的最终位置（归一化后重算）。
-    let final_index = map
+    // 兄弟序列中的最终位置（按归一化后的 order 排序重算）。
+    let mut final_siblings: Vec<(u32, &str)> = map
         .nodes
         .iter()
         .filter(|n| n.parent_id.as_deref() == Some(&parent_id))
-        .position(|n| n.id == new_id)
+        .map(|n| (n.order, n.id.as_str()))
+        .collect();
+    final_siblings.sort_by_key(|&(order, _)| order);
+    let final_index = final_siblings
+        .iter()
+        .position(|&(_, id)| id == new_id)
         .unwrap_or(insert_at);
 
     created.push(CreatedNode {
@@ -1839,14 +1889,17 @@ fn apply_move_node(map: &mut MindMap, op: &MindMapOp) -> Result<(), HarnessError
 
     map.nodes[idx].parent_id = Some(new_parent_id.to_string());
 
-    // 兄弟重排：从新父级的兄弟序列中移除节点，再按 index 插入。
-    let mut siblings: Vec<String> = map
+    // 兄弟重排：按 order 读取新父级现有兄弟序列，移除节点后按 index 插入。
+    let mut ordered: Vec<(u32, usize, String)> = map
         .nodes
         .iter()
-        .filter(|n| n.parent_id.as_deref() == Some(new_parent_id))
-        .map(|n| n.id.clone())
+        .enumerate()
+        .filter(|(_, n)| n.parent_id.as_deref() == Some(new_parent_id))
+        .map(|(i, n)| (n.order, i, n.id.clone()))
         .collect();
-    siblings.retain(|id| id != &node_id.to_string());
+    ordered.sort_by_key(|&(order, i, _)| (order, i));
+    let mut siblings: Vec<String> = ordered.into_iter().map(|(_, _, id)| id).collect();
+    siblings.retain(|id| id != node_id);
     let insert_at = clamp_index(*index, siblings.len());
     siblings.insert(insert_at, node_id.to_string());
     for (order, id) in siblings.iter().enumerate() {
@@ -2089,7 +2142,7 @@ fn apply_set_tree(
     };
 
     // 先在输入树上做完整校验与计数，超限再整批失败。
-    count_tree_nodes(tree)?;
+    count_tree_nodes(tree, 0)?;
 
     let mut new_nodes: Vec<MindMapNode> = Vec::new();
     let now = now_millis();
@@ -2126,7 +2179,12 @@ fn apply_set_tree(
     Ok(())
 }
 
-fn count_tree_nodes(tree: &TreeNodeInput) -> Result<(), HarnessError> {
+fn count_tree_nodes(tree: &TreeNodeInput, depth: usize) -> Result<(), HarnessError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(err_tool(format!(
+            "tree nesting is too deep (max depth {MAX_TREE_DEPTH})"
+        )));
+    }
     trim_required(&tree.text, "tree.text", MAX_TEXT_LEN)?;
     if let Some(note) = &tree.note {
         check_len(note, "tree.note", MAX_NOTE_LEN)?;
@@ -2141,7 +2199,7 @@ fn count_tree_nodes(tree: &TreeNodeInput) -> Result<(), HarnessError> {
     }
     if let Some(children) = &tree.children {
         for child in children {
-            count_tree_nodes(child)?;
+            count_tree_nodes(child, depth + 1)?;
         }
     }
     Ok(())
@@ -2422,6 +2480,17 @@ mod tests {
         create_map(state, "测试导图", template, &user()).unwrap()
     }
 
+    /// 按 order 排序的同一父级子节点（测试用）。
+    fn sorted_children<'a>(map: &'a MindMap, parent_id: &str) -> Vec<&'a MindMapNode> {
+        let mut out: Vec<&MindMapNode> = map
+            .nodes
+            .iter()
+            .filter(|n| n.parent_id.as_deref() == Some(parent_id))
+            .collect();
+        out.sort_by_key(|n| n.order);
+        out
+    }
+
     fn add_node_op(parent: Option<&str>, text: &str) -> MindMapOp {
         MindMapOp::AddNode {
             id: None,
@@ -2596,6 +2665,54 @@ mod tests {
         let child = &result.map.nodes[1];
         assert_eq!(child.parent_id, Some(root));
         assert_eq!(child.order, 0);
+    }
+
+    #[test]
+    fn add_node_honors_index_and_keeps_sibling_order() {
+        let mut state = fresh_state();
+        let map_id = create_one(&mut state, "blank").id;
+        let root = find_map(&state, &map_id).unwrap().root_id.clone();
+        // 依次追加 A、B、C：应得到 0,1,2 的顺序（回归：曾因新节点 order 恒为 0 而插入到第二位）。
+        let mut rev = 1;
+        for text in ["A", "B", "C"] {
+            let done = apply_ops(
+                &mut state,
+                &map_id,
+                rev,
+                &user(),
+                "新增",
+                &[add_node_op(Some(&root), text)],
+            )
+            .unwrap();
+            rev = done.map.revision;
+        }
+        let cur = find_map(&state, &map_id).unwrap();
+        let siblings: Vec<&str> = sorted_children(cur, &root).iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(siblings, vec!["A", "B", "C"]);
+
+        // 指定 index=0 插入 D：D 应排到最前，其余顺延。
+        let mut head_insert = add_node_op(Some(&root), "D");
+        if let MindMapOp::AddNode { index, .. } = &mut head_insert {
+            *index = Some(0);
+        }
+        let done = apply_ops(&mut state, &map_id, rev, &user(), "头插", &[head_insert]).unwrap();
+        rev = done.map.revision;
+        assert_eq!(done.created[0].index, 0);
+        let siblings: Vec<&str> = sorted_children(&done.map, &root).iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(siblings, vec!["D", "A", "B", "C"]);
+
+        // 指定 index=2 插入 E：应落在 B 之前。
+        let mut mid_insert = add_node_op(Some(&root), "E");
+        if let MindMapOp::AddNode { index, .. } = &mut mid_insert {
+            *index = Some(2);
+        }
+        let done = apply_ops(&mut state, &map_id, rev, &user(), "中插", &[mid_insert]).unwrap();
+        assert_eq!(done.created[0].index, 2);
+        let siblings: Vec<&str> = sorted_children(&done.map, &root).iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(siblings, vec!["D", "A", "E", "B", "C"]);
+        for (order, n) in sorted_children(&done.map, &root).iter().enumerate() {
+            assert_eq!(n.order as usize, order);
+        }
     }
 
     #[test]
