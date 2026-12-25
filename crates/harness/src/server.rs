@@ -632,6 +632,10 @@ pub fn build_router(state: SharedState) -> Router {
         // examples/gen_overlay_glow.rs），不依赖安装目录里另外带文件。
         .route("/overlay/glow-h.webm", get(overlay_glow_h))
         .route("/overlay/glow-v.webm", get(overlay_glow_v))
+        // 思维导图前端模块（core/canvas/inspector/ai/app + style.css）。
+        // 白名单文件名 + 磁盘优先 + 编译期 include_str! 兜底，与 index 一致；
+        // 不需要鉴权（不含敏感信息，token 由页面注入到 window）。
+        .route("/mm/{file}", get(mm_asset))
         .fallback(get(index))
         .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
@@ -739,6 +743,65 @@ fn load_index() -> std::io::Result<String> {
     }
     // 安装后的桌面壳没有源码目录，使用内置页面；这样 exe 是自包含的。
     Ok(EMBEDDED.to_string())
+}
+
+/// 思维导图前端静态模块：白名单 + 磁盘优先 + 编译期嵌入兜底。
+async fn mm_asset(Path(file): Path<String>) -> Response {
+    let (mime, rel, embedded): (&str, &str, &str) = match file.as_str() {
+        "core.js" => (
+            "text/javascript; charset=utf-8",
+            "web/mm/core.js",
+            include_str!("../../../web/mm/core.js"),
+        ),
+        "canvas.js" => (
+            "text/javascript; charset=utf-8",
+            "web/mm/canvas.js",
+            include_str!("../../../web/mm/canvas.js"),
+        ),
+        "inspector.js" => (
+            "text/javascript; charset=utf-8",
+            "web/mm/inspector.js",
+            include_str!("../../../web/mm/inspector.js"),
+        ),
+        "ai.js" => (
+            "text/javascript; charset=utf-8",
+            "web/mm/ai.js",
+            include_str!("../../../web/mm/ai.js"),
+        ),
+        "app.js" => (
+            "text/javascript; charset=utf-8",
+            "web/mm/app.js",
+            include_str!("../../../web/mm/app.js"),
+        ),
+        "style.css" => (
+            "text/css; charset=utf-8",
+            "web/mm/style.css",
+            include_str!("../../../web/mm/style.css"),
+        ),
+        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    };
+
+    let candidates = [
+        std::path::PathBuf::from(rel),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel),
+    ];
+    let body = candidates
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_else(|| embedded.to_string());
+
+    let mut resp = (
+        [(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(mime))],
+        body,
+    )
+        .into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, must-revalidate"),
+    );
+    resp
 }
 
 // ------------------------------------------------------------------ sse

@@ -198,6 +198,10 @@ pub struct Session {
     /// Lives and dies with the session; children reach it through their root.
     #[serde(default)]
     pub team: Option<crate::team::TeamState>,
+    /// Editable mind maps shown on the team page. Root-scoped like `team`;
+    /// children reach them through their root. Old sessions load with None.
+    #[serde(default)]
+    pub mindmaps: Option<crate::mindmap::MindMapState>,
     /// Per-turn model/usage snapshots keyed by turn id, used by the message
     /// cost popover (model name, speed, TTFT, token breakdown, cost).
     #[serde(default)]
@@ -533,6 +537,8 @@ pub struct SessionStore {
     /// Per-root team-board locks (T-01)：看板是「读-改-写」整板落盘，两个并发
     /// 请求各读半板再回写会互相覆盖；按根会话一把锁把整段临界区串起来。
     team_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Per-root mind-map locks; same read-modify-write protection as team_locks.
+    mindmap_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 #[derive(Clone)]
@@ -595,6 +601,7 @@ impl SessionStore {
             meta_index: Mutex::new(HashMap::new()),
             text_index: Mutex::new(HashMap::new()),
             team_locks: Mutex::new(HashMap::new()),
+            mindmap_locks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -607,6 +614,7 @@ impl SessionStore {
             meta_index: Mutex::new(HashMap::new()),
             text_index: Mutex::new(HashMap::new()),
             team_locks: Mutex::new(HashMap::new()),
+            mindmap_locks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1842,6 +1850,44 @@ impl SessionStore {
         s.team = team;
         s.meta.updated_at = crate::event::now_ms();
         // 持锁落盘（本就上抛，只补上与其它写路径一致的持锁纪律）。
+        let snapshot = s.clone();
+        self.persist(&snapshot).await?;
+        Ok(())
+    }
+
+    /// Read the mind-map state of the tree rooted at this session.
+    pub async fn get_mindmaps(&self, id: &str) -> Option<crate::mindmap::MindMapState> {
+        self.load(id).await.and_then(|s| s.mindmaps)
+    }
+
+    /// Per-root mind-map lock. Holds the whole read → mutate → persist critical
+    /// section so concurrent UI edits and AI tool calls cannot clobber each other.
+    pub async fn mindmap_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.mindmap_locks.lock().await;
+        locks
+            .entry(id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// Persist the mind-map state of the tree rooted at this session.
+    /// `None` clears the state. Same cache-fill + persist discipline as set_team.
+    pub async fn set_mindmaps(
+        &self,
+        id: &str,
+        state: Option<crate::mindmap::MindMapState>,
+    ) -> Result<(), HarnessError> {
+        if !self.cache.lock().await.contains_key(id) {
+            self.load(id)
+                .await
+                .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        }
+        let mut cache = self.cache.lock().await;
+        let s = cache
+            .get_mut(id)
+            .ok_or_else(|| HarnessError::NotFound(format!("session {id}")))?;
+        s.mindmaps = state;
+        s.meta.updated_at = crate::event::now_ms();
         let snapshot = s.clone();
         self.persist(&snapshot).await?;
         Ok(())
