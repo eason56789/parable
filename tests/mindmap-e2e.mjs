@@ -528,7 +528,10 @@ enabled = true
     });
     check('set_tree 200', treeRes.status === 200, JSON.stringify(treeRes.data));
     check('set_tree keeps root id', treeRes.data.map.rootId === rootId);
-    check('set_tree yields two leaves', treeRes.data.map.nodes.filter((n) => n.parentId !== rootId).length === 2);
+    check('set_tree yields two leaves',
+      treeRes.data.map.nodes.filter((n) => n.parentId === rootId).length === 2 &&
+      treeRes.data.map.nodes.length === 3,
+      JSON.stringify(treeRes.data.map.nodes.map((n) => ({ id: n.id, p: n.parentId, t: n.text }))));
 
     // --- 6. CAS: stale revision refused -----------------------------------
     console.log('\n[6] CAS stale revision');

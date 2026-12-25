@@ -204,6 +204,129 @@ fn default_node_width() -> u32 {
     220
 }
 
+/// 主题外观的局部补丁（`update_map.theme`）。只覆盖出现的字段，未出现的字段沿用当前值。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MindMapThemePatch {
+    #[serde(default)]
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub background: Option<String>,
+    #[serde(default)]
+    pub node_fill: Option<String>,
+    #[serde(default)]
+    pub text_color: Option<String>,
+    #[serde(default)]
+    pub line_color: Option<String>,
+    #[serde(default)]
+    pub font: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub shadows: Option<bool>,
+    #[serde(default)]
+    pub rounded: Option<bool>,
+}
+
+impl MindMapThemePatch {
+    /// 把补丁合并到现有主题上，返回合并后的完整主题。
+    pub fn apply_to(&self, base: &MindMapTheme) -> MindMapTheme {
+        let mut out = base.clone();
+        if let Some(v) = &self.preset {
+            out.preset = v.clone();
+        }
+        if let Some(v) = &self.accent {
+            out.accent = v.clone();
+        }
+        if let Some(v) = &self.background {
+            out.background = v.clone();
+        }
+        if let Some(v) = &self.node_fill {
+            out.node_fill = v.clone();
+        }
+        if let Some(v) = &self.text_color {
+            out.text_color = v.clone();
+        }
+        if let Some(v) = &self.line_color {
+            out.line_color = v.clone();
+        }
+        if let Some(v) = &self.font {
+            out.font = v.clone();
+        }
+        if let Some(v) = self.scale {
+            out.scale = v;
+        }
+        if let Some(v) = self.shadows {
+            out.shadows = v;
+        }
+        if let Some(v) = self.rounded {
+            out.rounded = v;
+        }
+        out
+    }
+}
+
+/// 画布设置的局部补丁（`update_map.settings`）。只覆盖出现的字段，未出现的字段沿用当前值。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MindMapSettingsPatch {
+    #[serde(default)]
+    pub auto_layout: Option<bool>,
+    #[serde(default)]
+    pub connection: Option<String>,
+    #[serde(default)]
+    pub grid: Option<String>,
+    #[serde(default)]
+    pub snap: Option<bool>,
+    #[serde(default)]
+    pub show_minimap: Option<bool>,
+    #[serde(default)]
+    pub show_outline: Option<bool>,
+    #[serde(default)]
+    pub show_notes: Option<bool>,
+    #[serde(default)]
+    pub compact: Option<bool>,
+    #[serde(default)]
+    pub node_width: Option<u32>,
+}
+
+impl MindMapSettingsPatch {
+    /// 把补丁合并到现有设置上，返回合并后的完整设置。
+    pub fn apply_to(&self, base: &MindMapSettings) -> MindMapSettings {
+        let mut out = base.clone();
+        if let Some(v) = self.auto_layout {
+            out.auto_layout = v;
+        }
+        if let Some(v) = &self.connection {
+            out.connection = v.clone();
+        }
+        if let Some(v) = &self.grid {
+            out.grid = v.clone();
+        }
+        if let Some(v) = self.snap {
+            out.snap = v;
+        }
+        if let Some(v) = self.show_minimap {
+            out.show_minimap = v;
+        }
+        if let Some(v) = self.show_outline {
+            out.show_outline = v;
+        }
+        if let Some(v) = self.show_notes {
+            out.show_notes = v;
+        }
+        if let Some(v) = self.compact {
+            out.compact = v;
+        }
+        if let Some(v) = self.node_width {
+            out.node_width = v;
+        }
+        out
+    }
+}
+
 /// 一条活动记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -502,9 +625,9 @@ pub enum MindMapOp {
         #[serde(default)]
         layout: Option<String>,
         #[serde(default)]
-        theme: Option<MindMapTheme>,
+        theme: Option<MindMapThemePatch>,
         #[serde(default)]
-        settings: Option<MindMapSettings>,
+        settings: Option<MindMapSettingsPatch>,
     },
     SetTree {
         #[serde(default)]
@@ -1943,12 +2066,14 @@ fn apply_update_map(map: &mut MindMap, op: &MindMapOp) -> Result<(), HarnessErro
         map.layout = layout.to_string();
     }
     if let Some(theme) = theme {
-        validate_theme(theme)?;
-        map.theme = theme.clone();
+        let merged = theme.apply_to(&map.theme);
+        validate_theme(&merged)?;
+        map.theme = merged;
     }
     if let Some(settings) = settings {
-        validate_settings(settings)?;
-        map.settings = settings.clone();
+        let merged = settings.apply_to(&map.settings);
+        validate_settings(&merged)?;
+        map.settings = merged;
     }
     Ok(())
 }
@@ -2336,6 +2461,48 @@ mod tests {
         assert_eq!(back.maps.len(), 1);
         assert_eq!(back.maps[0].root_id, map.root_id);
         assert_eq!(back.maps[0].nodes[0].text, "测试导图");
+    }
+
+    #[test]
+    fn update_map_theme_and_settings_are_partial_patches() {
+        let mut state = fresh_state();
+        let map = create_one(&mut state, "blank");
+        let before_theme = map.theme.clone();
+        let before_settings = map.settings.clone();
+        let op: MindMapOp = serde_json::from_value(json!({
+            "op": "update_map",
+            "theme": { "preset": "ocean", "accent": "#2563eb" },
+            "settings": { "autoLayout": false, "connection": "elbow", "nodeWidth": 240 }
+        }))
+        .unwrap();
+        let res = apply_ops(&mut state, &map.id, map.revision, &user(), "local", &[op]).unwrap();
+        let (after_theme, after_settings, after_revision) = {
+            let after = find_map(&state, &map.id).unwrap();
+            (after.theme.clone(), after.settings.clone(), after.revision)
+        };
+        // 补丁里出现的字段生效。
+        assert_eq!(after_theme.preset, "ocean");
+        assert_eq!(after_theme.accent, "#2563eb");
+        assert_eq!(after_settings.auto_layout, false);
+        assert_eq!(after_settings.connection, "elbow");
+        assert_eq!(after_settings.node_width, 240);
+        // 未出现在补丁里的字段保持原值，而不是被清零成默认值。
+        assert_eq!(after_theme.font, before_theme.font);
+        assert_eq!(after_theme.background, before_theme.background);
+        assert_eq!(after_theme.scale, before_theme.scale);
+        assert_eq!(after_theme.shadows, before_theme.shadows);
+        assert_eq!(after_theme.rounded, before_theme.rounded);
+        assert_eq!(after_settings.grid, before_settings.grid);
+        assert_eq!(after_settings.show_minimap, before_settings.show_minimap);
+        assert_eq!(after_settings.show_notes, before_settings.show_notes);
+        // 非法值仍被拒绝。
+        let bad: MindMapOp = serde_json::from_value(json!({
+            "op": "update_map",
+            "theme": { "font": "" }
+        }))
+        .unwrap();
+        let err = apply_ops(&mut state, &map.id, after_revision, &user(), "local", &[bad]).unwrap_err();
+        assert!(inner_message(&err).contains("theme.font"));
     }
 
     #[test]
