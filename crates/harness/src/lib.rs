@@ -15,6 +15,7 @@ pub mod error;
 pub mod event;
 pub mod git;
 pub mod memory;
+pub mod mindmap;
 pub mod models;
 pub mod permission;
 pub mod pairing;
