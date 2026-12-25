@@ -3521,6 +3521,7 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
 .ab .pfwrap .pfgrid{padding:2px 0}
 .ab .pfwrap .pf-more{padding:0 0 4px}
 </style>
+<link rel="stylesheet" href="/mm/style.css">
 </head>
 <body>
 <!-- 个性化底图：独立图层垫在应用之下。#bg 铺满视口并按设置做模糊/亮度/缩放，
@@ -3886,6 +3887,13 @@ html[data-theme="light"] .mrec{box-shadow:0 12px 30px rgba(36,74,205,.26),0 2px 
 </div>
 <div id="cm" role="menu"></div>
 <input type="file" id="fileIn" multiple hidden>
+<!-- 团队页思维导图：模块化前端（/mm/* 由 server.rs 静态白名单提供，磁盘优先 + 编译期兜底）。
+     经典脚本，按依赖顺序加载；每个模块挂到 window.MM，核心逻辑不塞进本单文件。 -->
+<script src="/mm/core.js"></script>
+<script src="/mm/canvas.js"></script>
+<script src="/mm/inspector.js"></script>
+<script src="/mm/ai.js"></script>
+<script src="/mm/app.js"></script>
 <script>
 /* ============================================================================
    Parable harness — frontend.
@@ -5764,6 +5772,11 @@ document.addEventListener('click', e => {
 let pg = null, gt = 0;
 async function go(name, force) {
   const el = $('#pg'), my = ++gt;
+  // 离开团队页 / 强制重渲染前，先卸载思维导图实例（移除 window/document 监听），
+  // 否则旧画布实例会在 DOM 被替换后继续响应快捷键。
+  if (pg === 'team' && (name !== 'team' || force) && window.MM && MM.app && MM.app.unmount) {
+    try { MM.app.unmount(); } catch (e) {}
+  }
   if (mqNarrow.matches) document.body.classList.add('sc');
   if (!name) {
     el.classList.remove('sw');
@@ -6628,6 +6641,9 @@ const agFace = (k, size) => {
     '</svg>';
 };
 
+/* 团队页当前 tab：思维导图（默认）/ 任务板 / 智能体库。跨团队页重渲染保留。 */
+let TM_TAB = 'mindmap';
+
 async function renderTeamPage() {
   const z = S.lang === 'zh';
   // 智能体库不依赖会话；成员/任务板才有会话前提。两个请求并行。
@@ -6748,10 +6764,13 @@ async function renderTeamPage() {
     '<div class="skl">' + (taskRows || '<div class="pempty">' + (z ? '还没有共享任务。' : 'No shared tasks yet.') + '</div>') + '</div>';
   }
 
-  return '<div class="pg-head"><h2>' + (z ? '智能体团队' : 'Agent team') + '</h2>' +
-    '<p>' + (z
-      ? '把常用角色沉淀成智能体库——一份 Markdown 就是一份人设。团队页可直接启动，模型也能用 spawn_agent + agent 派它们干活。'
-      : 'Save recurring roles as agent profiles — one Markdown file each. Launch them here, or let the model delegate with spawn_agent.') + '</p></div>' +
+  // —— 三个 tab：思维导图（默认）/ 任务板 / 智能体库。
+  // 思维导图是独立模块（/mm/*.js），这里只放挂载点；任务板与智能体库保留原内容。
+  const tab = (TM_TAB === 'board' || TM_TAB === 'agents') ? TM_TAB : 'mindmap';
+  const tabBtn = (id, label) =>
+    '<button type="button" class="tm-tab' + (tab === id ? ' on' : '') + '" data-tmtab="' + id + '">' + label + '</button>';
+
+  const agentsHtml =
     '<div class="sksh"><b>' + (z ? '智能体库' : 'Agent library') + '</b><em>' + mine.length + '</em>' +
       '<span class="fl"></span>' +
       '<label class="scope">' + ic('monitor') +
@@ -6765,8 +6784,26 @@ async function renderTeamPage() {
         '</div><div class="dbody">' + probList.map(p => esc(p.path) + ' — ' + esc(p.reason)).join('<br>') + '</div></div>'
       : '') +
     '<div class="skl" id="ag-list">' + (defRows || '<div class="pempty">' +
-      (z ? '还没有智能体。新建一个，给它名字、人设和工具。' : 'No agents yet. Create one with a name, persona and tools.') + '</div>') + '</div>' +
-    teamHtml;
+      (z ? '还没有智能体。新建一个，给它名字、人设和工具。' : 'No agents yet. Create one with a name, persona and tools.') + '</div>') + '</div>';
+
+  return '<div class="pg-head"><h2>' + (z ? '智能体团队' : 'Agent team') + '</h2>' +
+    '<p>' + (z
+      ? '思维导图 + 共享任务板 + 智能体库：导图支持 AI 与手动编辑、实时同步、撤销重做与导入导出；一份 Markdown 就是一份智能体人设。'
+      : 'Mind map + shared task board + agent library: edit the map yourself or with AI, with live sync, undo/redo and import/export.') + '</p></div>' +
+    '<div class="tm-tabs" role="tablist">' +
+      tabBtn('mindmap', (z ? '思维导图' : 'Mind map')) +
+      tabBtn('board', (z ? '任务板' : 'Task board')) +
+      tabBtn('agents', (z ? '智能体库' : 'Agent library')) +
+    '</div>' +
+    '<div class="tm-pane" id="tm-pane-mindmap" data-tmpane="mindmap"' + (tab === 'mindmap' ? '' : ' hidden') + '>' +
+      '<div id="mm-root"></div>' +
+    '</div>' +
+    '<div class="tm-pane" id="tm-pane-board" data-tmpane="board"' + (tab === 'board' ? '' : ' hidden') + '>' +
+      teamHtml +
+    '</div>' +
+    '<div class="tm-pane" id="tm-pane-agents" data-tmpane="agents"' + (tab === 'agents' ? '' : ' hidden') + '>' +
+      agentsHtml +
+    '</div>';
 }
 
 /* 新建 / 编辑智能体：名称、颜色、模型、思考档、描述、工具、人设 */
@@ -6954,6 +6991,45 @@ function bindTeamPage(root) {
   const z = S.lang === 'zh';
   const sid = conv && conv.id ? conv.id : '';
   const refresh = () => go('team', true);
+
+  // —— 思维导图 tab（默认）：挂载 /mm/app.js 的 MM.app；切到别的 tab 时保留实例，
+  // 回到导图 tab 只需让画布重新测量尺寸（隐藏容器宽度为 0）。
+  const mmMount = () => {
+    const host = root.querySelector('#mm-root');
+    if (!host) return;
+    if (!window.MM || !MM.app) {
+      host.innerHTML = '<div class="mm-empty">' + (z ? '思维导图模块加载失败，请刷新页面重试。' : 'Mind map modules failed to load — refresh the page.') + '</div>';
+      return;
+    }
+    if (MM.app.isMounted && MM.app.isMounted()) {
+      if (MM.app.onResize) MM.app.onResize();
+      return;
+    }
+    MM.app.mount(host, {
+      api: (path, opts) => api(path, opts),
+      esc, toast, confirmBox, ic,
+      lang: S.lang,
+      sessionId: sid,
+      onOpenChat: () => {
+        try { if (MM.app && MM.app.unmount) MM.app.unmount(); } catch (e) {}
+        go(null);
+      }
+    }).catch(err => {
+      host.innerHTML = '<div class="mm-empty">' + esc(String(err && err.message || err)) + '</div>';
+    });
+  };
+  const switchTab = (tab) => {
+    TM_TAB = (tab === 'board' || tab === 'agents') ? tab : 'mindmap';
+    root.querySelectorAll('.tm-tab').forEach(b => b.classList.toggle('on', b.dataset.tmtab === TM_TAB));
+    root.querySelectorAll('.tm-pane').forEach(p => { p.hidden = p.dataset.tmpane !== TM_TAB; });
+    if (TM_TAB === 'mindmap') setTimeout(() => {
+      mmMount();
+      try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+    }, 20);
+  };
+  root.querySelectorAll('.tm-tab').forEach(b => { b.onclick = () => switchTab(b.dataset.tmtab); });
+  if (!root.querySelector('.tm-tab.on')) switchTab('mindmap');
+  else if (TM_TAB === 'mindmap') setTimeout(mmMount, 0);
 
   root.querySelectorAll('[data-act="mode-on"],[data-act="mode-off"]').forEach(b => {
     b.onclick = async () => {
@@ -11625,7 +11701,11 @@ function dispatch(ev) {
   // turn.start），正文、思考、工具事件必须先有确定的会话。以前 conv 为 null
   // 时整段过滤器是失效的，后台任务会在欢迎页凭空画出助手气泡。
   const sid = conv && conv.id;
-  if (ev.sessionId && ev.sessionId !== sid) {
+  // 团队页（含思维导图）按根会话工作：子会话打开团队页时也要收到根会话的
+  // 团队/导图事件，否则 AI 编辑与任务板变化不会实时刷新。
+  const tmPass = pg === 'team' && (ev.type === 'team.mindmap' || ev.type === 'team.task' ||
+    ev.type === 'team.mode' || ev.type === 'subagent.start' || ev.type === 'subagent.end');
+  if (ev.sessionId && ev.sessionId !== sid && !tmPass) {
     if (!sid) {
       const claimable = ev.type === 'session.start' || ev.type === 'turn.start';
       const known = expectBubble && pendingSid && ev.sessionId === pendingSid;
@@ -11647,6 +11727,11 @@ function dispatch(ev) {
   // 悬浮窗：后台终端的事件不带 sessionId，单独放行；其余只认当前会话。
   if (ev.type === 'term.start' || ev.type === 'term.end') dkEvent(ev);
   else if (conv && conv.id && ev.sessionId === conv.id) dkEvent(ev);
+
+  // 思维导图模块实时同步：team.mindmap / subagent.end 等交给 MM.app 自行处理。
+  if (window.MM && MM.app && MM.app.isMounted && MM.app.isMounted() && MM.app.onSse) {
+    try { MM.app.onSse(ev); } catch (e) {}
+  }
 
   switch (ev.type) {
     case 'hello':
@@ -11970,14 +12055,30 @@ function dispatch(ev) {
 
     case 'team.task':
     case 'team.mode':
-      // 任务板变了：团队页开着就实时刷新
-      if (pg === 'team') go('team', true);
+      // 任务板变了：任务板 tab 开着就整页刷新；导图 tab 不重建画布，
+      // 只让导图刷新任务徽标/下拉（MM.app.onSse 已先收到事件）。
+      if (pg === 'team') {
+        if (TM_TAB === 'board') go('team', true);
+        else if (TM_TAB === 'mindmap' && window.MM && MM.app && MM.app.refreshTeam) {
+          try { MM.app.refreshTeam(); } catch (e) {}
+        }
+      }
+      break;
+
+    case 'team.mindmap':
+      // 导图变更由 MM.app.onSse 处理（已在上方统一分发），这里不整页重绘。
       break;
 
     case 'subagent.start':
     case 'subagent.end':
-      // 成员上下线：团队页开着就实时刷新名册
-      if (pg === 'team') go('team', true);
+      // 成员上下线：任务板 tab 开着就刷新名册；导图 tab 交给 MM.app.onSse
+      //（AI 编辑结束只刷新导图，不销毁画布）；智能体库不受影响。
+      if (pg === 'team') {
+        if (TM_TAB === 'board') go('team', true);
+        else if (TM_TAB === 'mindmap' && window.MM && MM.app && MM.app.refreshTeam) {
+          try { MM.app.refreshTeam(); } catch (e) {}
+        }
+      }
       break;
 
     case 'subagent.result':
