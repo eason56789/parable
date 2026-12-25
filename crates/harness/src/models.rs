@@ -34,6 +34,9 @@ pub struct UpstreamModel {
     /// Whether the upstream marks it as a reasoning model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<bool>,
+    /// Reasoning effort levels (low → high) advertised/detected for this model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub levels: Option<Vec<String>>,
     /// Anything else the upstream said (raw entry), for the UI to show.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw: Option<Value>,
@@ -84,7 +87,10 @@ pub async fn list_upstream(cfg: &ProviderConfig) -> Result<Vec<UpstreamModel>, H
                     continue;
                 }
                 match parse_models(&text) {
-                    Some(models) if !models.is_empty() => return Ok(models),
+                    Some(mut models) if !models.is_empty() => {
+                        enrich_levels(cfg, &mut models);
+                        return Ok(models);
+                    }
                     _ => {
                         last_err = "response had no model list".into();
                         continue;
@@ -112,6 +118,29 @@ fn bearer(key: &str) -> Result<reqwest::header::HeaderMap, HarnessError> {
     h.insert("authorization", value);
     h.insert("content-type", reqwest::header::HeaderValue::from_static("application/json"));
     Ok(h)
+}
+
+/// DeepSeek 的模型目录不返回推理档位；按官方协议补成 low/high/max（Off 由
+/// 聊天 UI / 请求层统一补），避免自动导入后只落到通用 low/high 两档。
+fn enrich_levels(cfg: &ProviderConfig, models: &mut [UpstreamModel]) {
+    let ds_provider = crate::config::provider_is_deepseek(cfg);
+    for m in models.iter_mut() {
+        let is_ds = ds_provider || m.id.to_ascii_lowercase().contains("deepseek");
+        if !is_ds {
+            continue;
+        }
+        if m.thinking.is_none() {
+            m.thinking = Some(true);
+        }
+        if m.levels.is_none() {
+            m.levels = Some(
+                crate::config::DEEPSEEK_THINKING_LEVELS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            );
+        }
+    }
 }
 
 /// Parse the shapes providers use for their catalogue.
@@ -176,12 +205,27 @@ fn entry_to_model(m: &Value) -> Option<UpstreamModel> {
         .or_else(|| m.get("supports_thinking"))
         .or_else(|| m.get("reasoning"))
         .and_then(|v| v.as_bool());
+    let levels = m
+        .get("levels")
+        .or_else(|| m.get("reasoning_efforts"))
+        .or_else(|| m.get("thinking_levels"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .take(3)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v: &Vec<String>| !v.is_empty());
     Some(UpstreamModel {
         id,
         name,
         context,
         vision,
         thinking,
+        levels,
         raw: Some(m.clone()),
     })
 }
@@ -213,6 +257,37 @@ mod tests {
         let v = r#"[{"id":"a"},{"id":"b"}]"#;
         let m = parse_models(v).expect("must parse");
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn deepseek_catalog_models_get_low_high_max_levels() {
+        let cfg: ProviderConfig = serde_json::from_value(serde_json::json!({
+            "id": "deepseek", "name": "DeepSeek", "api": "openai",
+            "key": "k", "base_url": "https://api.deepseek.com",
+            "models": []
+        }))
+        .unwrap();
+        let mut models = parse_models(r#"{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4"}]}"#).unwrap();
+        enrich_levels(&cfg, &mut models);
+        for m in &models {
+            assert_eq!(m.thinking, Some(true));
+            assert_eq!(
+                m.levels.as_deref(),
+                Some(
+                    &[
+                        "low".to_string(),
+                        "high".to_string(),
+                        "max".to_string()
+                    ][..]
+                )
+            );
+        }
+        let upstream_levels =
+            parse_models(r#"{"data":[{"id":"x","levels":["minimal","high"]}]}"#).unwrap();
+        assert_eq!(
+            upstream_levels[0].levels.as_deref(),
+            Some(&["minimal".to_string(), "high".to_string()][..])
+        );
     }
 
     #[test]

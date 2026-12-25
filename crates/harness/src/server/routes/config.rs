@@ -683,7 +683,7 @@ pub(crate) async fn test_provider(
     State(state): State<SharedState>,
     Json(r): Json<TestReq>,
 ) -> Response {
-    let (base, api, key, model_id, thinking) = {
+    let (p, chosen) = {
         let cfg = state.config.read().await;
         let Some(p) = cfg.providers.iter().find(|p| p.id == r.provider_id) else {
             return bad_request("unknown provider");
@@ -693,27 +693,37 @@ pub(crate) async fn test_provider(
             p.models.iter().find(|m| m.id == r.model)
         } else {
             p.models.iter().find(|m| m.enabled)
-        };
-        let m = chosen.map(|m| m.id.clone()).unwrap_or_default();
-        let t = chosen.map(|m| m.thinking).unwrap_or(false);
-        (p.clone(), p.api.clone(), p.key.clone(), m, t)
+        }
+        .cloned();
+        (p.clone(), chosen)
     };
-    let probe = crate::config::ProviderConfig {
-        api: api.clone(),
-        base_url: base.base_url.clone(),
-        key: key.clone(),
-        ..base.clone()
-    };
-    let bound: Box<dyn crate::provider::Provider> = match api.as_str() {
+    let model_id = chosen.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+    let thinking = chosen.as_ref().map(|m| m.thinking).unwrap_or(false);
+    let levels = chosen
+        .as_ref()
+        .map(|m| crate::config::model_levels(&p, m))
+        .unwrap_or_default();
+    let mapping = chosen.as_ref().map(|m| m.mapping.clone()).unwrap_or_default();
+    let deepseek = crate::config::provider_is_deepseek(&p)
+        || model_id.to_ascii_lowercase().contains("deepseek");
+    let bound: Box<dyn crate::provider::Provider> = match p.api.as_str() {
         "anthropic" => Box::new(
-            crate::provider::anthropic::AnthropicProvider::new(&probe)
+            crate::provider::anthropic::AnthropicProvider::new(&p)
                 .with_model(&model_id, thinking),
         ),
-        "openai" => Box::new(crate::provider::openai::chat(&probe).with_model(&model_id)),
-        "opencode-free" => Box::new(
-            crate::provider::opencode_free::OpenCodeFree::new(&probe).with_model(&model_id),
+        "openai" => Box::new(
+            crate::provider::openai::chat(&p)
+                .with_model(&model_id)
+                .with_reasoning(levels, &mapping, deepseek),
         ),
-        _ => Box::new(crate::provider::openai::responses(&probe).with_model(&model_id)),
+        "opencode-free" => Box::new(
+            crate::provider::opencode_free::OpenCodeFree::new(&p).with_model(&model_id),
+        ),
+        _ => Box::new(
+            crate::provider::openai::responses(&p)
+                .with_model(&model_id)
+                .with_reasoning(levels, &mapping, deepseek),
+        ),
     };
     match bound.test().await {
         Ok(report) => Json(json!(report)).into_response(),
@@ -733,6 +743,7 @@ pub(crate) async fn get_models(State(state): State<SharedState>) -> Response {
                 "context": m.context,
                 "vision": m.vision,
                 "thinking": m.thinking,
+                "levels": crate::config::model_levels(p, m),
             }));
         }
     }

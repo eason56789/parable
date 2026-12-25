@@ -330,6 +330,7 @@ pub fn parse_free_models(text: &str) -> Option<Vec<UpstreamModel>> {
                 context,
                 vision: Some(vision),
                 thinking,
+                levels: None,
                 raw: Some(m.clone()),
             }
         })

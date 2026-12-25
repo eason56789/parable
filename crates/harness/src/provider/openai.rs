@@ -12,11 +12,109 @@ use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
+#[derive(Clone)]
+struct ReasoningSpec {
+    /// 非 Off 档位名称，从低到高（最多 3 档；0 档 Off 由协议层统一处理）。
+    levels: Vec<String>,
+    /// 自定义 JSON 请求体模板；非空时覆盖内置 reasoning/thinking 参数。
+    mapping: String,
+    /// DeepSeek 官方 Chat Completions / Responses 协议（thinking 开关 +
+    /// reasoning_effort: low/high/max，默认 high，关闭必须显式 thinking.disabled）。
+    deepseek: bool,
+}
+
+impl ReasoningSpec {
+    fn for_model(model: &str) -> Self {
+        let deepseek = model.to_ascii_lowercase().contains("deepseek");
+        let levels = if deepseek {
+            crate::config::DEEPSEEK_THINKING_LEVELS
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            crate::config::DEFAULT_THINKING_LEVELS
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        };
+        Self {
+            levels,
+            mapping: String::new(),
+            deepseek,
+        }
+    }
+
+    fn level_name(&self, level: u32) -> Option<String> {
+        if level == 0 {
+            return None;
+        }
+        let idx = (level - 1) as usize;
+        if !self.levels.is_empty() {
+            let i = idx.min(self.levels.len() - 1);
+            return Some(self.levels[i].clone());
+        }
+        let fallback: &[&str] = if self.deepseek {
+            &["low", "high", "max"]
+        } else {
+            &["low", "medium", "high"]
+        };
+        let i = idx.min(fallback.len() - 1);
+        Some(fallback[i].to_string())
+    }
+}
+
+/// 请求体模板里把字符串中的 `{level}` 替换为档位名，并深合并进 body。
+fn fill_level_placeholders(v: &Value, level: &str) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{level}", level)),
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|x| fill_level_placeholders(x, level))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), fill_level_placeholders(v, level)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn merge_json(dst: &mut Value, src: Value) {
+    match (dst, src) {
+        (Value::Object(d), Value::Object(s)) => {
+            for (k, v) in s {
+                match d.get_mut(&k) {
+                    Some(dv) => merge_json(dv, v),
+                    None => {
+                        d.insert(k, v);
+                    }
+                }
+            }
+        }
+        (d, s) => *d = s,
+    }
+}
+
+fn apply_custom_mapping(body: &mut Value, spec: &ReasoningSpec, level: &str) -> bool {
+    let tpl = spec.mapping.trim();
+    if tpl.is_empty() {
+        return false;
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(tpl) {
+        merge_json(body, fill_level_placeholders(&v, level));
+        return true;
+    }
+    false
+}
+
 pub struct OpenAiBase {
     base_url: String,
     api_key: String,
     model: String,
     kind: &'static str,
+    reasoning: ReasoningSpec,
 }
 
 impl OpenAiBase {
@@ -26,11 +124,44 @@ impl OpenAiBase {
             api_key: cfg.key.clone(),
             model: String::new(),
             kind,
+            reasoning: ReasoningSpec {
+                levels: Vec::new(),
+                mapping: String::new(),
+                deepseek: false,
+            },
         }
     }
 
     pub fn with_model(mut self, model: &str) -> Self {
         self.model = model.to_string();
+        self.reasoning = ReasoningSpec::for_model(model);
+        self
+    }
+
+    /// 绑定模型自己的推理等级列表 / 自定义映射 / DeepSeek 协议标记。
+    pub fn with_reasoning(
+        mut self,
+        levels: Vec<String>,
+        mapping: &str,
+        deepseek: bool,
+    ) -> Self {
+        let levels: Vec<String> = levels
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| {
+                !s.is_empty()
+                    && !matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "off" | "none" | "disabled"
+                    )
+            })
+            .take(3)
+            .collect();
+        self.reasoning = ReasoningSpec {
+            levels,
+            mapping: mapping.trim().to_string(),
+            deepseek,
+        };
         self
     }
 
@@ -156,6 +287,10 @@ fn flush_pending(out: &mut Vec<Value>, pending: &mut Vec<Value>) {
 }
 
 pub(crate) fn build_chat_body(req: &ChatRequest) -> Value {
+    build_chat_body_with(req, &ReasoningSpec::for_model(&req.model))
+}
+
+fn build_chat_body_with(req: &ChatRequest, spec: &ReasoningSpec) -> Value {
     let tools: Vec<Value> = req
         .tools
         .iter()
@@ -176,14 +311,15 @@ pub(crate) fn build_chat_body(req: &ChatRequest) -> Value {
         "stream": true,
         "stream_options": {"include_usage": true},
     });
-    // o 系列 / gpt-5 只认 max_completion_tokens,老参数会被它们直接拒绝;
-    // 其余模型保持 max_tokens。None 回落到 agent 历史默认 8192(与改动前
-    // 每次请求都带 8192 的行为一致)；DeepSeek 开启思考时思考 token 也计入
-    // 输出预算，8192 会在长思考（实测约 36s）时被耗尽、只剩 Thinking 没有正文，
-    // 因此给开启思考的 DeepSeek 模型留 32768 的输出预算（显式配置仍优先）。
-    let is_deepseek = req.model.to_ascii_lowercase().contains("deepseek");
-    let default_max_tokens = if is_deepseek && req.thinking_level > 0 {
-        32768
+    // 输出预算：DeepSeek 开启思考时 reasoning token 也计入 max_tokens，默认
+    // 8192 会在长思考（实测约 36s）时耗尽、只剩 Thinking 没有正文，因此
+    // High 档留 32768、Max 档留 65536（显式配置的 max_tokens 始终优先）。
+    let default_max_tokens = if spec.deepseek && req.thinking_level > 0 {
+        if req.thinking_level >= 3 {
+            65536
+        } else {
+            32768
+        }
     } else {
         8192
     };
@@ -204,21 +340,30 @@ pub(crate) fn build_chat_body(req: &ChatRequest) -> Value {
     if !tools.is_empty() {
         body["tools"] = Value::Array(tools);
     }
-    // thinking_level → reasoning_effort;0 = 显式关闭,不发参数。
-    if let Some(effort) = reasoning_effort(req.thinking_level) {
-        body["reasoning_effort"] = json!(effort);
+    // 推理强度：模型自定义 mapping 优先；DeepSeek 走官方 thinking 开关 +
+    // reasoning_effort（low/high/max，关闭必须显式 disabled）；其他模型沿用
+    // reasoning_effort（low/medium/high 或模型自己的 levels）。
+    let level_name = spec.level_name(req.thinking_level);
+    let mapped = apply_custom_mapping(
+        &mut body,
+        spec,
+        level_name.as_deref().unwrap_or("off"),
+    );
+    if !mapped {
+        if spec.deepseek {
+            if req.thinking_level == 0 {
+                body["thinking"] = json!({"type": "disabled"});
+            } else {
+                body["thinking"] = json!({"type": "enabled"});
+                if let Some(effort) = level_name {
+                    body["reasoning_effort"] = json!(effort);
+                }
+            }
+        } else if let Some(effort) = level_name {
+            body["reasoning_effort"] = json!(effort);
+        }
     }
     body
-}
-
-/// thinking_level → OpenAI 的 reasoning effort 档位;0 表示显式关闭。
-fn reasoning_effort(level: u32) -> Option<&'static str> {
-    match level {
-        1 => Some("low"),
-        2 => Some("medium"),
-        3 => Some("high"),
-        _ => None,
-    }
 }
 
 /// o 系列(`^o\d`,如 o1/o3/o4-mini)与 gpt-5 一族是推理模型,token 上限
@@ -555,7 +700,12 @@ where
     }
 }
 
+#[cfg(test)]
 fn build_responses_body(req: &ChatRequest) -> Value {
+    build_responses_body_with(req, &ReasoningSpec::for_model(&req.model))
+}
+
+fn build_responses_body_with(req: &ChatRequest, spec: &ReasoningSpec) -> Value {
     let mut input = Vec::new();
     if !req.system.is_empty() {
         input.push(json!({"role":"system","content": req.system}));
@@ -620,9 +770,24 @@ fn build_responses_body(req: &ChatRequest) -> Value {
             body["temperature"] = json!(t);
         }
     }
-    // thinking_level → reasoning.effort;0 = 显式关闭,不发参数。
-    if let Some(effort) = reasoning_effort(req.thinking_level) {
-        body["reasoning"] = json!({"effort": effort});
+    // 推理强度：自定义 mapping 优先；DeepSeek Responses 用 reasoning.effort
+    // （none/low/high/max，none 显式关闭）；其他模型沿用 reasoning.effort。
+    let level_name = spec.level_name(req.thinking_level);
+    let mapped = apply_custom_mapping(
+        &mut body,
+        spec,
+        level_name.as_deref().unwrap_or("off"),
+    );
+    if !mapped {
+        if spec.deepseek {
+            if req.thinking_level == 0 {
+                body["reasoning"] = json!({"effort": "none"});
+            } else if let Some(effort) = level_name {
+                body["reasoning"] = json!({"effort": effort});
+            }
+        } else if let Some(effort) = level_name {
+            body["reasoning"] = json!({"effort": effort});
+        }
     }
     body
 }
@@ -746,9 +911,15 @@ impl Provider for OpenAiBase {
             return Err(HarnessError::Provider("no model id set for this request".into()));
         }
         let (url, body) = if self.kind == "responses" {
-            (self.endpoint("responses"), build_responses_body(&req))
+            (
+                self.endpoint("responses"),
+                build_responses_body_with(&req, &self.reasoning),
+            )
         } else {
-            (self.endpoint("chat/completions"), build_chat_body(&req))
+            (
+                self.endpoint("chat/completions"),
+                build_chat_body_with(&req, &self.reasoning),
+            )
         };
         // 代理感知共享 client（设置 → 网络与隐私 → HTTP 代理）。
         // 回环地址走 300ms 快速失败 client：本地服务没起时秒级进「正在重连」，
@@ -920,25 +1091,72 @@ mod tests {
     }
 
     #[test]
-    fn chat_deepseek_thinking_gets_larger_output_budget() {
-        // 开启思考时 DeepSeek 的 reasoning token 计入 max_tokens，默认 8192 会在
-        // 长思考时被耗尽（只剩 Thinking）；None 时应留 32768 预算。
+    fn chat_deepseek_uses_official_off_low_high_max_levels() {
+        // DeepSeek 官方 Chat Completions 协议：关闭必须显式 thinking.disabled；
+        // 强度档位是 low / high / max（没有 medium），且 token 预算随档位放大。
         let mut req = mk("deepseek-flash", None, None);
-        req.thinking_level = 3;
-        let body = build_chat_body(&req);
-        assert_eq!(body["max_tokens"], json!(32768));
 
-        // 关闭思考保持历史默认 8192；显式配置 max_tokens 始终优先。
         req.thinking_level = 0;
-        assert_eq!(build_chat_body(&req)["max_tokens"], json!(8192));
+        let off = build_chat_body(&req);
+        assert_eq!(off["thinking"], json!({"type": "disabled"}));
+        assert!(off.get("reasoning_effort").is_none());
+        assert_eq!(off["max_tokens"], json!(8192));
+
+        req.thinking_level = 1;
+        let low = build_chat_body(&req);
+        assert_eq!(low["thinking"], json!({"type": "enabled"}));
+        assert_eq!(low["reasoning_effort"], "low");
+        assert_eq!(low["max_tokens"], json!(32768));
+
+        req.thinking_level = 2;
+        let high = build_chat_body(&req);
+        assert_eq!(high["reasoning_effort"], "high");
+        assert_eq!(high["max_tokens"], json!(32768));
+
         req.thinking_level = 3;
+        let max = build_chat_body(&req);
+        assert_eq!(max["reasoning_effort"], "max");
+        assert_eq!(max["max_tokens"], json!(65536));
+
+        // 显式配置 max_tokens 始终优先。
         req.max_tokens = Some(4096);
         assert_eq!(build_chat_body(&req)["max_tokens"], json!(4096));
 
-        // 非 DeepSeek 模型不受影响。
+        // 非 DeepSeek 模型沿用 low / medium / high 和 8192 预算。
         let mut other = mk("gpt-4o", None, None);
+        other.thinking_level = 2;
+        let ob = build_chat_body(&other);
+        assert_eq!(ob["reasoning_effort"], "medium");
+        assert_eq!(ob["max_tokens"], json!(8192));
+        other.thinking_level = 0;
+        assert!(build_chat_body(&other).get("reasoning_effort").is_none());
+
+        // 模型自定义 levels 生效；自定义 mapping 覆盖内置参数。
+        let spec = ReasoningSpec {
+            levels: vec!["minimal".into(), "high".into(), "ultra".into()],
+            mapping: String::new(),
+            deepseek: false,
+        };
         other.thinking_level = 3;
-        assert_eq!(build_chat_body(&other)["max_tokens"], json!(8192));
+        assert_eq!(build_chat_body_with(&other, &spec)["reasoning_effort"], "ultra");
+
+        let mapped_spec = ReasoningSpec {
+            levels: vec!["low".into(), "high".into(), "max".into()],
+            mapping: r#"{"thinking":{"type":"enabled"},"reasoning_effort":"{level}"}"#.into(),
+            deepseek: true,
+        };
+        req.max_tokens = None;
+        req.thinking_level = 2;
+        let mapped = build_chat_body_with(&req, &mapped_spec);
+        assert_eq!(mapped["thinking"], json!({"type": "enabled"}));
+        assert_eq!(mapped["reasoning_effort"], "high");
+
+        // Responses API：DeepSeek 用 none/low/high/max。
+        let mut r = mk("deepseek-flash", None, None);
+        r.thinking_level = 0;
+        assert_eq!(build_responses_body(&r)["reasoning"]["effort"], "none");
+        r.thinking_level = 3;
+        assert_eq!(build_responses_body(&r)["reasoning"]["effort"], "max");
     }
 
     #[test]

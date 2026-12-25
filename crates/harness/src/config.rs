@@ -63,6 +63,46 @@ impl Default for ModelConfig {
     }
 }
 
+/// 模型默认推理等级（不含隐含的 0 档 Off）。
+/// DeepSeek 官方 API 的强度档位是 low / high / max（关闭用 thinking.type=disabled），
+/// 与通用的 low / medium / high 不一样；模型配置里的 levels 非空时始终优先。
+pub const DEEPSEEK_THINKING_LEVELS: [&str; 3] = ["low", "high", "max"];
+pub const DEFAULT_THINKING_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+pub fn provider_is_deepseek(p: &ProviderConfig) -> bool {
+    format!("{} {} {}", p.id, p.name, p.base_url)
+        .to_ascii_lowercase()
+        .contains("deepseek")
+}
+
+fn clean_levels(levels: &[String]) -> Vec<String> {
+    levels
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| {
+            !s.is_empty()
+                && !matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "off" | "none" | "disabled"
+                )
+        })
+        .take(3)
+        .collect()
+}
+
+/// 一个模型实际暴露给聊天 UI 的推理等级（0 档 Off 由前端/协议层统一补）。
+pub fn model_levels(p: &ProviderConfig, m: &ModelConfig) -> Vec<String> {
+    let levels = clean_levels(&m.levels);
+    if !levels.is_empty() {
+        return levels;
+    }
+    if provider_is_deepseek(p) || m.id.to_ascii_lowercase().contains("deepseek") {
+        DEEPSEEK_THINKING_LEVELS.iter().map(|s| s.to_string()).collect()
+    } else {
+        DEFAULT_THINKING_LEVELS.iter().map(|s| s.to_string()).collect()
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -924,7 +964,7 @@ pub fn default_providers() -> Vec<ProviderConfig> {
                 tools: true,
                 thinking: false,
                 max_output: 0,
-                levels: Vec::new(),
+                levels: vec!["low".into(), "high".into(), "max".into()],
                 mapping: String::new(),
                 structured: false,
                 native_search: false,
@@ -939,7 +979,7 @@ pub fn default_providers() -> Vec<ProviderConfig> {
                 tools: true,
                 thinking: true,
                 max_output: 0,
-                levels: Vec::new(),
+                levels: vec!["low".into(), "high".into(), "max".into()],
                 mapping: String::new(),
                 structured: false,
                 native_search: false,
@@ -1073,6 +1113,24 @@ impl Config {
         }
         if fixed > 0 {
             tracing::info!("config: normalized {fixed} model(s) with context=0 to 128000");
+        }
+        // 自动拉取/早期版本落库的模型 levels 为空；DeepSeek 模型的真实档位是
+        // low/high/max（不是通用 low/medium/high），这里补上，聊天滑条和模型
+        // 编辑弹窗就能直接显示 Off / Low / High / Max。
+        let mut fixed_levels = 0usize;
+        for p in &mut self.providers {
+            let ds_prov = provider_is_deepseek(p);
+            for m in &mut p.models {
+                if m.levels.is_empty()
+                    && (ds_prov || m.id.to_ascii_lowercase().contains("deepseek"))
+                {
+                    m.levels = DEEPSEEK_THINKING_LEVELS.iter().map(|s| s.to_string()).collect();
+                    fixed_levels += 1;
+                }
+            }
+        }
+        if fixed_levels > 0 {
+            tracing::info!("config: filled DeepSeek reasoning levels for {fixed_levels} model(s)");
         }
         // DeepSeek 默认模板改用 OpenAI Chat Completions：旧版本默认把内置
         // DeepSeek 指到 /anthropic 且 api=anthropic。只迁移仍然保持旧默认
@@ -1540,6 +1598,35 @@ mod tests {
             .expect("built-in deepseek provider");
         assert_eq!(p.api, "openai");
         assert_eq!(p.base_url, "https://api.deepseek.com");
+    }
+
+    #[test]
+    fn deepseek_models_use_low_high_max_levels() {
+        let mut cfg = Config::default();
+        let p = cfg.providers.iter_mut().find(|p| p.id == "deepseek").unwrap();
+        p.models.push(ModelConfig {
+            id: "deepseek-flash".into(),
+            thinking: true,
+            // 旧版自动获取落库的 levels 为空
+            levels: Vec::new(),
+            ..Default::default()
+        });
+        cfg.normalize();
+        let p = cfg.providers.iter().find(|p| p.id == "deepseek").unwrap();
+        let m = p.models.iter().find(|m| m.id == "deepseek-flash").unwrap();
+        assert_eq!(model_levels(p, m), vec!["low", "high", "max"]);
+        assert_eq!(
+            m.levels,
+            vec!["low".to_string(), "high".to_string(), "max".to_string()]
+        );
+
+        // 用户显式配置的 levels 优先，且会剔除隐含的 off 档。
+        let custom = ModelConfig {
+            id: "deepseek-flash".into(),
+            levels: vec!["off".into(), "low".into(), "high".into()],
+            ..Default::default()
+        };
+        assert_eq!(model_levels(p, &custom), vec!["low", "high"]);
     }
 
     #[test]

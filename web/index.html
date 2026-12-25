@@ -4118,7 +4118,7 @@ const L = {
     d_ask:'每次编辑前先征求同意', d_ws:'工作区内直接读写，区外询问', d_full:'不再询问，请谨慎使用',
     permT:'权限模式', permH:'控制 Parable 能对你的文件执行哪些操作',
     lvlT:'思考强度', modelT:'模型', pk_manage:'管理模型', pk_api:'API', pk_vision:'视觉', pk_think:'思考',
-    l0:'关闭', l1:'低', l2:'中', l3:'高',
+    l0:'关闭', l1:'低', l2:'中', l3:'高', lmax:'最大',
     s_pers:'个性化', s_g:'通用', s_s:'网络搜索', s_v:'语音输入', s_a:'外观', s_bg:'个性化背景', s_m:'模型设置', s_p:'权限与思考', s_n:'动画', s_base:'基础设置',
     bgOn:'启用底图', bgOnH:'关闭后保留设置，界面回到纯色背景', bg_choose:'选择图片', bg_rechoose:'更换图片',
     bg_none:'尚未选择图片', bg_clear:'移除', bg_notimage:'请选择图片文件（PNG / JPG / WebP）',
@@ -4605,7 +4605,7 @@ const L = {
     d_ask:'Ask before every edit', d_ws:'Free inside the workspace', d_full:'Never ask. Use with care',
     permT:'Permission mode', permH:'Control what Parable can do to your files',
     lvlT:'Thinking effort', modelT:'Model', pk_manage:'Manage models', pk_api:'API', pk_vision:'Vision', pk_think:'Think',
-    l0:'Off', l1:'Low', l2:'Medium', l3:'High',
+    l0:'Off', l1:'Low', l2:'Medium', l3:'High', lmax:'Max',
     s_pers:'Personalization', s_g:'General', s_s:'Web search', s_v:'Voice input', s_a:'Appearance', s_bg:'Wallpaper', s_m:'Model settings', s_p:'Permissions', s_n:'Animation', s_base:'Basics',
     bgOn:'Enable wallpaper', bgOnH:'Turning it off keeps your settings and returns to a solid background',
     bg_choose:'Choose image', bg_rechoose:'Replace image', bg_none:'No image selected', bg_clear:'Remove',
@@ -5313,6 +5313,7 @@ function applyBg() {
 }
 
 function apply(pushToServer) {
+  S.lvl = clampLvl();
   const r = document.documentElement, st = r.style;
   r.dataset.theme = S.theme;
   r.lang = S.lang === 'zh' ? 'zh-CN' : 'en';
@@ -11113,7 +11114,7 @@ async function sendPending(q, atts, mode) {
         attachments: atts.filter(a => a.path).map(a => ({ path: a.path, name: a.name, size: a.size })),
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        thinking_level: clampLvl(),
         plan_mode: !!S.plan,
         minimal_mode: !!S.minimal,
         delivery: mode
@@ -12471,7 +12472,7 @@ async function run(q) {
         model: S.model,
         permission_mode: S.perm,
         // 契约：永远发 0-3，0 = 显式关闭思考
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        thinking_level: clampLvl(),
         plan_mode: !!S.plan,
         minimal_mode: !!S.minimal
       }
@@ -12718,7 +12719,7 @@ async function runStatus() {
       '· ' + (z ? '运行时长' : 'uptime') + ': ' + fmtDur(r.uptimeMs || 0) + '\n' +
       '· ' + (z ? '当前模型' : 'model') + ': ' + (r.model || '-') + '\n' +
       '· ' + (z ? '权限模式' : 'permission') + ': ' + t('p_' + (r.permissionMode || 'ask')) + '\n' +
-      '· ' + (z ? '思考强度' : 'thinking') + ': ' + t('l' + (r.thinkingLevel != null ? r.thinkingLevel : 2)) + '\n' +
+      '· ' + (z ? '思考强度' : 'thinking') + ': ' + lvlName(r.thinkingLevel != null ? r.thinkingLevel : 2, r.model || S.model) + '\n' +
       '· ' + (z ? '工作区' : 'workspace') + ': ' + (r.workspace || '-');
   } catch (e) { toast(e.message); return; }
   document.body.classList.add('chat');
@@ -14026,7 +14027,7 @@ async function resendUser(el, text) {
         text: text,
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        thinking_level: clampLvl(),
         minimal_mode: !!S.minimal
       }
     });
@@ -14189,7 +14190,7 @@ async function regenFrom(el, fromArg, keepEl) {
         retry: true,
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)),
+        thinking_level: clampLvl(),
         minimal_mode: !!S.minimal
       }
     });
@@ -16974,7 +16975,7 @@ function slashList() {
       }},
     { k:'model', ic:'tune', t:z?'切换模型':'Cycle model', run: () => cycleModel() },
     { k:'think', ic:'tune', t:z?'调整思考强度':'Cycle thinking effort', run: () => {
-        S.lvl = (S.lvl + 1) % 4; apply(); toast(t('lvlT') + ' · ' + t('l' + S.lvl));
+        S.lvl = (S.lvl + 1) % lvlCount(); apply(); toast(t('lvlT') + ' · ' + lvlName(S.lvl));
       }},
     { k:'perm', ic:'tune', t:z?'切换权限模式':'Cycle permission mode', run: () => {
         S.perm = PK[(PK.indexOf(S.perm) + 1) % 3]; apply();
@@ -17136,8 +17137,8 @@ function cmdActions() {
         S.theme = S.theme === 'dark' ? 'light' : S.theme === 'light' ? 'auto' : 'dark';
         apply(); renderCmd();
       }},
-    { id:'think', icon:'tune', t:(z?'思考强度 · ':'Thinking · ') + t('l' + S.lvl), run: () => {
-        S.lvl = (S.lvl + 1) % 4; apply(); renderCmd();
+    { id:'think', icon:'tune', t:(z?'思考强度 · ':'Thinking · ') + lvlName(S.lvl), run: () => {
+        S.lvl = (S.lvl + 1) % lvlCount(); apply(); renderCmd();
       }},
     { id:'perm', icon:'check', t:(z?'权限模式 · ':'Permission · ') + t('p_' + S.perm), run: () => {
         S.perm = PK[(PK.indexOf(S.perm) + 1) % 3]; apply(); renderCmd();
@@ -17446,6 +17447,35 @@ new ResizeObserver(() => {
 }).observe(compEl);
 
 let MODELS = [];
+const FALLBACK_THINKING_LEVELS = ['low', 'medium', 'high'];
+/** 当前模型自己的非 Off 推理等级（低→高，最多 3 档；由 /api/models 返回）。 */
+function modelLevels(sel) {
+  const want = sel == null ? S.model : sel;
+  const m = want ? MODELS.find(x => x.value === want ||
+    (want.indexOf('/') < 0 && x.value.split('/').slice(1).join('/') === want)) : null;
+  const raw = m && Array.isArray(m.levels) ? m.levels : [];
+  const lv = raw.map(x => String(x || '').trim())
+    .filter(x => x && !['off', 'none', 'disabled'].includes(x.toLowerCase()))
+    .slice(0, 3);
+  return lv.length ? lv : FALLBACK_THINKING_LEVELS;
+}
+function lvlTop() { return modelLevels().length; }
+function lvlCount() { return lvlTop() + 1; }
+function clampLvl(v) { return Math.max(0, Math.min(lvlTop(), +(v != null ? v : S.lvl) || 0)); }
+function lvlName(idx, sel) {
+  const top = sel == null ? lvlTop() : modelLevels(sel).length;
+  const i = Math.max(0, Math.min(top, +idx || 0));
+  if (!i) return t('l0');
+  const levels = modelLevels(sel);
+  const raw = String(levels[Math.min(i, levels.length) - 1] || '').trim();
+  const k = raw.toLowerCase();
+  if (k === 'low') return t('l1');
+  if (k === 'medium' || k === 'med') return t('l2');
+  if (k === 'high') return t('l3');
+  if (k === 'max' || k === 'maximum') return t('lmax');
+  return raw || t('l' + Math.min(3, i));
+}
+function levelOptions() { return Array.from({ length: lvlCount() }, (_, i) => i); }
 function modelOk() {
   return MODELS.some(x => x.value === S.model);
 }
@@ -17477,6 +17507,7 @@ async function loadModels() {
   try {
     const res = await api('/models');
     MODELS = res.models || [];
+    S.lvl = clampLvl();
     refreshModelChip();
     renderMM();
   } catch (e) { /* not fatal */ }
@@ -17528,7 +17559,7 @@ function pkHtml() {
         ).join('') +
       '</div>' +
       '<div class="pklv"><div class="pklt"><span>' + esc(t('lvlT')) + '</span>' +
-        '<b data-pklvtx>' + esc(t('l' + S.lvl)) + '</b>' +
+        '<b data-pklvtx>' + esc(lvlName(S.lvl)) + '</b>' +
         '<span class="pkchev">' + ic('chev') + '</span></div>' +
         pkslHtml() +
       '</div>' +
@@ -17543,9 +17574,8 @@ function pkHtml() {
  *  - 拖动时有物理拖拽感，松手吸附到最近档位；
  *  - 档位名跟着变色（关闭档保持灰）。
  * 位置、刻度、粒子全部由 `pkslPct()` 这一个百分比驱动，所以以后加档位只需
- * 改 LEVELS 的长度，样式不用动。
+ * 改 lvlTop()（来自模型自己的 levels），样式不用动。
  */
-const LEVELS = [0, 1, 2, 3];
 const PK_STARS = 22;
 /**
  * 位置 → 能量（0..1）。
@@ -17573,7 +17603,7 @@ function pkHash(i, salt) {
 /** 档位名颜色：关闭档交还主题色，其余在蓝 → 紫之间按位置插值。 */
 function pkslLevelColor(level) {
   if (!level) return '';
-  const p = (S.lvl || 0) / (LEVELS.length - 1);
+  const p = Math.max(0, Math.min(1, (level || 0) / Math.max(1, lvlTop())));
   const blue = [63, 140, 255], violet = [168, 85, 247];
   const t = p <= 0.5 ? p / 0.5 : 1;
   const from = blue, to = p <= 0.5 ? [109, 124, 247] : violet;
@@ -17617,24 +17647,26 @@ function pkslFillFrac(p) {
   return Math.max(0, Math.min(1, p));
 }
 function pkslHtml() {
-  const pct = Math.max(0, Math.min(1, (S.lvl || 0) / (LEVELS.length - 1)));
+  const top = Math.max(1, lvlTop());
+  const cur = clampLvl();
+  const pct = Math.max(0, Math.min(1, cur / top));
   // 星尘只给几何与动画参数；显隐交给 data-stars + :nth-child 规则
   const stars = Array.from({ length: PK_STARS }, (_, i) =>
     '<span class="pkstar" style="' + pkStarStyle(i) + '"></span>').join('');
-  const ticks = LEVELS.map((n, i) => {
-    const p = i / (LEVELS.length - 1);
-    return '<span class="pktick' + (i <= (S.lvl || 0) ? ' hit' : '') +
+  const ticks = levelOptions().map((n, i) => {
+    const p = i / top;
+    return '<span class="pktick' + (i <= cur ? ' hit' : '') +
       '" style="left:' + pkslLeft(p) + '"></span>';
   }).join('');
   // data-stars 必须在首屏就带上：星尘显隐靠 `[data-stars='n']` 规则控制，
   // 缺省时全部 display:none，高档位会一颗星都没有。
   const initStars = Math.round(pkslEnergy(pct) * PK_STARS);
-  return '<div class="pksl' + (S.lvl ? '' : ' off') + '" role="slider" tabindex="0" aria-label="' +
-      esc(t('lvlT')) + '" aria-valuemin="0" aria-valuemax="' + (LEVELS.length - 1) +
-      '" aria-valuenow="' + (S.lvl || 0) + '" aria-valuetext="' + esc(t('l' + S.lvl)) +
+  return '<div class="pksl' + (cur ? '' : ' off') + '" role="slider" tabindex="0" aria-label="' +
+      esc(t('lvlT')) + '" aria-valuemin="0" aria-valuemax="' + top +
+      '" aria-valuenow="' + cur + '" aria-valuetext="' + esc(lvlName(cur)) +
       '" data-stars="' + initStars + '">' +
     '<div class="pktrack"></div>' +
-    '<div class="pkfill' + (S.lvl ? '' : ' off') + '" style="left:0' +
+    '<div class="pkfill' + (cur ? '' : ' off') + '" style="left:0' +
       ';width:calc(' + PK_R + 'px + (100% - ' + PK_R * 2 + 'px) * ' + pkslFillFrac(pct).toFixed(4) + ')">' +
       '<div class="pkneb"></div><div class="pkstars">' + stars + '</div>' +
     '</div>' + ticks +
@@ -17657,7 +17689,7 @@ function pkslPaint(root, pct) {
   const sl = root.querySelector('.pksl');
   if (!sl) return;
   const p = Math.max(0, Math.min(1, pct));
-  const lv = Math.round(p * (LEVELS.length - 1));
+  const lv = Math.round(p * Math.max(1, lvlTop()));
   const fill = sl.querySelector('.pkfill');
   const knob = sl.querySelector('.pkknob');
   // 星尘可见数：转成 CSS 变量，由 :nth-child 选择器控制显隐（见 .pkstars 样式）
@@ -17686,10 +17718,10 @@ function pkslPaint(root, pct) {
     if (fill) fill.classList.toggle('off', lv === 0);
     sl.querySelectorAll('.pktick').forEach((tk, i) => tk.classList.toggle('hit', i <= lv));
     sl.setAttribute('aria-valuenow', String(lv));
-    sl.setAttribute('aria-valuetext', t('l' + lv));
+    sl.setAttribute('aria-valuetext', lvlName(lv));
     const tx = root.querySelector('[data-pklvtx]');
     if (tx) {
-      tx.textContent = t('l' + lv);
+      tx.textContent = lvlName(lv);
       const col = pkslLevelColor(lv);
       tx.style.color = col || '';
     }
@@ -17731,10 +17763,11 @@ function pkslWire(root, onChange) {
     dragging = false;
     sl.classList.remove('drag');
     try { sl.releasePointerCapture(e.pointerId); } catch (x) {}
-    const lv = Math.round(pctOf(e) * (LEVELS.length - 1));
+    const top = Math.max(1, lvlTop());
+    const lv = Math.round(pctOf(e) * top);
     // 先落档再重绘：重绘会用吸附后的档位算粒子，避免停在两档之间
     S.lvl = lv;
-    pkslPaint(root, lv / (LEVELS.length - 1));
+    pkslPaint(root, lv / top);
     commit(lv);
     onChange && onChange();
     // 指针操作后不抢焦点环（:focus-visible 会因此点亮一圈橙边）
@@ -17747,16 +17780,16 @@ function pkslWire(root, onChange) {
   sl.addEventListener('keydown', e => {
     let lv = S.lvl || 0;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') lv = Math.max(0, lv - 1);
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') lv = Math.min(LEVELS.length - 1, lv + 1);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') lv = Math.min(Math.max(1, lvlTop()), lv + 1);
     else if (e.key === 'Home') lv = 0;
-    else if (e.key === 'End') lv = LEVELS.length - 1;
+    else if (e.key === 'End') lv = Math.max(1, lvlTop());
     else return;
     e.preventDefault();
-    pkslPaint(root, lv / (LEVELS.length - 1));
+    pkslPaint(root, lv / Math.max(1, lvlTop()));
     commit(lv);
     onChange && onChange();
   });
-  pkslPaint(root, (S.lvl || 0) / (LEVELS.length - 1));
+  pkslPaint(root, clampLvl() / Math.max(1, lvlTop()));
 }
 
 /** 渲染并绑定一个模型选择器（主输入框弹层 / 侧聊浮动菜单共用）。 */
@@ -19105,8 +19138,10 @@ function panel() {
       const v = S[c.k];
       if (c.t === 'seg') {
         ct.className = 'ct seg';
-        ct.innerHTML = c.o.map(o => {
-          const a = c.i ? o : o[0], n = c.i ? t((c.p || '') + o) : o[1];
+        const opts = c.k === 'lvl' ? levelOptions() : c.o;
+        ct.innerHTML = opts.map(o => {
+          const a = c.i ? o : o[0];
+          const n = c.k === 'lvl' ? lvlName(a) : (c.i ? t((c.p || '') + o) : o[1]);
           return '<button data-v="' + a + '" class="' + (a == v ? 'on' : '') + '">' + n + '</button>';
         }).join('');
         ct.onclick = e => {
@@ -19421,7 +19456,7 @@ function panel() {
           lst.innerHTML = ps.length ? ps.map((pf, i) =>
             '<div class="mcprow" data-i="' + i + '">' +
             '<div style="flex:1;min-width:0"><b>' + esc(pf.name) + '</b>' +
-            '<div style="opacity:.6;font-size:11px">' + esc((pf.model || t('prof_nomodel')) + ' \u00b7 ' + t('p_' + pf.permission_mode) + ' \u00b7 ' + t('l' + pf.thinking_level)) + '</div></div>' +
+            '<div style="opacity:.6;font-size:11px">' + esc((pf.model || t('prof_nomodel')) + ' \u00b7 ' + t('p_' + pf.permission_mode) + ' \u00b7 ' + lvlName(pf.thinking_level, pf.model)) + '</div></div>' +
             (S.activeProfile === pf.id ? '<span class="profon">' + t('prof_on') + '</span>' : '<button class="btn" data-prof-apply="' + i + '">' + t('prof_apply') + '</button>') +
             '<button class="btn rdel" data-prof-del="' + i + '">' + ic('trash') + '</button></div>'
           ).join('') : '<div style="opacity:.55;font-size:12px;padding:6px 0">' + t('prof_empty') + '</div>';
@@ -19450,7 +19485,7 @@ function panel() {
             if (!name) return;
             (S.profiles = S.profiles || []).push({
               id: 'prof_' + Date.now().toString(36), name: name,
-              model: S.model, permission_mode: S.perm, thinking_level: S.lvl,
+              model: S.model, permission_mode: S.perm, thinking_level: clampLvl(),
             });
             apply(); drawProf();
           }
@@ -19769,6 +19804,7 @@ function mpOpenEditor(idx) {
   const p = mpCur();
   const isNew = idx < 0;
   const src = isNew ? {} : ((p.models || [])[idx] || {});
+  const dsProv = /deepseek/i.test((p.id || '') + ' ' + (p.name || '') + ' ' + (p.base_url || ''));
   const d = {
     id: src.id || '',
     name: src.name || src.id || '',
@@ -19779,7 +19815,9 @@ function mpOpenEditor(idx) {
     thinking: !!src.thinking,
     structured: !!src.structured,
     native_search: !!src.native_search,
-    levels: Array.isArray(src.levels) && src.levels.length ? src.levels.slice() : ['low', 'high'],
+    levels: Array.isArray(src.levels) && src.levels.length
+      ? src.levels.slice()
+      : (dsProv || /deepseek/i.test(src.id || '') ? ['low', 'high', 'max'] : ['low', 'medium', 'high']),
     mapping: src.mapping || '',
   };
 
@@ -19960,7 +19998,9 @@ function mpPickUpstream(list) {
         id: m.id, name: m.name || m.id,
         context: m.context || 0,
         vision: !!m.vision, tools: true, thinking: !!m.thinking,
-        enabled: true, max_output: 0, levels: [], mapping: '',
+        enabled: true, max_output: 0,
+        levels: Array.isArray(m.levels) && m.levels.length ? m.levels.slice() : [],
+        mapping: m.mapping || '',
         structured: false, native_search: false,
       }));
       if (!add.length) { close(); return; }
@@ -21942,7 +21982,9 @@ $('#sp').addEventListener('click', async e => {
               id: m.id, name: m.name || m.id,
               context: m.context || 128000, vision: !!m.vision, tools: true,
               thinking: !!m.thinking, enabled: true,
-              max_output: 0, levels: [], mapping: '',
+              max_output: 0,
+              levels: Array.isArray(m.levels) && m.levels.length ? m.levels.slice() : [],
+              mapping: m.mapping || '',
               structured: false, native_search: false,
             }));
           if (!add.length) { toast(t('mp_refreshed')); return; }
@@ -26197,7 +26239,7 @@ function spSideChrome(host, tab) {
     mtx.parentElement.classList.toggle('todo', !modelOk());
   }
   const lvx = host.querySelector('#spc-lvl');
-  if (lvx) lvx.textContent = t('l' + S.lvl);
+  if (lvx) lvx.textContent = lvlName(S.lvl);
   const sd = host.querySelector('#spc-send');
   const inp = host.querySelector('#spc-in');
   if (inp) inp.placeholder = t('ph2');
@@ -26250,7 +26292,7 @@ function spSideBind(host, tab) {
     ev.stopPropagation();
     pickMenu(ev.currentTarget, [{
       title: t('lvlT'),
-      items: [0, 1, 2, 3].map(n => ({ v: n, label: t('l' + n), on: S.lvl === n }))
+      items: levelOptions().map(n => ({ v: n, label: lvlName(n), on: S.lvl === n }))
     }], v => {
       S.lvl = +v;
       apply();
@@ -26353,7 +26395,7 @@ async function spSideSend(host, tab) {
         attachments: (st.atts || []).filter(a => a.path).map(a => ({ path: a.path, name: a.name, size: a.size })),
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0))
+        thinking_level: clampLvl()
       }
     });
     st.atts = [];
@@ -26559,7 +26601,7 @@ function spAgentChrome(host, tab) {
     mtx.parentElement.classList.toggle('todo', !modelOk());
   }
   const lvx = host.querySelector('#spa-lvl');
-  if (lvx) lvx.textContent = t('l' + S.lvl);
+  if (lvx) lvx.textContent = lvlName(S.lvl);
   const sd = host.querySelector('#spa-send');
   const inp = host.querySelector('#spa-in');
   if (sd && inp) {
@@ -26609,7 +26651,7 @@ function spAgentBind(host, tab) {
     ev.stopPropagation();
     pickMenu(ev.currentTarget, [{
       title: t('lvlT'),
-      items: [0, 1, 2, 3].map(n => ({ v: n, label: t('l' + n), on: S.lvl === n }))
+      items: levelOptions().map(n => ({ v: n, label: lvlName(n), on: S.lvl === n }))
     }], v => {
       S.lvl = +v;
       apply();
@@ -26688,7 +26730,7 @@ async function spAgentSend(host, tab) {
         attachments: atts,
         model: S.model,
         permission_mode: S.perm,
-        thinking_level: Math.max(0, Math.min(3, +S.lvl || 0))
+        thinking_level: clampLvl()
       }
     });
     if (r && r.delivered === 'steer') {
@@ -26869,7 +26911,7 @@ async function spSideRegen(tab, i, at) {
   spSideChrome($('#spbody'), tab);
   api('/chat', {
     method: 'POST',
-    body: { session_id: st.sid, text: '', retry: true, model: S.model, permission_mode: S.perm, thinking_level: Math.max(0, Math.min(3, +S.lvl || 0)) }
+    body: { session_id: st.sid, text: '', retry: true, model: S.model, permission_mode: S.perm, thinking_level: clampLvl() }
   }).catch(e => {
     st.streaming = false;
     st.cur = null;

@@ -4205,22 +4205,35 @@ fn build_candidate(p: &ProviderConfig, m: &ModelConfig) -> ChainCandidate {
         context: m.context,
     };
     ChainCandidate {
-        provider: build_bound(p, &m.id, m.thinking),
+        provider: build_bound(p, m),
         desc,
     }
 }
 
-/// Construct a provider bound to a concrete model id.
-fn build_bound(cfg: &ProviderConfig, model_id: &str, thinking: bool) -> std::sync::Arc<dyn provider::Provider> {
+/// Construct a provider bound to a concrete model config (id + reasoning levels).
+fn build_bound(cfg: &ProviderConfig, m: &ModelConfig) -> std::sync::Arc<dyn provider::Provider> {
+    let model_id = m.id.as_str();
+    let thinking = m.thinking;
+    let levels = crate::config::model_levels(cfg, m);
+    let deepseek = crate::config::provider_is_deepseek(cfg)
+        || model_id.to_ascii_lowercase().contains("deepseek");
     match cfg.api.as_str() {
         "anthropic" => std::sync::Arc::new(
             provider::anthropic::AnthropicProvider::new(cfg).with_model(model_id, thinking),
         ),
-        "openai" => std::sync::Arc::new(provider::openai::chat(cfg).with_model(model_id)),
+        "openai" => std::sync::Arc::new(
+            provider::openai::chat(cfg)
+                .with_model(model_id)
+                .with_reasoning(levels, &m.mapping, deepseek),
+        ),
         "opencode-free" => std::sync::Arc::new(
             provider::opencode_free::OpenCodeFree::new(cfg).with_model(model_id),
         ),
-        _ => std::sync::Arc::new(provider::openai::responses(cfg).with_model(model_id)),
+        _ => std::sync::Arc::new(
+            provider::openai::responses(cfg)
+                .with_model(model_id)
+                .with_reasoning(levels, &m.mapping, deepseek),
+        ),
     }
 }
 
