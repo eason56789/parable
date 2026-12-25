@@ -95,7 +95,6 @@ fn build_chat_messages(system: &str, messages: &[Msg]) -> Value {
                 }
             }
             Msg::Assistant(parts) => {
-                flush_pending(&mut out, &mut pending);
                 let mut text = String::new();
                 let mut calls = Vec::new();
                 for p in parts {
@@ -116,6 +115,15 @@ fn build_chat_messages(system: &str, messages: &[Msg]) -> Value {
                         }
                     }
                 }
+                // 只有思考、没有正文和工具调用的 assistant 消息（例如长思考被截断后
+                // 只落了 Thinking）不能发给 Chat Completions：content=null 且没有
+                // tool_calls / reasoning_content 会被服务商 400 拒绝（DeepSeek 常见）。
+                // 直接跳过它，并保留前面尚未落盘的 user 文本，让下一条 user 消息与之
+                // 合并，避免出现两个连续 user 消息。
+                if text.is_empty() && calls.is_empty() {
+                    continue;
+                }
+                flush_pending(&mut out, &mut pending);
                 let mut v = json!({"role":"assistant","content": if text.is_empty() { Value::Null } else { Value::String(text) }});
                 if !calls.is_empty() {
                     v["tool_calls"] = Value::Array(calls);
@@ -901,6 +909,43 @@ mod tests {
         assert_eq!(body["max_completion_tokens"], json!(1024));
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("temperature").is_none());
+    }
+
+    #[test]
+    fn chat_skips_thinking_only_assistant_and_merges_user() {
+        // 长思考后只落库了 Thinking（无正文、无工具调用）：下一轮不能把它作为
+        // content=null 的 assistant 发出去，也不能产生连续两条 user 消息。
+        let mut req = mk("deepseek-reasoner", None, None);
+        req.messages = vec![
+            Msg::user("第一条"),
+            Msg::Assistant(vec![AsstPart::Thinking {
+                text: "长思考……".into(),
+                signature: String::new(),
+                ms: 36022,
+            }]),
+            Msg::user("第二条"),
+        ];
+        let body = build_chat_body(&req);
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1, "空的 thinking-only assistant 应被跳过，前后 user 合并");
+        assert_eq!(msgs[0]["role"], "user");
+        let content = msgs[0]["content"].as_str().unwrap();
+        assert!(content.contains("第一条") && content.contains("第二条"));
+        assert!(msgs.iter().all(|m| !(m["role"] == "assistant" && m["content"].is_null())));
+
+        // 有正文的 assistant 仍照常发送（即使同时带 Thinking）。
+        req.messages = vec![
+            Msg::user("问"),
+            Msg::Assistant(vec![
+                AsstPart::Thinking { text: "想一想".into(), signature: String::new(), ms: 10 },
+                AsstPart::Text("答".into()),
+            ]),
+        ];
+        let body = build_chat_body(&req);
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1]["role"], "assistant");
+        assert_eq!(msgs[1]["content"], "答");
     }
 
     /// 回环快速失败：本地服务没监听时，stream_chat 必须在 ~1s 内失败

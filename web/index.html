@@ -3935,6 +3935,7 @@ const IC = {
   panel:'<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M13 4v12"/>',
   x:'<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>',
   min:'<path d="M4.5 13.5h11"/>',
+  bolt:'<path d="M11.4 2.6L4.8 11.2h4.4L8.6 17.4l6.6-8.6h-4.4z" fill="currentColor" stroke="none"/>',
   expand:'<path d="M8.5 4H4v4.5M15.5 4H20v4.5M8.5 20H4v-4.5M15.5 20H20v-4.5"/>',
   /* 窗口控制字形用系统图标字体的码位（E921/E922/E923/E8BB），不需要路径。 */
   git:'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="15" r="2"/><circle cx="14.5" cy="10" r="2"/><path d="M6 7v6M8 5h3.5a3 3 0 013 3v.5"/>',
@@ -5387,7 +5388,7 @@ function apply(pushToServer) {
     if (mf) {
       mf.classList.toggle('on', !!S.minimal);
       mf.title = t('minimal_h');
-      mf.innerHTML = ic('min') + '<span class="minlab">' + t('minimal_badge') + '</span>';
+      mf.innerHTML = ic('bolt') + '<span class="minlab">' + t('minimal_badge') + '</span>';
     }
   }
 
