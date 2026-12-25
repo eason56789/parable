@@ -178,8 +178,16 @@ pub(crate) fn build_chat_body(req: &ChatRequest) -> Value {
     });
     // o 系列 / gpt-5 只认 max_completion_tokens,老参数会被它们直接拒绝;
     // 其余模型保持 max_tokens。None 回落到 agent 历史默认 8192(与改动前
-    // 每次请求都带 8192 的行为一致)。
-    let max_tokens = req.max_tokens.unwrap_or(8192);
+    // 每次请求都带 8192 的行为一致)；DeepSeek 开启思考时思考 token 也计入
+    // 输出预算，8192 会在长思考（实测约 36s）时被耗尽、只剩 Thinking 没有正文，
+    // 因此给开启思考的 DeepSeek 模型留 32768 的输出预算（显式配置仍优先）。
+    let is_deepseek = req.model.to_ascii_lowercase().contains("deepseek");
+    let default_max_tokens = if is_deepseek && req.thinking_level > 0 {
+        32768
+    } else {
+        8192
+    };
+    let max_tokens = req.max_tokens.unwrap_or(default_max_tokens);
     let reasoning_model = is_reasoning_model(&req.model);
     if reasoning_model {
         body["max_completion_tokens"] = json!(max_tokens);
@@ -909,6 +917,28 @@ mod tests {
         assert_eq!(body["max_completion_tokens"], json!(1024));
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("temperature").is_none());
+    }
+
+    #[test]
+    fn chat_deepseek_thinking_gets_larger_output_budget() {
+        // 开启思考时 DeepSeek 的 reasoning token 计入 max_tokens，默认 8192 会在
+        // 长思考时被耗尽（只剩 Thinking）；None 时应留 32768 预算。
+        let mut req = mk("deepseek-flash", None, None);
+        req.thinking_level = 3;
+        let body = build_chat_body(&req);
+        assert_eq!(body["max_tokens"], json!(32768));
+
+        // 关闭思考保持历史默认 8192；显式配置 max_tokens 始终优先。
+        req.thinking_level = 0;
+        assert_eq!(build_chat_body(&req)["max_tokens"], json!(8192));
+        req.thinking_level = 3;
+        req.max_tokens = Some(4096);
+        assert_eq!(build_chat_body(&req)["max_tokens"], json!(4096));
+
+        // 非 DeepSeek 模型不受影响。
+        let mut other = mk("gpt-4o", None, None);
+        other.thinking_level = 3;
+        assert_eq!(build_chat_body(&other)["max_tokens"], json!(8192));
     }
 
     #[test]
