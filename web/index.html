@@ -229,7 +229,7 @@ body.sc #side{width:0}body.sc #sin{opacity:0}
 #main{flex:1;position:relative;background:var(--bg);border-radius:12px 0 0 0;box-shadow:0 0 0 .5px var(--line);overflow:hidden;transition:background-color calc(.6s * var(--animd))}
 #mh{position:absolute;top:0;left:0;right:0;height:46px;display:flex;align-items:center;justify-content:center;gap:4px;z-index:2;opacity:0;transition:opacity calc(.5s * var(--animd));pointer-events:none}
 #ttl{margin:0;max-width:50%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;font-size:var(--fs-section)}
-#gt{margin:0;font:inherit}
+#gt,#spc-gt{margin:0;font:inherit}
 body.chat #mh{opacity:1}
 /* 滚动条槽位常驻（both-edges）：内容从"放得下"变成"放不下"时不再因为
    多出 10px 滚动条把居中正文列整体左移 5px。用 both-edges 而不是只留
@@ -2307,10 +2307,16 @@ body.desktop #iv-close{top:calc(46px + 12px)}
 .spsc .msgs>.msg{flex:none;min-width:0;max-width:100%}
 .spsc .msgs>.msg.err{color:var(--uch4);font:13px/1.6 var(--sans);white-space:pre-wrap;word-break:break-word}
 .spsc .msgs .ab{max-width:100%;overflow-wrap:anywhere}
-/* 空态：复用主对话 .gr / .chips 构图，侧栏宽度下 chips 换行、不横向溢出 */
-.spc-empty{flex:none;width:100%;max-width:var(--w);margin:0 auto;padding:18px 0 0}
-.spc-empty .gr{font-size:26px;margin-bottom:16px}
-.spc-empty .chips{margin-top:0}
+/* 空态：与主对话落地页同构——问候语在上、项目条与输入框居中、建议 chips 在输入框下，
+   整组在侧聊面板里垂直居中。主对话进入聊天态时 body.chat 会把所有 .gr/.chips 收起，
+   这里用更高优先级保证侧聊空态仍然显示自己的问候与 chips。 */
+.spc-empty{flex:none;width:100%;max-width:var(--w);margin:0 auto;padding:0}
+#spbody .spc-empty .gr{max-height:130px;opacity:1;margin-bottom:28px}
+.spsc.empty{justify-content:center;padding-top:14px;padding-bottom:14px}
+.spsc.empty .msgs,.spsc.empty .spcbar{display:none}
+#spbody .spsc .chips{width:100%;max-width:var(--w);margin:18px auto 0}
+#spbody .spsc.empty #spc-chips{max-height:90px;opacity:1;margin-top:18px}
+#spbody .spsc:not(.empty) #spc-chips{display:none}
 /* 统计栏：复用主对话 #sbar / .sbtn 规则，仅保留上下留白 */
 .spcbar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:8px 0 10px}
 /* 后台智能体对话（侧栏只读视图） */
@@ -26022,10 +26028,9 @@ function spRenderSideChat(host, tab) {
   if (host.dataset.sc !== tab.id) {
     host.dataset.sc = tab.id;
     host.innerHTML =
-      '<div class="spsc">' +
+      '<div class="spsc empty">' +
         '<div class="spc-empty" id="spc-empty" hidden>' +
           '<div class="gr"><h1 id="spc-gt"></h1></div>' +
-          '<div class="chips" id="spc-chips"></div>' +
         '</div>' +
         '<div class="msgs" id="spc-msgs"></div>' +
         '<div id="spc-perm"></div>' +
@@ -26047,6 +26052,7 @@ function spRenderSideChat(host, tab) {
             '<button class="send" id="spc-send"></button>' +
           '</div>' +
         '</div>' +
+        '<div class="chips" id="spc-chips"></div>' +
         '<div class="sbar spcbar">' +
           '<button class="sbtn" id="spc-sb-stats">' + ic('clock') + '<span id="spc-stats-tx">0 ' + esc(t('u_turns')) + ' 0 ' + esc(t('u_steps')) + '</span></button>' +
           '<button class="sbtn" id="spc-sb-token">' + ic('db') + '<span id="spc-token-tx">0 tok</span></button>' +
@@ -26070,6 +26076,8 @@ function spSideSync(host, tab) {
   const box = host.querySelector('#spc-msgs');
   if (!box) return;
   const list = st.msgs;
+  const wrap = host.querySelector('.spsc');
+  if (wrap) wrap.classList.toggle('empty', list.length === 0);
   while (box.children.length > list.length) box.lastElementChild.remove();
   list.forEach((m, i) => {
     let n = box.children[i];
