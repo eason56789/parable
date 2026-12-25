@@ -1224,6 +1224,17 @@ impl McpManager {
     pub async fn call_tool(&self, exposed: &str, args: Value) -> Result<String, HarnessError> {
         let (cfg, conn, tool) = self.route(exposed).await?;
         let live = ensure_connected(&cfg, &conn).await?;
+        // 模型偶尔会把 schema 里的 `args` 写成 `arguments`（或把整份调用再包一层
+        // `arguments`）。按目标工具的真实 inputSchema 做一次轻量校正，避免参数
+        // 原样转发给 MCP 服务端后报「缺少必填参数」（AEMCP ae_do 就是典型）。
+        let schema = {
+            let guard = conn.lock().await;
+            guard.tools.iter()
+                .find(|t| t.name == tool.as_str())
+                .map(|t| t.input_schema.clone())
+                .unwrap_or(Value::Null)
+        };
+        let args = normalize_mcp_call_args(&schema, args);
         match live_request(
             &live,
             "tools/call",
@@ -1283,6 +1294,94 @@ impl McpManager {
             conn.lock().await.teardown("已移除");
         }
     }
+}
+
+// ------------------------------------------------------------------ 参数形状校正
+
+/// 按 MCP 工具自己的 `inputSchema` 校正模型发来的参数形状。
+///
+/// 只处理 schema 不接受顶层 `arguments` 键的情况，候选变换有三种：
+///   1. `arguments` 改名为 schema 认识的 `args`；
+///   2. 解包 `arguments` 内层对象并合并到顶层；
+///   3. 整个参数就是 `arguments` 里的对象。
+/// 用「必填项是否齐全 + 是否命中 schema 属性 + 是否出现嵌套错位」打分，
+/// 只有比原始参数更符合 schema 才替换；无法判断时保持原样转发。
+fn normalize_mcp_call_args(schema: &Value, args: Value) -> Value {
+    let Value::Object(obj) = args.clone() else { return args };
+    let Some(props) = schema.get("properties").and_then(|v| v.as_object()) else {
+        return args;
+    };
+    // 无 schema / 自由对象 / 工具本来就声明了 arguments：不要自作聪明。
+    if props.is_empty() || props.contains_key("arguments") {
+        return args;
+    }
+    let Some(inner) = obj.get("arguments") else { return args };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+
+    let mut candidates: Vec<Value> = Vec::new();
+    // 1) arguments -> args（ae_do: {operation, arguments} -> {operation, args}）
+    if props.contains_key("args") && !obj.contains_key("args") {
+        let mut c = obj.clone();
+        c.remove("arguments");
+        c.insert("args".into(), inner.clone());
+        candidates.push(Value::Object(c));
+    }
+    // 2) / 3) 解包内层对象
+    if let Value::Object(inner_obj) = inner {
+        let mut merged = obj.clone();
+        merged.remove("arguments");
+        for (k, v) in inner_obj {
+            merged.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        candidates.push(Value::Object(merged));
+        candidates.push(Value::Object(inner_obj.clone()));
+    }
+
+    let base_score = score_mcp_candidate(props, &required, &args);
+    let mut best = args;
+    let mut best_score = base_score;
+    for c in candidates {
+        let s = score_mcp_candidate(props, &required, &c);
+        if s > best_score {
+            best = c;
+            best_score = s;
+        }
+    }
+    best
+}
+
+fn score_mcp_candidate(
+    props: &serde_json::Map<String, Value>,
+    required: &[&str],
+    v: &Value,
+) -> i32 {
+    let Some(obj) = v.as_object() else { return -1000 };
+    let mut score = 0;
+    for r in required {
+        if !obj.contains_key(*r) {
+            score -= 100;
+        }
+    }
+    for k in obj.keys() {
+        if props.contains_key(k) {
+            score += 10;
+        } else {
+            score -= 20;
+        }
+    }
+    // 把顶层字段又塞进 args 里（如 args.operation）属于典型错位。
+    if let Some(inner) = obj.get("args").and_then(|v| v.as_object()) {
+        for k in props.keys() {
+            if k != "args" && inner.contains_key(k) {
+                score -= 15;
+            }
+        }
+    }
+    score
 }
 
 // ------------------------------------------------------------------ tests
@@ -1746,5 +1845,61 @@ mod tests {
         assert_eq!(st.len(), 1);
         assert!(!st[0].connected);
         assert!(!st[0].error.is_empty());
+    }
+
+    fn ae_do_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string"},
+                "args": {"type": "object"}
+            },
+            "required": ["operation", "args"]
+        })
+    }
+
+    #[test]
+    fn normalize_mcp_args_renames_arguments_to_args() {
+        let got = normalize_mcp_call_args(
+            &ae_do_schema(),
+            json!({"operation": "comp.info", "arguments": {"comp": "MCP 测试合成"}}),
+        );
+        assert_eq!(
+            got,
+            json!({"operation": "comp.info", "args": {"comp": "MCP 测试合成"}})
+        );
+    }
+
+    #[test]
+    fn normalize_mcp_args_unwraps_whole_call_packaged_in_arguments() {
+        let got = normalize_mcp_call_args(
+            &ae_do_schema(),
+            json!({"arguments": {"operation": "comp.info", "args": {"comp": "MCP 测试合成"}}}),
+        );
+        assert_eq!(
+            got,
+            json!({"operation": "comp.info", "args": {"comp": "MCP 测试合成"}})
+        );
+        // 外层 operation + 内层又是完整调用：优先解包内层 args，别套两层。
+        let got2 = normalize_mcp_call_args(
+            &ae_do_schema(),
+            json!({"operation": "comp.info", "arguments": {"operation": "comp.info", "args": {"comp": "x"}}}),
+        );
+        assert_eq!(got2, json!({"operation": "comp.info", "args": {"comp": "x"}}));
+    }
+
+    #[test]
+    fn normalize_mcp_args_leaves_valid_or_legit_arguments_untouched() {
+        let valid = json!({"operation": "comp.info", "args": {"comp": "x"}});
+        assert_eq!(normalize_mcp_call_args(&ae_do_schema(), valid.clone()), valid);
+
+        // schema 自己就声明了 arguments 字段：不能改。
+        let schema = json!({"type": "object", "properties": {"arguments": {"type": "object"}}});
+        let input = json!({"arguments": {"x": 1}});
+        assert_eq!(normalize_mcp_call_args(&schema, input.clone()), input);
+
+        // 没有 properties 的自由 schema：保持原样。
+        let free = json!({"type": "object"});
+        assert_eq!(normalize_mcp_call_args(&free, input.clone()), input);
     }
 }

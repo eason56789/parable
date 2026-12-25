@@ -576,9 +576,12 @@ body.chat #main::after{opacity:1}
 .cmpnote[open]>summary span{border-color:var(--acc)}
 .cmpbody{margin-top:10px;padding:12px 14px;border:.5px solid var(--line);border-radius:12px;max-height:320px;overflow:auto;white-space:pre-wrap;font:12px/1.65 var(--sans);opacity:.9;user-select:text}
 /* 压缩前原始对话（只读回看）：分隔条里的「查看原始对话」按钮 + 分隔条上方的内联面板 */
-.cmpnote>summary .cmpview{border:.5px solid var(--line);border-radius:999px;padding:2px 10px;background:var(--bg2,transparent);color:var(--acc);font:12px/1.6 var(--sans);cursor:pointer;white-space:nowrap;transition:border-color .2s,background-color .2s}
-.cmpnote>summary .cmpview:hover{border-color:var(--acc);background:var(--hov)}
-.cmpnote>summary .cmpview.on{border-color:var(--acc)}
+/* 压缩前原始对话（保留在时间线里，默认展开）：透明容器让里面的 .u/.a
+   与普通消息共享同一套布局和样式，不额外造只读样式。 */
+.cmpgroup{display:contents}
+.cmpgroup[hidden]{display:none}
+.cmpnote>summary .cmpview{border:.5px solid var(--line);border-radius:999px;padding:2px 10px;background:var(--bg2,transparent);color:var(--fg2);font:12px/1.6 var(--sans);cursor:pointer;white-space:nowrap;transition:border-color .2s,background-color .2s,color .2s}
+.cmpnote>summary .cmpview:hover{border-color:var(--acc);color:var(--fg)}
 .cmpnote>summary .cmpview:disabled{opacity:.6;cursor:progress}
 .cmporig{margin:10px auto 4px;max-width:82%;padding:8px 10px;border:.5px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--bg2,transparent) 55%,transparent)}
 .cmporig[hidden]{display:none}
@@ -4461,6 +4464,7 @@ const L = {
     compacted:'已压缩 {n} 条早期消息以适应上下文窗口',
     cmpView:'查看压缩前原始对话（{n} 条）',
     cmpHide:'收起',
+    cmpShow:'展开',
     cmpLoading:'加载中…',
     st_title:'会话统计', st_model_ms:'模型用时', st_tool_ms:'工具调用用时', st_ttft:'首 token 平均 (TTFT)', st_tps:'输出速度 (TPS)',
     tk_title:'Token 用量', tk_cache:'缓存命中', tk_uncached:'未缓存输入', tk_cache_read:'缓存读取', tk_cache_write:'缓存写入', tk_output:'输出',
@@ -4951,6 +4955,7 @@ const L = {
     compacted:'Compacted {n} earlier messages to fit the context window',
     cmpView:'View original conversation ({n} msgs)',
     cmpHide:'Hide',
+    cmpShow:'Show',
     cmpLoading:'Loading…',
     st_title:'Session stats', st_model_ms:'Model time', st_tool_ms:'Tool time', st_ttft:'Avg. first token (TTFT)', st_tps:'Output speed (TPS)',
     tk_title:'Token usage', tk_cache:'Cache hit', tk_uncached:'Uncached input', tk_cache_read:'Cache read', tk_cache_write:'Cache write', tk_output:'Output',
@@ -8255,7 +8260,9 @@ function revealFile(path) {
     .catch(e => toast(e.message));
 }
 
-function uMsg(q, idx, atts) {
+function uMsg(q, idx, atts, opt) {
+  const host = (opt && opt.host) || feed;
+  const ro = !!(opt && opt.readOnly);
   const d = document.createElement('div');
   d.className = 'u msg';
   if (idx != null) d.dataset.mi = idx;
@@ -8298,21 +8305,23 @@ function uMsg(q, idx, atts) {
     tx.textContent = q;
     b.append(tx);
   }
-  // 存储下标未知时按钮照常显示：点了先提示「还没落库」，不做灰按钮、也不隐藏。
-  const acts = document.createElement('div');
-  acts.className = 'macts';
-  acts.innerHTML =
-    '<button class="ib" data-ur="' + idx + '" title="' + t('retry_q') + '">' + ic('retry') + '</button>' +
-    '<button class="ib" data-ue="' + idx + '" title="' + t('editmsg_q') + '">' + ic('edit') + '</button>' +
-    '<button class="ib" data-uc="' + idx + '" title="' + t('copy') + '">' + ic('copy') + '</button>' +
-    '<button class="ib danger" data-ud="' + idx + '" title="' + t('delmsg') + '">' + ic('trash') + '</button>';
   // 芯片行在气泡之上；纯附件消息（无正文）就不再画一个空黑框。
   if (row) d.append(row);
   if (q) d.append(b);
-  d.append(acts);
+  if (!ro) {
+    // 存储下标未知时按钮照常显示：点了先提示「还没落库」，不做灰按钮、也不隐藏。
+    const acts = document.createElement('div');
+    acts.className = 'macts';
+    acts.innerHTML =
+      '<button class="ib" data-ur="' + idx + '" title="' + t('retry_q') + '">' + ic('retry') + '</button>' +
+      '<button class="ib" data-ue="' + idx + '" title="' + t('editmsg_q') + '">' + ic('edit') + '</button>' +
+      '<button class="ib" data-uc="' + idx + '" title="' + t('copy') + '">' + ic('copy') + '</button>' +
+      '<button class="ib danger" data-ud="' + idx + '" title="' + t('delmsg') + '">' + ic('trash') + '</button>';
+    d.append(acts);
+  }
   // 用户气泡不渲染时间戳：实时视图从不显示，历史重放一显示就成了
   // 「来回切换会多出来」的多余时间（回答侧的时间戳 + 计时条已足够定位）。
-  feed.append(d);
+  host.append(d);
   return d;
 }
 
@@ -8775,6 +8784,29 @@ function stopSpin(a, ms) {
   wkStart = 0;
   tgSettle(a);
   foldSettled(a);
+}
+
+/**
+ * 定格一个被消息/压缩切开的助手气泡：停表、收工具运行态、显示操作条，
+ * 但**不折叠过程**（旧内容保持完整可见；用户明确要求压缩前内容不要折叠）。
+ */
+function settleBubbleFlat(a) {
+  if (!a) return;
+  if (wkTimer) { clearInterval(wkTimer); wkTimer = 0; }
+  const el = a.querySelector('.wktop');
+  if (el) {
+    const total = wkStart ? Date.now() - wkStart : 0;
+    el.classList.remove('on');
+    el.classList.add('done');
+    wkSetLabel(a, t('worked_done').replace('{t}', fmtDur(total)));
+  }
+  wkUnshim(a);
+  wkStart = 0;
+  tgSettle(a);
+  const ab = a.querySelector('.ab');
+  if (ab) compactToolRuns(ab);
+  a.classList.add('nofold');
+  setActs(a, true);
 }
 
 /**
@@ -10986,7 +11018,7 @@ function qRender() {
     const tag = kind === 'steer' ? (z ? '引导' : 'Steer') : (z ? '排队' : 'Queue');
     const fallback = qFallbackHint(p, z);
     let hint;
-    if (kind === 'steer') hint = z ? '等当前步骤结束，下一步注入' : 'Injected at the next step';
+    if (kind === 'steer') hint = z ? '等当前步骤结束后发送' : 'Sent after the current step';
     else if (fallback) hint = fallback;
     else if (!QAUTO) hint = z ? '队列已暂停，恢复后发送' : 'Queue paused';
     else hint = z ? '当前轮结束后自动发送' : 'Sent after this turn';
@@ -11136,7 +11168,7 @@ async function sendPending(q, atts, mode) {
     const actual = res && res.mode === 'steer' ? 'steer' : 'queue';
     const fb = res && res.fallbackReason ? qFallbackHint({ fallback_reason: res.fallbackReason }, z) : '';
     toast(actual === 'steer'
-      ? (z ? '已作为引导，等当前步骤结束后注入' : 'Queued as guidance for the next step')
+      ? (z ? '已发送，等当前步骤结束后送达' : 'Sent — delivered after the current step')
       : (fb || (z ? '已加入队列，当前轮结束后自动发送' : 'Added to the queue for the next turn')));
     qLoad();
   } catch (e) {
@@ -11900,23 +11932,17 @@ function dispatch(ev) {
 
     case 'compaction':
       {
-        // 压缩事件：直接在时间线上插一条分隔条；带 archiveId 时同时给出
-        // 「查看压缩前原始对话」入口（只读回看，懒取归档正文）。
+        // 压缩事件：旧消息仍在时间线上（归档原样保留，不再删掉/折叠），
+        // 只需按会话存储 + 归档重新铺一遍时间线，分隔条会插在压缩前内容与
+        // 压缩后内容之间（含保留的最近消息），保证顺序与刷新后完全一致。
         const n = ev.compacted || 0;
         if (ev.archiveId && conv && conv.id) {
-          const cmpText = S.lang === 'zh'
-            ? ('上下文已压缩 · ' + n + ' 条较早消息已折叠为摘要')
-            : ('Context compacted · ' + n + ' older messages summarised');
-          const entry = cmpEntryEl(cmpText, { id: ev.archiveId, folded: n }, conv.id);
-          const anchor = curA && curA.parentNode ? curA : null;
-          if (anchor) {
-            anchor.parentNode.insertBefore(entry.wrap, anchor);
-            anchor.parentNode.insertBefore(entry.det, anchor);
-          } else {
-            if (entry.wrap) feed.append(entry.wrap);
-            feed.append(entry.det);
-          }
-          follow();
+          const sid = conv.id;
+          flushText();
+          // 只在当前轮次进行中（自动压缩）才主动重铺时间线；空闲时的手动
+          // /compact 由 runCompact 自己 await openSession，外部触发的空闲压缩
+          // 不抢刚发出的消息的 DOM。
+          if (busy) openSession(sid).catch(() => {});
         } else {
           // 旧服务端（无归档）退回原来的静默小字提示。
           const note = document.createElement('p');
@@ -11989,11 +12015,30 @@ function dispatch(ev) {
     case 'steer.drained':
       PENDING = PENDING.filter(p => p.id !== ev.pendingId);
       qRender();
-      if (ev.text && curA) {
-        const line = document.createElement('div');
-        line.className = 'steerline';
-        line.textContent = (S.lang === 'zh' ? '引导已注入：' : 'Guidance injected: ') + ev.text;
-        curA.querySelector('.ab').append(line);
+      if (ev.text) {
+        // 用户发来的引导就是一条自己发的消息：按普通用户气泡落到时间线里，
+        // 不再显示「引导已注入：…」的注入提示行。当前助手气泡在这里收口，
+        // 后续输出接在新气泡里（消息在二者之间）。
+        flushText();
+        if (curA) {
+          if (curStream) sflush(curStream);
+          finishAllThink(curA);
+          const ab0 = curA.querySelector('.ab');
+          const has0 = !!(ab0 && (ab0.textContent.trim() || ab0.querySelector('.ec,.th,.errblk')));
+          if (has0) settleBubbleFlat(curA);
+          else curA.remove();
+        }
+        curA = null;
+        uMsg(ev.text, null, []);
+        if (busy) {
+          curA = aMsg(null, true, Date.now());
+          curText = '';
+          curStream = null;
+          curThinkEl = null;
+          toolEls = {};
+          turnSawTool = false;
+          wkResume_(curA);
+        }
         follow();
       }
       break;
@@ -12674,14 +12719,9 @@ async function runCompact() {
       toast(z ? '没有可压缩的早期消息（保留最近几条）' : 'Nothing to compact yet (recent turns kept)');
       return;
     }
+    // openSession 会把压缩前原始消息 + 分隔条 + 压缩后内容按时间线重铺，
+    // 不再额外在顶部塞一条与分隔条重复的完成提示。
     await openSession(conv.id);
-    const done = document.createElement('div');
-    done.className = 'cnote';
-    done.innerHTML = '<b>' + (z ? '上下文已压缩' : 'Context compacted') + '</b><span>' +
-      (z ? ('折叠 ' + folded + ' 条早期消息 · ' + esc(r.before || '?') + ' → ' + esc(r.after || '?') + ' 条')
-         : ('folded ' + folded + ' old messages · ' + esc(r.before || '?') + ' → ' + esc(r.after || '?') + ' messages')) +
-      '</span>';
-    feed.prepend(done);
   } catch (e) {
     clearInterval(tick);
     note.remove();
@@ -15316,16 +15356,37 @@ function isCompactSummaryParts(parts) {
 }
 
 /**
- * 压缩检查点分隔条（`.cmpnote`）+ 「查看压缩前原始对话」入口（只读回看）。
- *
- * - text：分隔条摘要文案；archive：该检查点对应的归档元数据 {id, folded, ...}，
- *   没有归档（旧会话/旧服务端）时只画摘要分隔条、不加入口。
- * - 原始对话在分隔条**上方**的 `.cmporig` 里内联展开（原对话本就在摘要之前），
- *   展开后往上滚就能看到；懒取归档正文，只在第一次点开时请求一次。
- * 返回 { det, body, wrap }：det 是 <details class="cmpnote">，wrap 是原始对话
- * 容器（无归档时为 null）。
+ * 预取会话的全部压缩归档正文（GET /sessions/{id}/compactions/{cid}）。
+ * 打开会话时调用：压缩前的消息要直接铺进时间线，不能等用户点开再加载。
+ * 返回 { [archiveId]: StoredMessage[] | null }（失败记 null，分隔条仍显示）。
  */
-function cmpEntryEl(text, archive, sid) {
+async function fetchCompactionArchives(sid, compactions) {
+  const out = {};
+  const list = (compactions || []).filter(c => c && c.id);
+  if (!sid || !list.length) return out;
+  await Promise.all(list.map(async c => {
+    try {
+      const r = await api('/sessions/' + encodeURIComponent(sid) +
+        '/compactions/' + encodeURIComponent(c.id));
+      const msgs = r && r.archive && r.archive.messages;
+      out[c.id] = Array.isArray(msgs) ? msgs : [];
+    } catch (e) {
+      out[c.id] = null;
+    }
+  }));
+  return out;
+}
+
+/**
+ * 压缩检查点：分隔条（`.cmpnote`）+ 压缩前原始对话（`.cmpgroup`）。
+ *
+ * 压缩前的消息不再藏进只读回看面板，而是用普通消息样式直接铺在分隔条上方
+ * （默认展开、不折叠）；分隔条右侧的「收起」只隐藏这一段压缩前内容，点
+ * 「展开」恢复。archive 是该检查点的归档元数据 {id, folded, ...}；ctx 携带
+ * 本次打开会话预取的归档正文与全部 compactions 元数据（支持多次压缩嵌套）。
+ * 返回 { det, body, group, btn }。
+ */
+function cmpEntryEl(text, archive, sid, ctx) {
   const det = document.createElement('details');
   det.className = 'cmpnote';
   const sum = document.createElement('summary');
@@ -15335,77 +15396,45 @@ function cmpEntryEl(text, archive, sid) {
   const cbody = document.createElement('div');
   cbody.className = 'cmpbody';
   det.append(sum, cbody);
-  if (!archive || !archive.id) return { det, body: cbody, wrap: null };
-  const cnt = archive.folded || 0;
-  const wrap = document.createElement('div');
-  wrap.className = 'cmporig';
-  wrap.hidden = true;
-  const hd = document.createElement('div');
-  hd.className = 'cmporig-hd';
-  const lab = document.createElement('span');
-  lab.textContent = (S.lang === 'zh' ? '压缩前的原始对话 · ' + cnt + ' 条' : 'Conversation before compaction · ' + cnt + ' msgs');
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'cmporig-close';
-  close.textContent = t('cmpHide');
-  hd.append(lab, close);
-  const abody = document.createElement('div');
-  abody.className = 'cmporig-body';
-  wrap.append(hd, abody);
+  if (!archive || !archive.id) return { det, body: cbody, group: null, btn: null };
+  const rec = ctx && ctx.archives ? ctx.archives[archive.id] : null;
+  if (!Array.isArray(rec) || !rec.length) return { det, body: cbody, group: null, btn: null };
+  const group = document.createElement('div');
+  group.className = 'cmpgroup';
+  renderArchivedMsgs(group, rec, ctx);
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'cmpview';
-  btn.setAttribute('aria-expanded', 'false');
-  btn.textContent = t('cmpView').replace('{n}', String(cnt));
   const setOpen = on => {
-    wrap.hidden = !on;
+    group.hidden = !on;
     btn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    btn.classList.toggle('on', on);
+    btn.textContent = on ? t('cmpHide') : t('cmpShow');
   };
-  close.onclick = () => setOpen(false);
-  btn.onclick = async ev => {
+  btn.onclick = ev => {
     // 按钮在 <summary> 里：必须阻止默认行为，否则会连带折叠/展开摘要正文。
     ev.preventDefault();
     ev.stopPropagation();
-    if (!wrap.hidden) { setOpen(false); return; }
-    if (!wrap.dataset.loaded) {
-      btn.disabled = true;
-      const old = btn.textContent;
-      btn.textContent = t('cmpLoading');
-      try {
-        const r = await api('/sessions/' + encodeURIComponent(sid) +
-          '/compactions/' + encodeURIComponent(archive.id));
-        const msgs = (r.archive && r.archive.messages) || [];
-        renderArchivedMsgs(abody, msgs);
-        wrap.dataset.loaded = '1';
-      } catch (e) {
-        btn.disabled = false;
-        btn.textContent = old;
-        toast((e && e.message) || String(e));
-        return;
-      }
-      btn.disabled = false;
-      btn.textContent = t('cmpHide');
-    }
-    setOpen(true);
-    try { wrap.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+    setOpen(group.hidden);
   };
   sum.append(btn);
-  return { det, body: cbody, wrap, btn };
+  setOpen(true);
+  return { det, body: cbody, group, btn };
 }
 
 /**
- * 只读重放一份压缩归档里的原始消息（用户气泡 / 附件 / 思考 / 工具卡 / 正文 / 时间）。
- * 不带 `.acts`/`.macts` 操作条——归档是历史快照，不能从里面编辑/删除/重生成。
+ * 重放一份压缩归档里的原始消息（用户气泡 / 附件 / 思考 / 工具卡 / 正文 / 时间）。
+ * 走普通消息同一套 `.u` / `.a` 样式（不再另外做只读样式），不带可编辑操作条；
+ * 遇到更早的压缩检查点时递归展开它自己的归档，形成完整时间线。
  */
-function renderArchivedMsgs(host, msgs) {
+function renderArchivedMsgs(host, msgs, ctx) {
+  ctx = ctx || {};
   const cardById = {};
-  let cur = null; // 当前只读助手气泡
+  let cur = null; // 当前助手气泡
   const ensureA = () => {
     if (!cur) {
       const a = document.createElement('div');
-      a.className = 'a msg ro';
-      a.innerHTML = '<div class="ab"></div><div class="arow ro"><span class="ts"></span></div>';
+      a.className = 'a msg';
+      a.innerHTML = '<div class="ab"></div><div class="arow"><span class="ts"></span></div>';
       host.append(a);
       cur = a;
     }
@@ -15431,53 +15460,31 @@ function renderArchivedMsgs(host, msgs) {
       });
       const shown = texts.map(x => x.text)
         .filter(x => !/^The user attached the following files:/.test(String(x).trim()));
-      // 多次压缩嵌套：归档里更早的检查点也画成一条只读分隔细线。
+      // 多次压缩嵌套：归档里更早的检查点也递归展开成「旧内容 + 分隔条」
       if (!files.length && shown.length === 1 && /^\[context compacted\b/.test(shown[0].trim())) {
         closeA();
-        const d = document.createElement('div');
-        d.className = 'cmpnote ro-note';
-        d.textContent = shown[0].trim().split('\n')[0];
-        host.append(d);
+        const raw = shown[0].trim();
+        const firstLine = raw.split('\n')[0];
+        const mg = /the (\d+) older messages/.exec(firstLine);
+        const cmpText = S.lang === 'zh'
+          ? ('上下文已压缩 · ' + (mg ? mg[1] + ' 条较早消息' : '历史') + '已折叠为摘要')
+          : firstLine.replace(/^\[|\]$/g, '');
+        const cmeta = (ctx.compactions || []).find(c => c && c.created_at && c.created_at === m.created_at) || null;
+        const nested = cmpEntryEl(cmpText, cmeta, ctx.sid, ctx);
+        if (nested.body) {
+          nested.body.textContent = raw.split('\n').slice(1).join('\n')
+            .replace(/\n\nThe messages after this summary are the most recent messages[\s\S]*$/, '')
+            .replace(/\n\nContinue the conversation from where it left off[\s\S]*$/, '')
+            .trim();
+        }
+        if (nested.group) host.append(nested.group);
+        host.append(nested.det);
         continue;
       }
       if (shown.length || files.length) {
         closeA();
-        const d = document.createElement('div');
-        d.className = 'u msg ro';
-        if (files.length) {
-          const row = document.createElement('div');
-          row.className = 'uatt';
-          files.forEach(a => {
-            const s = document.createElement('span');
-            s.className = 'att';
-            s.innerHTML = attIcon(a.name) + '<b></b>';
-            s.querySelector('b').textContent = a.name || '';
-            if (a.url) {
-              const im = document.createElement('img');
-              im.className = 'attimg';
-              im.alt = '';
-              imgLoad(a.url).then(u => { if (im.isConnected) im.src = u; }, () => im.remove());
-              s.prepend(im);
-            }
-            row.append(s);
-          });
-          d.append(row);
-        }
-        if (shown.length) {
-          const b = document.createElement('div');
-          b.className = 'ub';
-          const tx = document.createElement('div');
-          tx.textContent = shown.join('\n\n');
-          b.append(tx);
-          d.append(b);
-        }
-        if (m.created_at) {
-          const ts = document.createElement('div');
-          ts.className = 'ro-ts';
-          ts.textContent = fmtWhen(m.created_at);
-          d.append(ts);
-        }
-        host.append(d);
+        // 与普通历史消息共用 uMsg：气泡、附件芯片、点击预览完全一致，只是不挂操作条。
+        uMsg(shown.join('\n\n'), null, files, { host, readOnly: true });
       }
       results.forEach((r, i) => {
         const display = (m.displays && m.displays[i]) || { kind: 'plain', text: r.text || '' };
@@ -15518,7 +15525,7 @@ function renderArchivedMsgs(host, msgs) {
   }
   closeA();
   // 归档里的连续工具卡也照当前的组规则聚合（不折叠成「已工作」头，内容直接可见）。
-  host.querySelectorAll('.a.ro').forEach(a => {
+  host.querySelectorAll('.a').forEach(a => {
     const ab = a.querySelector('.ab');
     if (ab) compactToolRuns(ab);
   });
@@ -15652,6 +15659,11 @@ async function openSession(id, focusMsg) {
         ckFallback.push({ ...c, files });
       });
     } catch (e) { /* 检查点读取失败就不显示摘要条 */ }
+    // 压缩归档正文也在这里一起取回：压缩前的原始消息要按普通消息直接
+    // 铺在时间线里（默认展开、不折叠），不能等点按钮再懒加载。
+    const cmpArchives = await fetchCompactionArchives(id, compactions);
+    if (my !== openTok || convGen !== gen + 1 || !conv || conv.id !== id) return;
+    const cmpCtx = { sid: id, compactions, archives: cmpArchives };
     ckFallback.sort((x, y) => y.ts - x.ts);
     const ckPlaced = new Set();
     // Rebuild the transcript as one continuous flow: user text bubbles, and
@@ -15768,13 +15780,13 @@ async function openSession(id, focusMsg) {
             : firstLine.replace(/^\[|\]$/g, '');
           // 对应归档（老会话/旧数据没有归档 → null，只画摘要分隔条）。
           const cmeta = compactions.find(c => c && c.created_at && c.created_at === m.created_at) || null;
-          const entry = cmpEntryEl(cmpText, cmeta, id);
+          const entry = cmpEntryEl(cmpText, cmeta, id, cmpCtx);
           entry.body.textContent = raw.split('\n').slice(1).join('\n')
             .replace(/\n\nThe messages after this summary are the most recent messages[\s\S]*$/, '')
             .replace(/\n\nContinue the conversation from where it left off[\s\S]*$/, '')
             .trim();
-          // 原始对话放在分隔条上方（原对话本就先于摘要），展开后往上滚即可看到。
-          if (entry.wrap) feed.append(entry.wrap);
+          // 压缩前原始对话用普通消息样式铺在分隔条上方（默认不折叠）。
+          if (entry.group) feed.append(entry.group);
           feed.append(entry.det);
           continue;
         }
@@ -22049,6 +22061,25 @@ $('#sp').addEventListener('change', e => {
 /* ==================================================================
    global keys
    ================================================================== */
+/* 生成中按 Esc：单次不停止（防误触），1.6 秒内连续按 3 下才真正打断当前轮次。 */
+let escStopN = 0, escStopAt = 0;
+const ESC_STOP_GAP = 1600;
+function escStopPress() {
+  const now = Date.now();
+  if (now - escStopAt > ESC_STOP_GAP) escStopN = 0;
+  escStopAt = now;
+  escStopN++;
+  if (escStopN >= 3) {
+    escStopN = 0; escStopAt = 0;
+    stopTurn();
+    return;
+  }
+  const left = 3 - escStopN;
+  toast(S.lang === 'zh'
+    ? ('再按 ' + left + ' 次 Esc 停止')
+    : ('Press Esc ' + left + ' more time' + (left > 1 ? 's' : '') + ' to stop'));
+}
+
 addEventListener('keydown', e => {
   // 确认框/模态层打开时，全局快捷键（切会话、命令面板）一律不响应；
   // 否则确认“删除”时按 ⌘K 切走会话，后续操作会落到另一个会话上。
@@ -22061,7 +22092,11 @@ addEventListener('keydown', e => {
     if (SLOPEN) { slClose(); return; }
     if ($('#modal').classList.contains('open')) { closeSet(); return; }
     if (busy && sig) {
-      stopTurn();
+      // 长按产生的自动重复不计数；只认明确的 3 次轻点。
+      if (e.repeat) return;
+      escStopPress();
+    } else {
+      escStopN = 0;
     }
     return;
   }
