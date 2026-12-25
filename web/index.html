@@ -1893,6 +1893,20 @@ body.spmax #sdp{position:fixed;inset:46px 0 0 0;width:100vw;max-width:none;z-ind
 .spfile{padding:10px 16px 30px}
 .spfile pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.6 var(--mono);color:var(--fg)}
 .spfmeta{padding:6px 16px;color:var(--fg2);font-size:11.5px;border-bottom:.5px solid var(--line)}
+/* HTML 文件的右侧栏网页预览：iframe 填满侧栏，可在「预览 / 源码」间切换。 */
+.spfhtmlbar{display:flex;align-items:center;gap:6px;min-width:0}
+.spfhtmlbar .spfp{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.spfhtmlbar .spfsz{color:var(--fg2);white-space:nowrap;flex:none}
+.sphtmlseg{margin-left:auto;display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--hov);flex:none}
+.sphtmlseg button{border:0;background:none;color:var(--fg2);font:11px/1 var(--sans);padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.sphtmlseg button:hover{color:var(--fg)}
+.sphtmlseg button.on{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+#spbody.sphtmlfit{overflow:hidden;display:flex;flex-direction:column}
+#spbody.sphtmlfit #spf-file{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.sphtmlwrap{position:relative;flex:1 1 auto;min-height:0;background:#fff}
+.sphtmlwrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#fff}
+/* 带目录树的文件面板（非 previewOnly）：iframe 用固定高度，别把目录树挤没。 */
+#spbody:not(.sphtmlfit) .sphtmlwrap{position:relative;height:min(72vh,680px);min-height:320px;border-top:.5px solid var(--line)}
 /* 图片详情：meta 条 + 可点击放大的预览（点击开灯箱）。 */
 .spimgwrap{display:grid;place-items:center;padding:18px 16px 30px;min-height:0}
 .spimgwrap img{max-width:100%;max-height:100%;object-fit:contain;border-radius:9px;cursor:zoom-in;
@@ -4502,7 +4516,7 @@ const L = {
     sp_deploy:'部署', sp_deploy_h:'查看站点、部署记录和用量。',
     sp_sidechat:'辅助对话', sp_sidechat_h:'在侧边面板中继续对话。',
     sp_open:'打开', sp_close:'关闭', sp_max:'全屏', sp_unmax:'退出全屏',
-    sp_empty_fs:'选择一个文件查看内容。', sp_empty_git:'没有需要审查的变更。', sp_empty_conv:'这个对话还没有侧栏标签。',
+    sp_empty_fs:'选择一个文件查看内容。', sp_html_preview:'预览', sp_html_source:'源码', sp_empty_git:'没有需要审查的变更。', sp_empty_conv:'这个对话还没有侧栏标签。',
     sp_empty_browser:'还没有打开页面。', spb_ph:'输入网址，如 example.com', spb_back:'后退', spb_fwd:'前进', spb_rl:'刷新',
     spb_hint:'点击、滚轮、键盘可直接操作页面；agent 的操作会实时反映在这里。', spb_text:'页面文本', sp_empty_term:'在下方输入命令。',
     spb_ext:'在系统浏览器打开', spb_newtab:'新标签页', spb_copy:'复制链接', spb_copied:'已复制链接', spb_hard:'强制刷新', spb_restart:'重启浏览器', spb_restarting:'正在重启浏览器…', spb_stop:'停止加载',
@@ -4993,7 +5007,7 @@ const L = {
     sp_deploy:'Deploy', sp_deploy_h:'Review sites, deploy records and usage.',
     sp_sidechat:'Side conversation', sp_sidechat_h:'Keep chatting in the side panel.',
     sp_open:'Open', sp_close:'Close', sp_max:'Expand', sp_unmax:'Exit full screen',
-    sp_empty_fs:'Pick a file to see its contents.', sp_empty_git:'No changes to review.', sp_empty_conv:'No side-pane tabs in this conversation yet.',
+    sp_empty_fs:'Pick a file to see its contents.', sp_html_preview:'Preview', sp_html_source:'Source', sp_empty_git:'No changes to review.', sp_empty_conv:'No side-pane tabs in this conversation yet.',
     sp_empty_browser:'No page open yet.', spb_ph:'Enter a URL, e.g. example.com', spb_back:'Back', spb_fwd:'Forward', spb_rl:'Reload',
     spb_hint:'Click, scroll or type directly on the page; agent actions show up here live.', spb_text:'Page text', sp_empty_term:'Type a command below.',
     spb_ext:'Open in system browser', spb_newtab:'New tab', spb_copy:'Copy link', spb_copied:'Link copied', spb_hard:'Hard reload', spb_restart:'Restart browser', spb_restarting:'Restarting browser…', spb_stop:'Stop loading',
@@ -23378,6 +23392,8 @@ function spRender() {
   body.innerHTML = '';
   // 原生浏览器面板要整块填满侧栏（不再靠截图撑高）；其他面板恢复滚动。
   body.classList.toggle('spbfit', !!(SPB_NATIVE && cur && cur.kind === 'browser'));
+  // HTML 预览的整高布局由 spFilesOpen 在载入文件后按需重新加上。
+  body.classList.remove('sphtmlfit');
   // 清空后必须把「骨架已建」的标记一并清掉：否则同一个标签再渲染一次时，
   // spRenderSideChat 会以为骨架还在而直接跳过，面板就变成一片空白。
   delete body.dataset.sc;
@@ -23558,11 +23574,17 @@ async function spFilesOpen(tab, path, root) {
   const host = $('#spbody');
   const box = host && host.querySelector('#spf-file');
   if (!box) return;
+  // 上一个文件可能是 HTML 预览，先清掉整高/整页布局，避免带给文本或图片预览。
+  if (host) host.classList.remove('sphtmlfit');
+  box.classList.remove('sphtmlmode');
   box.innerHTML = '<div class="spempty">…</div>';
   const rootQ = root ? '&root=' + encodeURIComponent(root) : '';
+  const isHtmlPath = ['html', 'htm', 'xhtml'].includes(pfExt(path).toLowerCase());
+  // HTML 要整份正文拿来渲染网页预览；普通源码仍只取前 500 行。
+  const limitQ = isHtmlPath ? '&limit=1000000' : '';
   let res;
   try {
-    res = await api('/fs/file?path=' + encodeURIComponent(path) + rootQ);
+    res = await api('/fs/file?path=' + encodeURIComponent(path) + rootQ + limitQ);
   } catch (e) {
     box.innerHTML = '<div class="spempty">' + esc(e.message) + '</div>';
     return;
@@ -23601,6 +23623,49 @@ async function spFilesOpen(tab, path, root) {
       imgLoad(src).then(u => { if (im.isConnected) im.src = u; },
         () => { im.onerror && im.onerror(); });
     }
+    return;
+  }
+  // HTML 文件默认按网页渲染（iframe + sandbox），可切换「源码」看原始高亮文本。
+  const isHtml = !f.binary && ['html', 'htm', 'xhtml'].includes(pfExt(f.name || f.path || path).toLowerCase());
+  if (isHtml) {
+    if (tab.st.htmlPath !== f.path) {
+      tab.st.htmlPath = f.path;
+      tab.st.htmlView = 'preview';
+    }
+    const paintHtml = () => {
+      const view = tab.st.htmlView === 'source' ? 'source' : 'preview';
+      const fit = view === 'preview' && !!tab.st.previewOnly;
+      if (host) host.classList.toggle('sphtmlfit', fit);
+      box.classList.toggle('sphtmlmode', view === 'preview');
+      const bar = '<div class="spfmeta spfhtmlbar">' +
+        '<span class="spfp">' + esc(f.path) + '</span>' +
+        '<span class="spfsz">' + esc(fmtBytes(f.size)) +
+          (f.total_lines ? ' · ' + f.total_lines + ' 行' : '') + '</span>' +
+        '<span class="sphtmlseg">' +
+          '<button type="button" data-spv="preview"' + (view === 'preview' ? ' class="on"' : '') + '>' + esc(t('sp_html_preview')) + '</button>' +
+          '<button type="button" data-spv="source"' + (view === 'source' ? ' class="on"' : '') + '>' + esc(t('sp_html_source')) + '</button>' +
+        '</span></div>';
+      if (view === 'preview') {
+        // 不授予 allow-same-origin：脚本能正常跑，但碰不到 Parable 主界面的 DOM / 存储。
+        box.innerHTML = bar +
+          '<div class="sphtmlwrap"><iframe class="sphtmlframe" title="' + esc(t('sp_html_preview') + ' ' + f.path) + '"' +
+          ' sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"' +
+          ' allow="autoplay; fullscreen; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe></div>';
+        const fr = box.querySelector('.sphtmlframe');
+        if (fr) fr.srcdoc = String(f.text || '');
+      } else {
+        box.innerHTML = bar + '<div class="spfile"><pre>' + r2Highlight(f.text || '') + '</pre></div>';
+      }
+      box.querySelectorAll('[data-spv]').forEach(btn => {
+        btn.onclick = () => {
+          const nv = btn.dataset.spv === 'source' ? 'source' : 'preview';
+          if (tab.st.htmlView === nv) return;
+          tab.st.htmlView = nv;
+          paintHtml();
+        };
+      });
+    };
+    paintHtml();
     return;
   }
   box.innerHTML = '<div class="spfmeta">' + esc(f.path) + ' · ' + fmtBytes(f.size) +
