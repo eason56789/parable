@@ -231,6 +231,13 @@ pub(crate) fn merge_config(cfg: &mut Config, v: &Value) {
                 "trDist" | "tr_dist" => {
                     cfg.tr_dist = val.as_u64().unwrap_or(26).clamp(8, 64) as u32
                 }
+                "charAnim" | "char_anim" => {
+                    if let Some(s) = val.as_str() {
+                        if s == "rise" || s == "blur" {
+                            cfg.char_anim = s.to_string();
+                        }
+                    }
+                }
                 "anim" => cfg.anim = val.as_f64().unwrap_or(1.0) as f32,
                 "stream" => cfg.stream = val.as_bool().unwrap_or(true),
                 "think" => cfg.think = val.as_bool().unwrap_or(true),
@@ -937,5 +944,18 @@ mod tests {
         assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (140, 300, 64));
         merge_config(&mut c, &json!({"trStagger": 0, "trDur": 1600, "trDist": 8}));
         assert_eq!((c.tr_stagger, c.tr_dur, c.tr_dist), (0, 1600, 8));
+    }
+
+    #[test]
+    fn merge_char_anim_style_whitelist() {
+        let mut c = Config::default();
+        assert_eq!(c.char_anim, "rise");
+        merge_config(&mut c, &json!({"charAnim": "blur"}));
+        assert_eq!(c.char_anim, "blur");
+        merge_config(&mut c, &json!({"char_anim": "rise"}));
+        assert_eq!(c.char_anim, "rise");
+        // 非法样式忽略，保留上一个合法值。
+        merge_config(&mut c, &json!({"charAnim": "explode"}));
+        assert_eq!(c.char_anim, "rise");
     }
 }

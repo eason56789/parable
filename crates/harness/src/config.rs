@@ -238,6 +238,9 @@ pub struct Config {
     /// 逐字浮起动画：上移距离（px）。
     #[serde(default = "default_tr_dist")]
     pub tr_dist: u32,
+    /// 逐字动画样式：`rise`（逐字浮起）或 `blur`（原版模糊放大）。
+    #[serde(default = "default_char_anim")]
+    pub char_anim: String,
     #[serde(default = "default_anim")]
     pub anim: f32,
     /// 一键关闭全部动画：过渡、逐字打字、粒子。优先于 `anim` 速率。
@@ -802,6 +805,9 @@ fn default_tr_dur() -> u32 {
 fn default_tr_dist() -> u32 {
     26
 }
+fn default_char_anim() -> String {
+    "rise".into()
+}
 fn default_anim() -> f32 {
     1.0
 }
@@ -833,6 +839,7 @@ impl Default for Config {
             tr_stagger: default_tr_stagger(),
             tr_dur: default_tr_dur(),
             tr_dist: default_tr_dist(),
+            char_anim: default_char_anim(),
             anim: default_anim(),
             anim_off: false,
             blur_off: false,
