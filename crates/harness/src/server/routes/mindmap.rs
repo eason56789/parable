@@ -25,7 +25,7 @@ use crate::server::*;
 // ------------------------------------------------------------------ 请求体
 
 #[derive(Debug, Deserialize)]
-struct MindmapCreateReq {
+pub(crate) struct MindmapCreateReq {
     session_id: String,
     #[serde(default)]
     title: Option<String>,
@@ -34,7 +34,7 @@ struct MindmapCreateReq {
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapUpdateReq {
+pub(crate) struct MindmapUpdateReq {
     session_id: String,
     expected_revision: u64,
     #[serde(default)]
@@ -44,7 +44,7 @@ struct MindmapUpdateReq {
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapOpsReq {
+pub(crate) struct MindmapOpsReq {
     session_id: String,
     expected_revision: u64,
     #[serde(default)]
@@ -53,28 +53,28 @@ struct MindmapOpsReq {
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapRevisionReq {
+pub(crate) struct MindmapRevisionReq {
     session_id: String,
     #[serde(default)]
     expected_revision: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapDuplicateReq {
+pub(crate) struct MindmapDuplicateReq {
     session_id: String,
     #[serde(default)]
     title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapFromTeamReq {
+pub(crate) struct MindmapFromTeamReq {
     session_id: String,
     #[serde(default)]
     title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapAiReq {
+pub(crate) struct MindmapAiReq {
     session_id: String,
     instruction: String,
     #[serde(default)]
@@ -84,7 +84,7 @@ struct MindmapAiReq {
 }
 
 #[derive(Debug, Deserialize)]
-struct MindmapDeleteQuery {
+pub(crate) struct MindmapDeleteQuery {
     #[serde(default)]
     session: Option<String>,
     #[serde(default)]
@@ -110,7 +110,7 @@ async fn load_doc(state: &SharedState, root: &str) -> crate::mindmap::MindMapSta
         .store
         .get_mindmaps(root)
         .await
-        .unwrap_or_else(crate::mindmap::ensure_state)
+        .unwrap_or_else(|| crate::mindmap::ensure_state(None))
 }
 
 /// 错误到 HTTP 响应的映射（契约 §4.3）：
@@ -181,7 +181,7 @@ pub(crate) async fn create_mindmap(
         Ok(m) => m,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -258,7 +258,7 @@ pub(crate) async fn update_mindmap(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -296,7 +296,7 @@ pub(crate) async fn delete_mindmap(
     if let Err(e) = crate::mindmap::delete_map(&mut doc, &id, q.expected_revision) {
         return map_err(e);
     }
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &sid).await;
@@ -345,7 +345,7 @@ pub(crate) async fn apply_mindmap_ops(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -386,7 +386,7 @@ pub(crate) async fn undo_mindmap(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -421,7 +421,7 @@ pub(crate) async fn redo_mindmap(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -456,7 +456,7 @@ pub(crate) async fn duplicate_mindmap(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -542,7 +542,7 @@ pub(crate) async fn mindmap_from_team(
         }
     };
 
-    if let Err(e) = state.store.set_mindmaps(&root, Some(doc)).await {
+    if let Err(e) = state.store.set_mindmaps(&root, Some(doc.clone())).await {
         return server_error(e);
     }
     let by_name = caller_name(&state, &r.session_id).await;
@@ -647,7 +647,7 @@ fn build_team_tree(title: &str, plan: &[BranchPlan<'_>]) -> crate::mindmap::Tree
             priority: None,
             progress: None,
             tags: None,
-            children: Some(b.tasks.iter().map(task_node).collect()),
+            children: Some(b.tasks.iter().map(|t| task_node(t)).collect()),
         })
         .collect();
 
@@ -772,7 +772,7 @@ pub(crate) async fn mindmap_ai_edit(
         .store
         .get_mindmaps(&root)
         .await
-        .unwrap_or_else(crate::mindmap::ensure_state);
+        .unwrap_or_else(|| crate::mindmap::ensure_state(None));
     let Some(map) = crate::mindmap::find_map(&doc, &id) else {
         return not_found(&format!("mindmap {id}"));
     };

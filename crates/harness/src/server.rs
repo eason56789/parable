@@ -30,6 +30,7 @@ pub mod routes {
     pub mod git;
     pub mod service;
     pub mod agents;
+    pub mod mindmap;
     pub mod automation;
     pub mod browser;
     pub mod voice;
@@ -44,6 +45,7 @@ use routes::files::*;
 use routes::git::*;
 use routes::service::*;
 use routes::agents::*;
+use routes::mindmap::*;
 use routes::automation::*;
 use routes::browser::*;
 use routes::voice::*;
@@ -477,6 +479,18 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/team/mode", post(set_team_mode))
         .route("/team/tasks", post(create_team_task))
         .route("/team/tasks/{id}", patch(update_team_task))
+        // 团队页思维导图：列表/创建/读写/原子 ops/撤销重做/复制/从任务生成/AI 编辑
+        .route("/mindmaps", get(get_mindmaps).post(create_mindmap))
+        .route("/mindmaps/from-team", post(mindmap_from_team))
+        .route(
+            "/mindmaps/{id}",
+            get(get_mindmap).patch(update_mindmap).delete(delete_mindmap),
+        )
+        .route("/mindmaps/{id}/ops", post(apply_mindmap_ops))
+        .route("/mindmaps/{id}/undo", post(undo_mindmap))
+        .route("/mindmaps/{id}/redo", post(redo_mindmap))
+        .route("/mindmaps/{id}/duplicate", post(duplicate_mindmap))
+        .route("/mindmaps/{id}/ai", post(mindmap_ai_edit))
         .route("/plugins", get(list_plugins))
         // 插件声明的设置项：宿主渲染表单，值存在 <plugin>/settings.json
         .route(
