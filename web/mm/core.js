@@ -897,7 +897,9 @@
     if (wrapped.length === 0) wrapped.push('');
     var maxLine = 0;
     for (var i = 0; i < wrapped.length; i++) maxLine = Math.max(maxLine, visualUnits(wrapped[i]));
-    var w = Math.min(maxW, Math.max(64, Math.ceil(maxLine * 14) + 24));
+    // 24px 是水平 padding + 边框，再加 10px 余量：中文字符实际行宽略大于 14px，
+    // 卡得太紧会在恰好一整行时把最后一个字挤到下一行（竖排换行）。
+    var w = Math.min(maxW, Math.max(64, Math.ceil(maxLine * 14) + 34));
     var h = 20 + wrapped.length * 20 + (node && node.note ? 6 : 0);
     return { w: w, h: h, lines: wrapped.length };
   }

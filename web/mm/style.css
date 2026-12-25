@@ -17,17 +17,26 @@
   --mm-c-indigo:#7b5ce5; --mm-c-purple:#9b6ddb; --mm-c-pink:#e57fb2;
   --mm-c-brown:#8a6a4f; --mm-c-gray:#8a8880; --mm-c-slate:#5f5e58; --mm-c-mint:#7fd6b0;
 
-  --mm-gap: 10px; --mm-pad: 12px; --mm-radius: 12px; --mm-radius-sm: 9px;
+  --mm-gap: 8px; --mm-pad: 10px; --mm-radius: 12px; --mm-radius-sm: 9px;
   --mm-dur: 120ms; --mm-ease: cubic-bezier(.2,.8,.24,1); --mm-font: var(--sans);
   --mm-shadow: 0 1px 3px rgba(0,0,0,.10);
   --mm-shadow-pop: var(--shadow-pop, 0 8px 32px rgba(0,0,0,.14));
-  --mm-rail-w: 216px; --mm-side-w: 300px;
+  --mm-rail-w: 176px; --mm-side-w: 276px;
 
   color: var(--fg);
   font-family: var(--mm-font);
   font-size: var(--fs-body, 13px);
   line-height: 1.45;
 }.mm-shell *, .tm-tabs, .tm-pane, .mm-modal-wrap, .mm-menu{box-sizing:border-box}
+/* 图标：JS 生成的 <svg viewBox> 不带 width/height，靠这里统一约束尺寸；
+   边层 / 幽灵连线 / 小地图是整幅 SVG，单独恢复成 100%。 */
+.mm-shell svg{width:16px; height:16px; flex:none}
+/* 边层挂在 .mm-world 里，而 .mm-world 是 0×0 的定位原点（没有宽高），
+   width:100% 会变成 0×0 导致连线整条消失；给一个足够大的固定视口并靠
+   overflow:visible 画出负坐标/超远节点。 */
+.mm-shell svg.mm-edge-layer{width: 8000px; height: 8000px}
+.mm-shell svg.mm-ghost,
+.mm-shell svg.mm-minimap-svg{width:100%; height:100%}
 
 /* =============================================================================
  * 1. 团队页 tab 切换（index.html 集成，唯一非 mm- 前缀公共类）
@@ -191,15 +200,18 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  row-gap: 5px;
+  flex-wrap: wrap;
+  overflow: visible;
 }
 .mm-toolbar__group{
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }.mm-toolbar__group--right{margin-left: auto}
 .mm-toolbar__sep{
   flex: none;
@@ -351,6 +363,11 @@
 }
 .mm-tab{
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--fg2);
@@ -526,7 +543,7 @@
   box-shadow: var(--mm-shadow);
   overflow: hidden;
   white-space: nowrap;
-}
+}.mm-breadcrumb:empty{display: none}
 .mm-canvas-hint{
   position: absolute;
   left: 50%;
@@ -590,6 +607,8 @@
   flex-direction: column;
   gap: 3px;
 }
+/* 空的图标 / 徽标 / 元信息占位会挤占节点文本宽度（中文字符会被逐字竖排），全部折叠掉。 */
+.mm-node-icon:empty, .mm-node-badges:empty, .mm-node-meta:empty, .mm-node-tags:empty{display:none}
 .mm-node-top{
   display: flex;
   align-items: center;
@@ -1466,7 +1485,12 @@
  * 10. 演示模式：全屏画布，隐藏 rail / toolbar / side / statusbar
  * ========================================================================== */
 .mm-shell.mm-present{
-  height: 100% !important;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100vh !important;
+  max-height: none;
   min-height: 0;
   border: 0;
   border-radius: 0;

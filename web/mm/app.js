@@ -495,6 +495,7 @@ function renderLoadError(msg) {
 function load() {
   if (!sessionId()) { renderEmpty(t('emptySession')); return Promise.resolve(); }
   renderSkeleton();
+  bindEvents();
   renderRailLoading();
   app.els.toolbar.innerHTML = '<div class="mm-toolbar__loading">…</div>';
   app.els.statusbar.innerHTML = '';
@@ -556,6 +557,20 @@ function afterLoad() {
   normalizeState();
   if (!app.canvas) buildModules();
   renderAll({ skipInspector: false });
+  maybeFit();
+}
+
+// 首次显示某张导图时自动居中适配；之后尊重用户的缩放/平移。
+// 容器不可见（宽高为 0，例如团队页停在别的 tab）时不打标记，等 onResize 再试。
+function maybeFit() {
+  if (!app.map || !app.canvas || typeof app.canvas.fit !== 'function') return;
+  if (!app.fitted) app.fitted = {};
+  if (app.fitted[app.map.id]) return;
+  var host = app.els && app.els.canvasHost;
+  var r = host && host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+  if (!r || r.width < 80 || r.height < 80) return;
+  app.fitted[app.map.id] = true;
+  try { app.canvas.fit(); } catch (e) {}
 }
 
 function normalizeState() {
@@ -1264,6 +1279,7 @@ function openMap(id) {
       resetTransient();
       normalizeState();
       renderAll();
+      maybeFit();
     })
     .catch(function (e) { toast(String((e && e.message) || e)); });
 }
@@ -1286,6 +1302,7 @@ function createMap(template, title) {
     resetTransient();
     normalizeState();
     renderAll();
+    maybeFit();
     return resp;
   });
 }
@@ -1878,15 +1895,33 @@ function expandAll() {
 
 function enterPresent() {
   app.presenting = true;
+  // 记住进入前的视口，退出时恢复；进入后 .mm-shell 变成 fixed 全屏，需要
+  // 等一帧让画布拿到新的 100vw×100vh 尺寸再 fit。
+  app.viewBeforePresent = app.canvas && typeof app.canvas.getViewport === 'function'
+    ? app.canvas.getViewport() : null;
   app.rootEl.classList.add('mm-present');
   document.body.classList.add('mm-presenting');
   if (app.canvas && typeof app.canvas.setPresentation === 'function') app.canvas.setPresentation(true);
+  setTimeout(function () {
+    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+    if (app.presenting && app.canvas && typeof app.canvas.fit === 'function') {
+      try { app.canvas.fit(2.0); } catch (e) {}
+    }
+  }, 40);
 }
 function exitPresent() {
   app.presenting = false;
   app.rootEl.classList.remove('mm-present');
   document.body.classList.remove('mm-presenting');
   if (app.canvas && typeof app.canvas.setPresentation === 'function') app.canvas.setPresentation(false);
+  var saved = app.viewBeforePresent;
+  app.viewBeforePresent = null;
+  setTimeout(function () {
+    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+    if (saved && app.canvas && typeof app.canvas.setViewport === 'function') {
+      try { app.canvas.setViewport(saved); } catch (e) {}
+    }
+  }, 40);
 }
 function togglePresent() { app.presenting ? exitPresent() : enterPresent(); }
 
@@ -1966,6 +2001,9 @@ function makeHost() {
 // ---------------------------------------------------------------------------
 
 function bindEvents() {
+  // 先解绑旧监听：renderSkeleton() 会重建 rail/toolbar/tabs 元素，重试加载后
+  // 必须把监听重新挂到新元素上，同时不能重复挂 document/window 级监听。
+  unbindEvents();
   // 左栏：事件委托
   app.els.railList.addEventListener('click', onRailClick);
   app.rootEl.addEventListener('click', onRootClick);
@@ -2117,7 +2155,14 @@ function onGlobalKey(e) {
   }
 }
 
-function onResize() { renderStatus(); }
+function onResize() {
+  // 从别的 tab / 别的页面切回来时容器才有真实宽高，这里补一次首次适配。
+  maybeFit();
+  if (app.canvas && typeof app.canvas.resize === 'function') {
+    try { app.canvas.resize(); } catch (e) {}
+  }
+  renderStatus();
+}
 
 function onNarrow() {
   if (!app.rootEl || !app.mq) return;
@@ -2204,7 +2249,8 @@ function mount(rootEl, ctxConfig) {
     return Promise.resolve();
   }
   app.mounted = true;
-  bindEvents();
+  // load() 会先 renderSkeleton() 再 bindEvents()；mount 本身不再提前绑定，
+  // 否则 app.els 尚未创建，bindEvents 会直接抛错导致整页空白。
   return load();
 }
 

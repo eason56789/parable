@@ -366,16 +366,18 @@
       return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
     }
 
-    function fit() {
+    function fit(maxZoom) {
       var nodes = visibleNodes();
       if (!nodes.length) return;
       var b = boundsOf(nodes);
       if (!b) return;
       var r = el.getBoundingClientRect();
       var pad = 64;
+      // 普通编辑态最多放大到 120%，避免 1~2 个节点被放到过大；演示模式可传 2.0。
+      var cap = typeof maxZoom === "number" && maxZoom > 0 ? maxZoom : 1.2;
       var zoom = clamp(
         Math.min((r.width - pad * 2) / Math.max(1, b.w), (r.height - pad * 2) / Math.max(1, b.h)),
-        MIN_ZOOM, 1.2
+        MIN_ZOOM, cap
       );
       setViewport({
         zoom: zoom,
@@ -1287,7 +1289,11 @@
       if (!ed.cancelled && node && val && val !== (node.text || "")) {
         applyOps([{ op: "update_node", node_id: ed.nodeId, text: val }], { label: "编辑节点" });
       }
+      // 先从 DOM 移除编辑框：render() 复用已有节点 DOM（ensureNodeEl 按 data-node-id 查找），
+      // 不主动移除会让 textarea 永远留在节点里，和更新后的文本叠在一起。
+      // 必须先清 state.editing：removeChild 会同步触发 blur → commitEdit，重入时直接返回。
       state.editing = null;
+      if (ed.textarea && ed.textarea.parentNode) ed.textarea.parentNode.removeChild(ed.textarea);
       if (typeof host.editNodeEnded === "function") { try { host.editNodeEnded(ed.nodeId); } catch (e) {} }
       render();
     }
