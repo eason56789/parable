@@ -31,6 +31,7 @@ pub mod routes {
     pub mod service;
     pub mod agents;
     pub mod mindmap;
+    pub mod team_outline;
     pub mod automation;
     pub mod browser;
     pub mod voice;
@@ -46,6 +47,7 @@ use routes::git::*;
 use routes::service::*;
 use routes::agents::*;
 use routes::mindmap::*;
+use routes::team_outline::*;
 use routes::automation::*;
 use routes::browser::*;
 use routes::voice::*;
@@ -68,6 +70,11 @@ pub struct AppState {
     /// 后台终端会话表（右上角悬浮窗的「后台终端」分区）。
     pub terms: crate::term::TerminalRegistry,
     pub started_at: u64,
+    /// 本服务器实例的数据根目录（`serve_in` 的 home）。全局团队大纲等
+    /// 非会话数据落在这里，保证测试与真实用户目录隔离。
+    pub home_dir: std::path::PathBuf,
+    /// 串行化全局团队大纲的读-改-写。
+    pub team_outline_lock: Arc<tokio::sync::Mutex<()>>,
     /// Actual bound port (0 until `serve` resolves it); used by the Origin
     /// whitelist. Requests cannot arrive before it is set.
     pub port: std::sync::atomic::AtomicU16,
@@ -479,6 +486,11 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/team/mode", post(set_team_mode))
         .route("/team/tasks", post(create_team_task))
         .route("/team/tasks/{id}", patch(update_team_task))
+        // 全局团队大纲（不依赖会话）：多级队伍树 + 引用智能体库的成员节点
+        .route(
+            "/team-outline",
+            get(get_team_outline).put(put_team_outline),
+        )
         // 团队页思维导图：列表/创建/读写/原子 ops/撤销重做/复制/从任务生成/AI 编辑
         .route("/mindmaps", get(get_mindmaps).post(create_mindmap))
         .route("/mindmaps/from-team", post(mindmap_from_team))
@@ -1324,6 +1336,8 @@ pub async fn serve_in(
         memory,
         terms,
         started_at: crate::event::now_ms(),
+        home_dir: home.clone(),
+        team_outline_lock: Arc::new(tokio::sync::Mutex::new(())),
         port: std::sync::atomic::AtomicU16::new(0),
         public_url: RwLock::new(None),
     });
@@ -2146,6 +2160,110 @@ mod regression {
             chain.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>(),
             vec!["p/a", "p/b", "q/c", "q/d", "q/e"]
         );
+    }
+
+    /// 全局团队大纲：无会话也能读写；支持顶级多队伍 + 子队伍分叉 +
+    /// 同一智能体库智能体跨节点重复引用；简化版乐观锁冲突返回 409 和当前文档。
+    #[tokio::test]
+    async fn team_outline_global_crud_reuse_and_cas() {
+        let (base, token) = spawn_server("team-outline").await;
+        let cli = reqwest::Client::new();
+        let url = format!("{base}/api/team-outline");
+        let get = || {
+            cli.get(&url)
+                .header("x-parable-token", &token)
+                .send()
+        };
+
+        let res = get().await.unwrap();
+        assert_eq!(res.status(), 200);
+        let v: Value = res.json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 0);
+        assert!(v["outline"]["teams"].as_array().unwrap().is_empty());
+
+        let teams = json!([
+            {
+                "id": "t-red",
+                "name": "红队",
+                "teams": [{
+                    "id": "t-red-web",
+                    "name": "红队-前端",
+                    "teams": [],
+                    "agents": [
+                        {"id": "n-web-1", "agentId": "coder", "scope": "user"},
+                        {"id": "n-web-2", "agentId": "coder", "scope": "user"}
+                    ]
+                }],
+                "agents": [{"id": "n-red-1", "agentId": "coder", "scope": "user"}]
+            },
+            {
+                "id": "t-blue",
+                "name": "蓝队",
+                "teams": [],
+                "agents": [{"id": "n-blue-1", "agentId": "coder", "scope": "project"}]
+            }
+        ]);
+
+        let res = cli.put(&url)
+            .header("x-parable-token", &token)
+            .json(&json!({"expected_revision": 0, "teams": teams}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let v: Value = res.json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 1);
+        assert_eq!(v["outline"]["teams"].as_array().unwrap().len(), 2);
+        assert_eq!(v["outline"]["teams"][0]["teams"][0]["name"], "红队-前端");
+        // 同一智能体可在同一队伍内和跨队伍重复出现。
+        assert_eq!(v["outline"]["teams"][0]["teams"][0]["agents"][0]["agentId"], "coder");
+        assert_eq!(v["outline"]["teams"][0]["teams"][0]["agents"][1]["agentId"], "coder");
+        assert_eq!(v["outline"]["teams"][1]["agents"][0]["agentId"], "coder");
+
+        // 重新 GET 读到的是落盘数据（不依赖任何会话）。
+        let v: Value = get().await.unwrap().json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 1);
+        assert_eq!(v["outline"]["teams"][0]["teams"][0]["id"], "t-red-web");
+
+        // 旧 revision 保存冲突：409 + 服务器当前 outline。
+        let res = cli.put(&url)
+            .header("x-parable-token", &token)
+            .json(&json!({"expected_revision": 0, "teams": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 409);
+        let v: Value = res.json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 1);
+        assert_eq!(v["outline"]["teams"].as_array().unwrap().len(), 2);
+
+        // 重复节点 id 被校验拒绝，不落盘。
+        let bad = json!([{
+            "id": "dup",
+            "name": "坏数据",
+            "teams": [],
+            "agents": [{"id": "dup", "agentId": "coder", "scope": "user"}]
+        }]);
+        let res = cli.put(&url)
+            .header("x-parable-token", &token)
+            .json(&json!({"expected_revision": 1, "teams": bad}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 400);
+        let v: Value = get().await.unwrap().json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 1);
+
+        // 正确 revision 保存成功，revision 递增。
+        let res = cli.put(&url)
+            .header("x-parable-token", &token)
+            .json(&json!({"expected_revision": 1, "teams": teams}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let v: Value = res.json().await.unwrap();
+        assert_eq!(v["outline"]["revision"], 2);
     }
 }
 

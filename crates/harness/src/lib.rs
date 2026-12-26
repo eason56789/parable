@@ -30,6 +30,7 @@ pub mod skills;
 pub mod skillhub;
 pub mod subagent;
 pub mod team;
+pub mod team_outline;
 pub mod term;
 pub mod takeover;
 pub mod tools;

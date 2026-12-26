@@ -6,6 +6,8 @@
 
 ## 1. 功能总览
 
+> **0.5.58 全局团队大纲**：团队页顶部仍为 **团队大纲（默认）** 与 **智能体库** 两个 tab，但「团队大纲」已改为**不依赖任何会话的全局数据**（`GET/PUT /api/team-outline`，落盘 `<PARABLE_HOME>/team-outline.json`）。页面可包含多支顶级队伍，每支队伍可继续分叉出任意层级子队伍；队伍中的节点直接引用智能体库定义（`scope + agentId`，每个节点有独立 `id`），同一智能体可跨队伍、跨节点重复使用，界面显示「复用 ×N」与选择器「已使用 N 次」。支持新建/重命名/删除队伍、添加子队伍、从智能体库搜索添加/移出智能体、折叠展开；自动保存带乐观锁（409 冲突自动载入最新）。页面不再挂载 `MM.app` 画布/旧会话导图；旧 `/api/mindmaps`、`/mm/*` 与 AI 工具保留供其它入口使用。
+>
 > **0.5.57 简化说明**：按用户要求，团队页已精简为 **团队大纲（默认）** 与 **智能体库** 两个 tab；不再在团队页暴露图形画布、任务板和右侧三面板。团队大纲以全宽树形列表呈现导图，支持切换/新建/重命名导图、添加子节点/同级节点、双击或新建后内联重命名、删除、撤销/重做，底层仍用同一套导图数据与 AI 工具。下文第 2–5 节保留完整画布模式（`web/mm/canvas.js` 等仍随 `/mm/*` 提供，`MM.app.mount(..., { outlineOnly: true })` 时只挂载大纲）的实现记录供维护参考。
 
 原「思维导图」完整工作区（现已不挂在团队页）。完整模式下团队页顶部曾有 **思维导图（默认）**、任务板、智能体库三个 tab。
@@ -208,13 +210,14 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 
 | 命令 | 结果 | 覆盖范围 |
 |---|---|---|
-| `cargo test -p harness` | **596 passed; 0 failed** | 全部 Rust 单测（含导图引擎/工具/路由、`/mm` 静态资源回归测试、CSP 头单测） |
+| `cargo test -p harness` | **600 passed; 0 failed**（lib） + 4 bin tests | 全部 Rust 单测（含导图引擎/工具/路由、`/mm` 静态资源回归测试、CSP 头单测、全局团队大纲 4 个新用例） |
 | `cargo test -p harness mindmap` | **42 passed** | 名称含 `mindmap` 的用例：`mindmap.rs` 40 个 + `tools/mod.rs` 2 个声明/schema 测试 |
 | `node --test web/mm/core.test.mjs` | **35 passed** | 纯函数：ops、布局、防环、导入导出往返、搜索、统计 |
 | `node tests/mindmap-e2e.mjs 8899 testtoken` | **105 passed / 0 failed / 0 skipped** | HTTP API 层：创建/模板、ops、CAS、原子性、undo/redo、复制/改名/删除、from-team、SSE 事件、AI 端点、`/mm/*` 真实静态资源 MIME/内容与未知路径 404 |
-| `node tests/mindmap-ui.mjs 8977 uitoken` | **24 passed / 0 failed / 0 console errors** | 真实 Edge headless（CDP）DOM 交互：简化团队页默认「团队大纲」tab、仅两个 tab、无画布、加子节点/同级节点并内联重命名、删除确认、撤销/重做、切到智能体库再切回、服务端落盘与无 JS 运行时错误 |
+| `node tests/mindmap-ui.mjs 8977 uitoken` | **49 passed / 0 failed / 0 console errors** | 真实 Edge headless（CDP）DOM 交互：无会话打开团队大纲、多顶级队伍、子队伍分叉缩进、从智能体库搜索/添加节点、同一智能体跨队伍复用与「复用 ×2 / 已使用 1 次」提示、重命名、折叠展开、删除确认、整页刷新后持久化、智能体库 tab、无旧画布/无 JS 运行时错误 |
 | 已安装 `0.5.56`（WebView2 CDP 验收） | **19 passed / 0 failed / 0 console errors** | 真机安装版：仓库根目录工作目录 & 无 `web/` 独立工作目录各跑一遍，均确认团队页默认思维导图挂载、`/mm/core.js` 与 `/mm/style.css` 返回真实模块 |
 | 已安装 `0.5.57`（WebView2 CDP 验收） | **21 passed / 0 failed / 0 console errors** | 简化团队页真机安装版：两个 tab、默认「团队大纲」、全宽大纲行与操作条、无画布、`/mm/core.js` 与 `/mm/style.css` 返回真实模块 |
+| 已安装 `0.5.58`（WebView2 CDP 验收） | **24 passed / 0 failed / 0 console errors** | 真机安装版只读验收：`GET /api/team-outline`、无会话直接打开团队页、标题「团队大纲」、两个 tab、默认大纲、无旧 MM/画布、空态/队伍数匹配服务端、保存状态、`.to-page` 样式生效、智能体库 tab 可切换、`/mm/*` 静态资源与索引代码校验 |
 
 ### 6.2 先决条件
 
@@ -224,7 +227,7 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 - e2e 脚本自起一个隔离 mock Anthropic LLM（端口 = 端口 + 1），并监听 `/api/events` 的 `team.mindmap` / `subagent.start` 事件。
 - 前端语法检查：`node --check web/mm/*.js`（模块同时支持 `module.exports` 供 Node 测试）。
 
-### 6.3 截图清单（`tests/screenshots/`，共 9 张）
+### 6.3 截图清单（`tests/screenshots/`，共 12 张）
 
 | 文件 | 对应界面 |
 |---|---|
@@ -237,8 +240,9 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 | `mindmap-07-templates.png` | 新建导图模板弹窗：空白/团队/项目/学习/会议/头脑风暴 6 套 |
 | `mindmap-08-template-map.png` | 由模板生成的第二张导图，画布已切换到新图 |
 | `mindmap-09-present.png` | 演示模式全屏画布；导图自身面板/控件隐藏，宿主页面右上角全局状态图标保留 |
-| `team-outline.png` | 0.5.57 简化团队页：两个 tab（团队大纲/智能体库）、全宽树形大纲与操作条（无画布/无任务板） |
-| `team-outline-child.png` | 团队大纲添加子节点后的选中高亮与层级缩进 |
+| `team-outline.png` | 0.5.58 全局团队大纲：无会话下两支顶级队伍「红队」「蓝队」、红队下分叉「红队-前端」子队伍、同一智能体 Coder 跨队伍复用并显示「复用 ×2」 |
+| `team-outline-child.png` | 子队伍「前端组」折叠后隐藏其智能体节点、保留父级层级与折叠箭头 |
+| `team-outline-picker.png` | 从智能体库选择智能体的弹窗：搜索框过滤、显示作用域与「未使用/已使用 N 次」 |
 
 ### 6.4 独立代码审查与修复记录
 
@@ -249,9 +253,17 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 - **前端 P1**：操作队列失败后不再“中毒”（内部链始终 settle，后续编辑照常提交）；`undo/redo` 纳入同一串行队列并在 stale 后刷新重试；Canvas 补 `editNode/isEditing/resize` 别名（新增节点自动进入编辑、SSE 编辑保护、容器 resize 生效）；SSE 刷新在编辑中改为循环延后直到提交结束；修复 `cancelEdit` 重入导致 `removeChild` 抛 `NotFoundError`。
 - **前端 P2**：`REPLAYABLE_OPS` 补 `add_node`；导入畸形 JSON 捕获提示；AI 复制到聊天改为纯文本（不 HTML 转义）；`freshEdgeId` 对边表查重；`normalizeMap` 校验 position 有限数并过滤非法链接协议；节点超链接可点击（经宿主 `openLink` → 系统浏览器/邮件）；`unmount` 关闭残留弹窗/菜单并复位队列与选择；`host.confirmBox` 对齐。
 
-本轮复测结果：`cargo test -p harness` **596 passed**、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **105 passed**、`node tests/mindmap-ui.mjs` **24 passed / 0 console errors**（0.5.57 简化团队页版本）。
+本轮复测结果：`cargo test -p harness` **600 passed**（lib）+ 4 bin tests、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **105 passed**、`node tests/mindmap-ui.mjs` **49 passed / 0 console errors**（0.5.58 全局团队大纲版本）。
 
-### 6.6 0.5.57 团队页简化：保留团队大纲 + 智能体库
+### 6.7 0.5.58 全局团队大纲：多级队伍 + 可复用智能体节点
+
+- **数据与接口**：新增 `crates/harness/src/team_outline.rs`（文档模型、校验/规范化、原子写盘）和 `crates/harness/src/server/routes/team_outline.rs`；`GET /api/team-outline` → `{outline}`，`PUT /api/team-outline` ← `{expected_revision?, teams}` → `{outline}`；不依赖会话，落盘 `state.home_dir/team-outline.json`（`AppState.home_dir` 由 `serve_in` 的 home 初始化，测试完全隔离），`AppState.team_outline_lock` 串行化读-改-写。重复 `expected_revision` 返回 409 与当前文档；校验要求所有队伍/智能体节点 `id` 全局唯一、人数/节点数/深度有上限（500/5000/32），名称 trim 截断到 80 字、scope 规范为 `user|project`。
+- **数据模型**：`teams[{id,name,note?,collapsed?,teams:[递归子队伍],agents:[{id,agentId,scope}]}]`；智能体节点只存智能体库引用，每个节点有独立 `id`，同一智能体可跨队伍/跨节点重复出现，删除节点或队伍不删除智能体库定义。
+- **前端**：团队页标题改为「团队大纲」，不再挂载 `MM.app`；空态/有数据都不要求先打开会话（`conv=null` 可完整使用）。顶部操作条显示队伍/智能体节点统计、`已保存 · rev N` 与「新建队伍」；队伍行支持「＋子队伍」「＋智能体」、内联重命名（Enter 提交 / Esc 取消 / blur 提交）、删除确认、折叠展开；智能体行显示头像/名称/model/scope 与「复用 ×N」，可从智能体库弹窗搜索添加（显示「已使用 N 次」）并移出节点；保存队列串行化，409 冲突自动载入最新并提示。样式位于 `web/mm/style.css` 第 14 节 `.to-*`。
+- **UI 验收**：`tests/mindmap-ui.mjs` 在**不创建任何会话**的隔离服务 + Edge headless 中验证：空态、多顶部队伍、子队伍缩进、从智能体库添加、同一智能体跨队伍复用、搜索、重命名、折叠展开、删除确认、刷新后持久化、智能体库 tab 与零 console error，**49 passed**。
+- **已知边界**：AI 工具/旧 `/api/mindmaps`、`/mm/*` 完整画布模块保留不变；智能体库定义若被删除，大纲中对应节点显示「智能体已不存在」占位（不会自动删除节点）。
+
+### 6.6 0.5.57 团队页简化：保留团队大纲 + 智能体库（历史）
 
 - 团队页顶部只保留两个 tab：**团队大纲（默认）** 与 **智能体库**；图形画布、任务板和右侧属性/AI 面板不再在团队页展示。
 - `MM.app.mount(host, { outlineOnly: true })`：同一套数据加载、CAS 乐观队列、SSE 同步、撤销/重做，只挂载全宽树形大纲。

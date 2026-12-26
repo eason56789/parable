@@ -6644,10 +6644,602 @@ const agFace = (k, size) => {
 /* 团队页当前 tab：团队大纲（默认）/ 智能体库。跨团队页重渲染保留。 */
 let TM_TAB = 'outline';
 
+/* ============================================================================
+ * 全局「团队大纲」：多级队伍树 + 引用智能体库的智能体节点。
+ * 数据不挂在任何会话上（GET/PUT /api/team-outline），因此没有打开对话也能用。
+ * 同一智能体可在多个队伍/多个节点重复引用，每个节点有独立 id。
+ * ========================================================================== */
+let TO = {
+  root: null, doc: null, loading: false, error: '', loadSeq: 0,
+  selectedTeamId: '', editingTeamId: '', draft: '',
+  pickerTeamId: '', pickerQuery: '', pickerSeq: 0,
+  saving: false, saveQueued: false, savePromise: null, docKeyBound: false
+};
+
+function toUuid(prefix) {
+  try {
+    if (window.crypto && typeof crypto.randomUUID === 'function') return prefix + '-' + crypto.randomUUID();
+  } catch (e) {}
+  return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function toWalkTeams(teams, fn, depth) {
+  (teams || []).forEach(t => {
+    fn(t, depth || 0);
+    toWalkTeams(t.teams, fn, (depth || 0) + 1);
+  });
+}
+
+function toNormalizeTeams(teams) {
+  return (teams || []).map(t => ({
+    id: String((t && t.id) || toUuid('team')),
+    name: String((t && t.name) || '未命名队伍'),
+    note: String((t && t.note) || ''),
+    collapsed: !!(t && t.collapsed),
+    teams: toNormalizeTeams(t && t.teams),
+    agents: ((t && t.agents) || []).map(a => ({
+      id: String((a && a.id) || toUuid('agent')),
+      agentId: String((a && a.agentId) || ''),
+      scope: a && a.scope === 'project' ? 'project' : 'user'
+    }))
+  }));
+}
+
+function toNormalizeDoc(d) {
+  d = d || {};
+  return {
+    version: Number(d.version) || 1,
+    revision: Number(d.revision) || 0,
+    updatedAt: Number(d.updatedAt) || 0,
+    teams: toNormalizeTeams(d.teams)
+  };
+}
+
+function toFindTeam(id, teams) {
+  const arr = teams || ((TO.doc && TO.doc.teams) || []);
+  for (const t of arr) {
+    if (t.id === id) return t;
+    const hit = toFindTeam(id, t.teams);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function toTeamLocation(id, teams, parent) {
+  const arr = teams || ((TO.doc && TO.doc.teams) || []);
+  for (let i = 0; i < arr.length; i++) {
+    const t = arr[i];
+    if (t.id === id) return { team: t, arr, index: i, parent: parent || null };
+    const hit = toTeamLocation(id, t.teams, t);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function toStats(teams) {
+  let tc = 0, ac = 0;
+  toWalkTeams(teams, t => { tc++; ac += (t.agents || []).length; });
+  return { tc, ac };
+}
+
+function toAgentUsage(scope, agentId) {
+  let n = 0;
+  toWalkTeams(TO.doc && TO.doc.teams, t => {
+    (t.agents || []).forEach(a => { if (a.scope === scope && a.agentId === agentId) n++; });
+  });
+  return n;
+}
+
+function toFindDef(scope, agentId) {
+  return (AG.defs || []).find(d => d.id === agentId && d.scope === scope) || null;
+}
+
+async function toLoad() {
+  const seq = ++TO.loadSeq;
+  TO.loading = true; TO.error = ''; TO.doc = null;
+  toRender();
+  try {
+    const r = await api('/team-outline');
+    if (seq !== TO.loadSeq) return;
+    TO.doc = toNormalizeDoc(r && r.outline);
+    TO.loading = false;
+    toRender();
+  } catch (e) {
+    if (seq !== TO.loadSeq) return;
+    TO.loading = false;
+    TO.error = String((e && e.message) || e);
+    toRender();
+  }
+}
+
+function toUpdateSaveIndicator() {
+  if (!TO.root) return;
+  const el = TO.root.querySelector('[data-to-save]');
+  if (!el) return;
+  const z = S.lang === 'zh';
+  el.textContent = TO.saving
+    ? (z ? '保存中…' : 'Saving…')
+    : ((z ? '已保存 · rev ' : 'Saved · rev ') + ((TO.doc && TO.doc.revision) || 0));
+  el.classList.toggle('is-saving', !!TO.saving);
+}
+
+function toBarHtml(st) {
+  const z = S.lang === 'zh';
+  return '<div class="to-bar">' +
+    '<span class="to-bar__title">' + (z ? '队伍' : 'Teams') + '</span>' +
+    '<span class="to-bar__stat">' + (z
+      ? st.tc + ' 支队伍 · ' + st.ac + ' 个智能体节点'
+      : st.tc + ' teams · ' + st.ac + ' agent nodes') + '</span>' +
+    '<span class="to-save" data-to-save>' +
+      (TO.saving ? (z ? '保存中…' : 'Saving…') : ((z ? '已保存 · rev ' : 'Saved · rev ') + ((TO.doc && TO.doc.revision) || 0))) +
+    '</span>' +
+    '<div class="to-bar__actions">' +
+      '<button type="button" class="btn pri" data-to-act="new-root">+ ' + (z ? '新建队伍' : 'New team') + '</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function toEmptyHtml() {
+  const z = S.lang === 'zh';
+  return '<div class="to-empty" data-to-empty>' +
+    '<div class="to-empty__ico">' + ic('folder') + '</div>' +
+    '<b>' + (z ? '还没有队伍' : 'No teams yet') + '</b>' +
+    '<p>' + (z
+      ? '点击「新建队伍」创建第一支队伍。队伍可以继续分叉出子队伍，也可以挂上智能体库里的智能体；同一个智能体可以重复使用。'
+      : 'Create your first team. Teams can branch into sub-teams and attach agents from the library; the same agent can be reused.') + '</p>' +
+    '<button type="button" class="btn pri" data-to-act="new-root">+ ' + (z ? '新建队伍' : 'New team') + '</button>' +
+  '</div>';
+}
+
+function toRenderAgent(ap, team, depth) {
+  const z = S.lang === 'zh';
+  const def = toFindDef(ap.scope, ap.agentId);
+  const name = def ? def.name : (z ? '智能体已不存在' : 'Missing agent');
+  const model = def && def.model ? def.model : (z ? '继承默认' : 'inherit');
+  const scopeLabel = ap.scope === 'project' ? (z ? '项目' : 'Project') : (z ? '用户' : 'User');
+  const useCount = toAgentUsage(ap.scope, ap.agentId);
+  const meta = def
+    ? (model + ' · ' + scopeLabel)
+    : ((z ? '不在智能体库' : 'Not in library') + ' · ' + ap.agentId);
+  const pad = 8 + depth * 24 + 54;
+  return '<div class="to-agent' + (def ? '' : ' is-missing') + '" data-to-agent="' + esc(ap.id) + '"' +
+    ' data-to-team-id="' + esc(team.id) + '" data-agent-scope="' + esc(ap.scope) + '"' +
+    ' data-agent-id="' + esc(ap.agentId) + '" role="treeitem" style="padding-left:' + pad + 'px">' +
+    '<span class="to-agent__face">' + (def ? agFace(def.color, 22) : agFace('gray', 22)) + '</span>' +
+    '<span class="to-agent__name">' + esc(name) + '</span>' +
+    (useCount > 1
+      ? '<span class="to-agent__reuse" title="' + (z ? '这个智能体在团队大纲里被重复使用' : 'This agent is reused in the outline') + '">' +
+          (z ? '复用 ×' : 'reused ×') + useCount + '</span>'
+      : '') +
+    '<span class="to-agent__meta">' + esc(meta) + '</span>' +
+    '<button type="button" class="to-agent__x" data-to-act="remove-agent" data-team-id="' + esc(team.id) + '"' +
+      ' data-node-id="' + esc(ap.id) + '" title="' + (z ? '移出这个节点（智能体库保留）' : 'Remove node (library keeps it)') + '"' +
+      ' aria-label="' + (z ? '移出这个节点' : 'Remove node') + '">' + ic('x') + '</button>' +
+  '</div>';
+}
+
+function toRenderTeams(teams, depth) {
+  return teams.map(t => toRenderTeam(t, depth)).join('');
+}
+
+function toRenderTeam(team, depth) {
+  const z = S.lang === 'zh';
+  const selected = TO.selectedTeamId === team.id;
+  const editing = TO.editingTeamId === team.id;
+  const pad = 8 + depth * 24;
+  const nameHtml = editing
+    ? '<input class="to-rename" data-to-rename="' + esc(team.id) + '" value="' + esc(TO.draft) + '" maxlength="80" aria-label="' + (z ? '队伍名称' : 'Team name') + '" />'
+    : '<span class="to-team__name" data-to-act="select" data-team-id="' + esc(team.id) + '" title="' + (z ? '点击选中，双击重命名' : 'Click to select, double-click to rename') + '">' + esc(team.name) + '</span>';
+  const bits = [];
+  if (team.teams.length) bits.push(z ? team.teams.length + ' 支子队伍' : team.teams.length + ' sub-teams');
+  if (team.agents.length) bits.push(z ? team.agents.length + ' 个智能体' : team.agents.length + ' agents');
+  const meta = bits.join(' · ');
+  const row = '<div class="to-team' + (selected ? ' is-selected' : '') + '" data-to-team="' + esc(team.id) + '" role="treeitem"' +
+    ' aria-expanded="' + (!team.collapsed) + '" style="padding-left:' + pad + 'px">' +
+    '<button type="button" class="to-caret' + (team.teams.length ? '' : ' is-leaf') + '" data-to-act="toggle" data-team-id="' + esc(team.id) + '"' +
+      ' aria-label="' + (team.collapsed ? (z ? '展开' : 'Expand') : (z ? '折叠' : 'Collapse')) + '">' + (team.collapsed ? '▸' : '▾') + '</button>' +
+    '<span class="to-team__ico">' + ic('folder') + '</span>' +
+    nameHtml +
+    (meta ? '<span class="to-team__meta">' + esc(meta) + '</span>' : '') +
+    '<span class="to-team__acts">' +
+      '<button type="button" class="to-act" data-to-act="add-team" data-team-id="' + esc(team.id) + '" title="' + (z ? '添加子队伍' : 'Add sub-team') + '">' +
+        ic('plus') + '<span>' + (z ? '子队伍' : 'Sub-team') + '</span></button>' +
+      '<button type="button" class="to-act" data-to-act="add-agent" data-team-id="' + esc(team.id) + '" title="' + (z ? '从智能体库添加智能体' : 'Add agent from library') + '">' +
+        ic('plus') + '<span>' + (z ? '智能体' : 'Agent') + '</span></button>' +
+      '<button type="button" class="to-act to-act--icon" data-to-act="rename" data-team-id="' + esc(team.id) + '" title="' + (z ? '重命名' : 'Rename') + '">' + ic('edit') + '</button>' +
+      '<button type="button" class="to-act to-act--icon danger" data-to-act="delete-team" data-team-id="' + esc(team.id) + '" title="' + (z ? '删除队伍' : 'Delete team') + '">' + ic('trash') + '</button>' +
+    '</span>' +
+  '</div>';
+  let kids = '';
+  if (!team.collapsed) {
+    const sub = team.teams.length ? toRenderTeams(team.teams, depth + 1) : '';
+    const ags = team.agents.length ? team.agents.map(a => toRenderAgent(a, team, depth + 1)).join('') : '';
+    if (sub || ags) kids = '<div class="to-team__kids" role="group">' + sub + ags + '</div>';
+  }
+  return '<div class="to-branch" data-branch="' + esc(team.id) + '">' + row + kids + '</div>';
+}
+
+function toRender() {
+  if (!TO.root || !TO.root.isConnected) return;
+  const z = S.lang === 'zh';
+  if (TO.loading) {
+    TO.root.innerHTML = '<div class="to-page"><div class="to-state">' + (z ? '正在加载团队大纲…' : 'Loading team outline…') + '</div></div>';
+    return;
+  }
+  if (TO.error) {
+    TO.root.innerHTML = '<div class="to-page"><div class="to-state to-state--err">' +
+      '<b>' + (z ? '团队大纲加载失败' : 'Failed to load team outline') + '</b>' +
+      '<p>' + esc(TO.error) + '</p>' +
+      '<button type="button" class="btn" data-to-act="retry">' + (z ? '重试' : 'Retry') + '</button>' +
+    '</div></div>';
+    return;
+  }
+  const doc = TO.doc || { revision: 0, teams: [] };
+  const st = toStats(doc.teams);
+  const body = doc.teams.length
+    ? '<div class="to-tree" role="tree" aria-label="' + (z ? '团队大纲' : 'Team outline') + '">' + toRenderTeams(doc.teams, 0) + '</div>'
+    : toEmptyHtml();
+  TO.root.innerHTML = '<div class="to-page">' + toBarHtml(st) + body + '</div>';
+}
+
+function toFocusRename() {
+  setTimeout(() => {
+    if (!TO.root) return;
+    const inp = TO.root.querySelector('[data-to-rename]');
+    if (inp) {
+      inp.focus();
+      try { inp.select(); } catch (e) {}
+    }
+  }, 0);
+}
+
+function toAddTeam(parentId) {
+  if (!TO.doc) return;
+  const z = S.lang === 'zh';
+  const t = { id: toUuid('team'), name: z ? '新队伍' : 'New team', note: '', collapsed: false, teams: [], agents: [] };
+  if (parentId) {
+    const loc = toTeamLocation(parentId);
+    if (!loc) return;
+    loc.team.collapsed = false;
+    loc.team.teams.push(t);
+  } else {
+    TO.doc.teams.push(t);
+  }
+  TO.selectedTeamId = t.id;
+  TO.editingTeamId = t.id;
+  TO.draft = t.name;
+  toQueueSave();
+  toRender();
+  toFocusRename();
+}
+
+function toStartRename(id) {
+  const team = toFindTeam(id);
+  if (!team) return;
+  TO.selectedTeamId = id;
+  TO.editingTeamId = id;
+  TO.draft = team.name;
+  toRender();
+  toFocusRename();
+}
+
+function toCommitRename(raw) {
+  const id = TO.editingTeamId;
+  if (!id) return;
+  const team = toFindTeam(id);
+  TO.editingTeamId = '';
+  if (!team) { toRender(); return; }
+  const z = S.lang === 'zh';
+  const val = String(raw == null ? TO.draft : raw).trim().slice(0, 80);
+  const name = val || (z ? '未命名队伍' : 'Untitled team');
+  const changed = name !== team.name;
+  team.name = name;
+  if (changed && TO.doc) toQueueSave();
+  toRender();
+}
+
+function toCancelRename() {
+  TO.editingTeamId = '';
+  toRender();
+}
+
+function toDeleteTeam(id) {
+  const loc = toTeamLocation(id);
+  if (!loc || !TO.doc) return;
+  const z = S.lang === 'zh';
+  let tc = 0, ac = 0;
+  toWalkTeams([loc.team], t => { tc++; ac += (t.agents || []).length; });
+  const extra = (tc > 1 || ac > 0)
+    ? (z ? '这会同时移除 ' + tc + ' 支队伍和 ' + ac + ' 个智能体节点（智能体库中的定义不受影响）。'
+         : 'This also removes ' + tc + ' team(s) and ' + ac + ' agent node(s) (library definitions are untouched).')
+    : '';
+  const msg = (z ? '删除队伍「' + loc.team.name + '」？' : 'Delete team "' + loc.team.name + '"?') + (extra ? '\n' + extra : '');
+  confirmBox(msg).then(ok => {
+    if (!ok || !TO.doc) return;
+    const cur = toTeamLocation(id);
+    if (!cur) return;
+    cur.arr.splice(cur.index, 1);
+    if (TO.selectedTeamId && !toFindTeam(TO.selectedTeamId)) TO.selectedTeamId = '';
+    if (TO.editingTeamId && !toFindTeam(TO.editingTeamId)) TO.editingTeamId = '';
+    toQueueSave();
+    toRender();
+  });
+}
+
+function toRemoveAgent(teamId, nodeId) {
+  const team = toFindTeam(teamId);
+  if (!team) return;
+  const i = team.agents.findIndex(a => a.id === nodeId);
+  if (i < 0) return;
+  team.agents.splice(i, 1);
+  toQueueSave();
+  toRender();
+  toast(S.lang === 'zh' ? '已移出队伍节点（智能体库保留）' : 'Removed from team (library keeps it)');
+}
+
+function toClosePicker() {
+  TO.pickerTeamId = '';
+  TO.pickerQuery = '';
+  TO.pickerSeq++;
+  const el = document.querySelector('[data-to-picker]');
+  if (el) el.remove();
+}
+
+function toPickerListHtml() {
+  const z = S.lang === 'zh';
+  const q = (TO.pickerQuery || '').trim().toLowerCase();
+  const defs = (AG.defs || []).filter(d => {
+    if (!q) return true;
+    return String(d.name || '').toLowerCase().includes(q) ||
+      String(d.description || '').toLowerCase().includes(q) ||
+      String(d.id || '').toLowerCase().includes(q);
+  });
+  if (!defs.length) {
+    return '<div class="to-empty to-empty--sm"><b>' + (z ? '没有匹配的智能体' : 'No matching agents') + '</b><p>' +
+      ((AG.defs || []).length
+        ? (z ? '换个关键词试试。' : 'Try another keyword.')
+        : (z ? '智能体库还是空的。先到「智能体库」新建一个，再回来添加。' : 'Your agent library is empty. Create one in the Agent library tab first.')) +
+      '</p></div>';
+  }
+  return defs.map(d => {
+    const use = toAgentUsage(d.scope, d.id);
+    const scopeLabel = d.scope === 'project' ? (z ? '项目' : 'Project') : (z ? '用户' : 'User');
+    return '<button type="button" class="to-pick" data-to-pick="' + esc(d.scope) + '|' + esc(d.id) + '">' +
+      '<span class="to-pick__face">' + agFace(d.color, 26) + '</span>' +
+      '<span class="to-pick__main">' +
+        '<span class="to-pick__name">' + esc(d.name) + '<span class="to-pick__scope">' + esc(scopeLabel) + '</span></span>' +
+        '<span class="to-pick__desc">' + esc(d.description || d.model || '') + '</span>' +
+      '</span>' +
+      '<span class="to-pick__use">' + (use ? (z ? '已使用 ' + use + ' 次' : 'used ' + use + '×') : (z ? '未使用' : 'unused')) + '</span>' +
+    '</button>';
+  }).join('');
+}
+
+function toRenderPicker() {
+  let el = document.querySelector('[data-to-picker]');
+  if (!TO.pickerTeamId) { if (el) el.remove(); return; }
+  const team = toFindTeam(TO.pickerTeamId);
+  if (!team) { toClosePicker(); return; }
+  const z = S.lang === 'zh';
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'to-modal';
+    el.setAttribute('data-to-picker', '');
+    el.addEventListener('click', toPickerClick);
+    el.addEventListener('input', toPickerInput);
+    document.body.appendChild(el);
+  }
+  el.innerHTML = '<div class="to-modal__box" role="dialog" aria-modal="true" aria-label="' + (z ? '选择智能体' : 'Pick an agent') + '">' +
+    '<div class="to-modal__head">' +
+      '<b class="to-modal__title">' + (z ? '选择智能体' : 'Pick an agent') + '</b>' +
+      '<button type="button" class="to-act to-act--icon" data-to-pick-close title="' + (z ? '关闭' : 'Close') + '">' + ic('x') + '</button>' +
+    '</div>' +
+    '<div class="to-modal__sub">' + esc((z ? '插入到队伍「' : 'Insert into team "') + team.name + (z ? '」。同一智能体可以重复添加，也可以在其他队伍再次使用。' : '". The same agent can be added repeatedly and reused in other teams.')) + '</div>' +
+    '<div class="to-modal__search"><input type="search" data-to-pick-search placeholder="' + (z ? '搜索智能体库…' : 'Search agent library…') + '" value="' + esc(TO.pickerQuery) + '" autocomplete="off" /></div>' +
+    '<div class="to-modal__list">' + toPickerListHtml() + '</div>' +
+  '</div>';
+  const input = el.querySelector('[data-to-pick-search]');
+  if (input && document.activeElement !== input) { input.focus(); try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {} }
+}
+
+async function toOpenPicker(teamId) {
+  if (!toFindTeam(teamId)) return;
+  const seq = ++TO.pickerSeq;
+  TO.pickerTeamId = teamId; TO.pickerQuery = '';
+  try {
+    const r = await api('/agents/defs');
+    AG.defs = r.agents || []; AG.problems = r.problems || []; if (r.roots) AG.roots = r.roots;
+  } catch (e) {
+    toast(String((e && e.message) || e));
+  }
+  if (seq !== TO.pickerSeq || !TO.root || !toFindTeam(teamId)) { if (seq === TO.pickerSeq) TO.pickerTeamId = ''; return; }
+  toRenderPicker();
+}
+
+function toPickerInput(e) {
+  if (e.target && e.target.matches && e.target.matches('[data-to-pick-search]')) {
+    TO.pickerQuery = e.target.value;
+    const el = document.querySelector('[data-to-picker]');
+    const list = el && el.querySelector('.to-modal__list');
+    if (list) list.innerHTML = toPickerListHtml();
+  }
+}
+
+function toPickerClick(e) {
+  if (e.target.closest('[data-to-pick-close]')) { toClosePicker(); return; }
+  if (e.target.matches && e.target.matches('[data-to-picker]')) { toClosePicker(); return; }
+  const item = e.target.closest('[data-to-pick]');
+  if (!item) return;
+  const raw = item.dataset.toPick || '';
+  const cut = raw.indexOf('|');
+  if (cut < 0) return;
+  const scope = raw.slice(0, cut), agentId = raw.slice(cut + 1);
+  const team = toFindTeam(TO.pickerTeamId);
+  if (!team || !TO.doc) return;
+  const def = toFindDef(scope, agentId);
+  team.agents.push({ id: toUuid('agent'), agentId, scope });
+  team.collapsed = false;
+  TO.selectedTeamId = team.id;
+  toClosePicker();
+  toQueueSave();
+  toRender();
+  toast((S.lang === 'zh' ? '已添加智能体：' : 'Added agent: ') + ((def && def.name) || agentId));
+}
+
+function toHostClick(e) {
+  if (e.target.closest && e.target.closest('.to-rename')) return;
+  const actBtn = e.target.closest && e.target.closest('[data-to-act]');
+  if (actBtn && TO.root && TO.root.contains(actBtn)) {
+    const act = actBtn.dataset.toAct;
+    const id = actBtn.dataset.teamId || '';
+    if (act === 'retry') { toLoad(); return; }
+    if (act === 'new-root') { toAddTeam(''); return; }
+    if (act === 'select') {
+      if (TO.selectedTeamId !== id) { TO.selectedTeamId = id; toRender(); }
+      return;
+    }
+    if (act === 'toggle') {
+      const t = toFindTeam(id);
+      if (!t) return;
+      t.collapsed = !t.collapsed;
+      toQueueSave(); toRender(); return;
+    }
+    if (act === 'add-team') { toAddTeam(id); return; }
+    if (act === 'add-agent') { toOpenPicker(id); return; }
+    if (act === 'rename') { toStartRename(id); return; }
+    if (act === 'delete-team') { toDeleteTeam(id); return; }
+    if (act === 'remove-agent') { toRemoveAgent(actBtn.dataset.teamId, actBtn.dataset.nodeId); return; }
+    return;
+  }
+  const row = e.target.closest && e.target.closest('.to-team');
+  if (row && row.dataset.toTeam) {
+    if (TO.selectedTeamId !== row.dataset.toTeam) {
+      TO.selectedTeamId = row.dataset.toTeam;
+      toRender();
+    }
+  }
+}
+
+function toHostInput(e) {
+  if (e.target && e.target.matches && e.target.matches('[data-to-rename]')) {
+    TO.draft = e.target.value;
+  }
+}
+
+function toHostKeydown(e) {
+  if (!e.target || !e.target.matches || !e.target.matches('[data-to-rename]')) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    toCommitRename(e.target.value);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    toCancelRename();
+  }
+}
+
+function toHostFocusOut(e) {
+  if (e.target && e.target.matches && e.target.matches('[data-to-rename]') && TO.editingTeamId) {
+    toCommitRename(e.target.value);
+  }
+}
+
+function toHostDblClick(e) {
+  const name = e.target.closest && e.target.closest('.to-team__name');
+  if (name && name.dataset.teamId) toStartRename(name.dataset.teamId);
+}
+
+function toDocKey(e) {
+  if (e.key === 'Escape' && TO.pickerTeamId) {
+    e.stopPropagation();
+    toClosePicker();
+  }
+}
+
+function toQueueSave() {
+  if (!TO.doc) return;
+  TO.saveQueued = true;
+  if (!TO.savePromise) TO.savePromise = toSaveLoop();
+}
+
+async function toSaveLoop() {
+  try {
+    while (TO.saveQueued) {
+      TO.saveQueued = false;
+      if (!TO.doc) break;
+      TO.saving = true;
+      toUpdateSaveIndicator();
+      const sending = TO.doc;
+      const rev = Number(sending.revision) || 0;
+      const teams = JSON.parse(JSON.stringify(sending.teams || []));
+      try {
+        const r = await api('/team-outline', { method: 'PUT', body: { expected_revision: rev, teams } });
+        if (r && r.outline) {
+          const nextRev = Number(r.outline.revision) || (rev + 1);
+          sending.revision = nextRev;
+          sending.updatedAt = Number(r.outline.updatedAt) || sending.updatedAt || 0;
+          if (TO.doc === sending) { TO.doc.revision = nextRev; TO.doc.updatedAt = sending.updatedAt; }
+        }
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        if (/stale revision/i.test(msg)) {
+          try {
+            const fresh = await api('/team-outline');
+            if (fresh && fresh.outline) {
+              TO.doc = toNormalizeDoc(fresh.outline);
+              TO.saveQueued = false;
+              if (TO.selectedTeamId && !toFindTeam(TO.selectedTeamId)) TO.selectedTeamId = '';
+              if (TO.editingTeamId) TO.editingTeamId = '';
+              toRender();
+              toast(S.lang === 'zh' ? '团队大纲已在其他地方更新，已载入最新版本' : 'Team outline changed elsewhere; loaded the latest version');
+            }
+          } catch (e2) { toast(String((e2 && e2.message) || e2)); }
+        } else {
+          toast((S.lang === 'zh' ? '保存失败：' : 'Save failed: ') + msg);
+        }
+        break;
+      }
+    }
+  } finally {
+    TO.saving = false;
+    TO.savePromise = null;
+    toUpdateSaveIndicator();
+    if (TO.saveQueued && TO.doc) { TO.savePromise = toSaveLoop(); }
+  }
+}
+
+function toBind(host) {
+  if (host.dataset.toBound === '1') return;
+  host.dataset.toBound = '1';
+  host.addEventListener('click', toHostClick);
+  host.addEventListener('input', toHostInput);
+  host.addEventListener('keydown', toHostKeydown);
+  host.addEventListener('focusout', toHostFocusOut);
+  host.addEventListener('dblclick', toHostDblClick);
+}
+
+async function toMount(host) {
+  if (!host) return;
+  if (TO.root === host && TO.doc) { toRender(); return; }
+  if (TO.pickerTeamId) toClosePicker();
+  TO.root = host;
+  TO.doc = null;
+  TO.selectedTeamId = ''; TO.editingTeamId = ''; TO.draft = '';
+  TO.error = ''; TO.loading = true;
+  TO.saveQueued = false; TO.saving = false;
+  toBind(host);
+  if (!TO.docKeyBound) { document.addEventListener('keydown', toDocKey); TO.docKeyBound = true; }
+  // 如果上一次保存还在飞，先等它落盘再读，避免读到旧 revision。
+  const pending = TO.savePromise;
+  if (pending) { try { await pending; } catch (e) {} }
+  if (TO.root !== host) return;
+  toLoad();
+}
+
 async function renderTeamPage() {
   const z = S.lang === 'zh';
   const hasConv = !!(conv && conv.id);
-  // 简化后的团队页只依赖智能体库；大纲数据由 MM.app（outlineOnly）自己加载。
+  // 团队大纲是全局数据（/api/team-outline），不依赖会话；这里只加载智能体库。
   await api('/agents/defs')
     .then(r => { AG.defs = r.agents || []; AG.problems = r.problems || []; if (r.roots) AG.roots = r.roots; })
     .catch(() => {});
@@ -6695,10 +7287,10 @@ async function renderTeamPage() {
   const tabBtn = (id, label) =>
     '<button type="button" class="tm-tab' + (tab === id ? ' on' : '') + '" data-tmtab="' + id + '">' + label + '</button>';
 
-  return '<div class="pg-head"><h2>' + (z ? '智能体团队' : 'Agent team') + '</h2>' +
+  return '<div class="pg-head"><h2>' + (z ? '团队大纲' : 'Team outline') + '</h2>' +
     '<p>' + (z
-      ? '团队大纲 + 智能体库：用树形大纲整理团队思路、任务和分工，用智能体库管理可复用的角色；一份 Markdown 就是一份智能体人设。'
-      : 'Team outline + agent library: organize the team plan as a tree and manage reusable agent personas in Markdown.') + '</p></div>' +
+      ? '全局团队大纲：页面里可以有多支队伍，每支队伍都能继续分叉出子队伍，也可以挂上智能体库里的智能体。同一智能体可以在不同队伍、不同节点重复使用；不需要先打开对话。'
+      : 'Global team outline: multiple teams, each can branch into sub-teams and attach agents from the library. The same agent can be reused across teams and nodes — no conversation required.') + '</p></div>' +
     '<div class="tm-tabs" role="tablist">' +
       tabBtn('outline', (z ? '团队大纲' : 'Team outline')) +
       tabBtn('agents', (z ? '智能体库' : 'Agent library')) +
@@ -6894,30 +7486,13 @@ function agRun(id) {
 
 function bindTeamPage(root) {
   const z = S.lang === 'zh';
-  const sid = conv && conv.id ? conv.id : '';
   const refresh = () => go('team', true);
 
-  // —— 团队大纲 tab（默认）：复用 /mm/app.js，但只挂载树形大纲（outlineOnly）。
+  // —— 团队大纲 tab（默认）：全局多级队伍树，不依赖会话，不使用旧 MM 画布。
   const outlineMount = () => {
     const host = root.querySelector('#tm-outline-root');
     if (!host) return;
-    if (!window.MM || !MM.app) {
-      host.innerHTML = '<div class="mm-empty">' + (z ? '团队大纲模块加载失败，请刷新页面重试。' : 'Team outline modules failed to load — refresh the page.') + '</div>';
-      return;
-    }
-    if (MM.app.isMounted && MM.app.isMounted()) {
-      if (MM.app.onResize) MM.app.onResize();
-      return;
-    }
-    MM.app.mount(host, {
-      api: (path, opts) => api(path, opts),
-      toast, confirmBox, ic,
-      lang: S.lang,
-      sessionId: sid,
-      outlineOnly: true
-    }).catch(err => {
-      host.innerHTML = '<div class="mm-empty">' + esc(String(err && err.message || err)) + '</div>';
-    });
+    toMount(host);
   };
   const switchTab = (tab) => {
     TM_TAB = tab === 'agents' ? 'agents' : 'outline';

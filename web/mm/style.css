@@ -1633,3 +1633,275 @@ body.mm-presenting #mh{display: none !important}/* =============================
   .mm-shell *::before,
   .mm-shell *::after{animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important}
 }
+
+/* =============================================================================
+ * 14. 全局「团队大纲」：多级队伍树 + 可复用智能体节点（index.html，不依赖会话）
+ * ========================================================================== */
+.to-page{
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 420px;
+  max-height: calc(100vh - 210px);
+  border: .5px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) var(--bg-a, 70%), transparent);
+}
+.to-bar{
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: .5px solid var(--line);
+  background: var(--hov);
+}
+.to-bar__title{font-weight: 600; font-size: 13px; color: var(--fg)}
+.to-bar__stat{font-size: 12px; color: var(--fg2); white-space: nowrap}
+.to-save{font: 12px var(--mono); color: var(--fg2); white-space: nowrap}
+.to-save.is-saving{color: var(--warn, var(--accent))}
+.to-bar__actions{margin-left: auto; display: flex; align-items: center; gap: 6px}
+.to-tree{
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px 16px;
+}
+.to-state{
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--fg2);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.to-state--err b{color: var(--fg)}
+.to-state p{margin: 0; font-size: 12px; max-width: 460px; word-break: break-word}
+.to-empty{
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--fg2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.to-empty__ico{display: inline-flex; width: 34px; height: 34px; color: var(--fg2); opacity: .7}
+.to-empty__ico svg{width: 34px; height: 34px}
+.to-empty b{color: var(--fg); font-size: 14px}
+.to-empty p{margin: 0; font-size: 12.5px; max-width: 440px; line-height: 1.65}
+.to-empty .btn{margin-top: 4px}
+.to-empty--sm{padding: 26px 14px}
+.to-team{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  min-width: 0;
+}
+.to-team:hover{background: var(--hov)}
+.to-team.is-selected{background: var(--hov); box-shadow: inset 2px 0 0 var(--accent)}
+.to-caret{
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg2);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.to-caret:hover{background: var(--line)}
+.to-caret.is-leaf{visibility: hidden}
+.to-team__ico{flex: none; display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; color: var(--fg2)}
+.to-team__ico svg{width: 16px; height: 16px}
+.to-team__name{
+  flex: none;
+  max-width: 52%;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.to-team__meta{font-size: 11.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0}
+.to-team__acts{
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.to-team:hover .to-team__acts,
+.to-team:focus-within .to-team__acts,
+.to-team.is-selected .to-team__acts{opacity: 1}
+.to-act{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: .5px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg2);
+  font: 12px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.to-act:hover{background: var(--input); border-color: var(--line); color: var(--fg)}
+.to-act svg{width: 13px; height: 13px}
+.to-act--icon{padding: 0 7px}
+.to-act.danger:hover{color: var(--danger-text, var(--danger, #d33)); border-color: color-mix(in srgb, var(--danger-text, #d33) 30%, transparent)}
+.to-rename{
+  flex: 1 1 180px;
+  max-width: 300px;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--input);
+  color: var(--fg);
+  font: 600 13.5px var(--sans);
+  outline: none;
+}
+.to-agent{
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--fg);
+  min-width: 0;
+}
+.to-agent:hover{background: var(--hov)}
+.to-agent__face{flex: none; display: inline-flex; width: 22px; height: 22px}
+.to-agent__name{flex: none; max-width: 42%; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+.to-agent__reuse{
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font: 11px var(--mono);
+  white-space: nowrap;
+}
+.to-agent__meta{min-width: 0; font-size: 11.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+.to-agent.is-missing .to-agent__name{color: var(--fg2); font-style: italic}
+.to-agent__x{
+  margin-left: auto;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.to-agent__x:hover{background: var(--line); color: var(--fg)}
+.to-agent:hover .to-agent__x,
+.to-agent:focus-within .to-agent__x{opacity: 1}
+
+/* 智能体选择器（从智能体库添加） */
+.to-modal{
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, .38);
+}
+.to-modal__box{
+  width: min(540px, 100%);
+  max-height: min(72vh, 640px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: .5px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-pop, 0 16px 48px rgba(0, 0, 0, .25));
+}
+.to-modal__head{flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: .5px solid var(--line)}
+.to-modal__title{flex: 1; min-width: 0; font-size: 14px; font-weight: 600}
+.to-modal__sub{flex: none; padding: 9px 14px 0; font-size: 12px; line-height: 1.55; color: var(--fg2)}
+.to-modal__search{flex: none; padding: 10px 14px}
+.to-modal__search input{
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: .5px solid var(--line);
+  border-radius: 9px;
+  background: var(--input);
+  color: var(--fg);
+  font: 13px var(--sans);
+  outline: none;
+}
+.to-modal__search input:focus{border-color: var(--accent)}
+.to-modal__list{flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 10px}
+.to-pick{
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  font: 13px var(--sans);
+  cursor: pointer;
+}
+.to-pick:hover{background: var(--hov)}
+.to-pick__face{flex: none; display: inline-flex; width: 26px; height: 26px}
+.to-pick__main{flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px}
+.to-pick__name{display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 13px}
+.to-pick__scope{
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hov);
+  color: var(--fg2);
+  font: 10.5px var(--mono);
+  font-weight: 400;
+}
+.to-pick__desc{display: block; color: var(--fg2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+.to-pick__use{flex: none; font: 11px var(--mono); color: var(--fg2); white-space: nowrap}
+
+@media (max-width: 760px){
+  .to-team__acts{opacity: 1}
+  .to-agent__x{opacity: 1}
+  .to-team__name{max-width: 38%}
+  .to-team__acts .to-act span{display: none}
+}
+@media (hover: none){
+  .to-team__acts, .to-agent__x{opacity: 1}
+}
