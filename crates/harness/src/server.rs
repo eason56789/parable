@@ -721,9 +721,13 @@ fn apply_html_security_headers(headers: &mut axum::http::HeaderMap) {
     // 字节（复制到剪贴板 / 另存为 / 添加到聊天）。这两者都是页面自己创建的
     // 同源数据，不是网络出口，不会扩大外联面——CSP 对 fetch 的 blob:/data:
     // 与对 <img src> 的放行是两套独立规则，漏了这条链路上全部会 TypeError。
+    // `ipc:` / `http://ipc.localhost`：Tauri v2 桌面壳在 Windows WebView2 上
+    // 用该本地 IPC 协议承接 invoke（browser_rect / glass_native 等）。页面由
+    // 本服务下发，不经过 Tauri 自动注入的 CSP，必须在这里显式放行，否则桌面
+    // 端启动即报 CSP 拦截，原生毛玻璃与内嵌浏览器定位失效。
     const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
         style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
-        font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com; \
+        font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com ipc: http://ipc.localhost; \
         object-src 'none'; frame-src 'none'; \
         frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
     headers.insert(
@@ -1434,6 +1438,16 @@ mod tests {
         assert!(csp.contains("blob:"));
         assert!(csp.contains("data:"));
         assert!(csp.contains("https://api.github.com"));
+        // 桌面壳 WebView2 的 Tauri IPC（browser_rect / glass_native 等 invoke）
+        assert!(csp.contains("http://ipc.localhost"));
+
+        // meta CSP 与响应头取交集，任何一边漏了 ipc.localhost 桌面端仍会被拦。
+        let html = include_str!("../../../web/index.html");
+        let meta_line = html
+            .lines()
+            .find(|l| l.contains("http-equiv=\"Content-Security-Policy\""))
+            .expect("index.html 必须有 meta CSP");
+        assert!(meta_line.contains("http://ipc.localhost"));
 
         assert_eq!(
             headers
@@ -1522,6 +1536,98 @@ mod regression {
                 .await
                 .unwrap();
         (format!("http://127.0.0.1:{port}"), token)
+    }
+
+    /// 回归：旧版已安装二进制没有 `/mm/{file}` 路由，`/mm/core.js` 被
+    /// `.fallback(get(index))` 当成 HTML 返回，脚本不执行导致团队页报
+    /// 「思维导图模块加载失败」。静态模块必须返回正确的 MIME 与真实内容，
+    /// 不能被 index 兜底吞掉；未知模块也不得回落成 200 HTML。
+    #[tokio::test]
+    async fn mm_assets_are_real_modules_not_index_fallback() {
+        let (base, _token) = spawn_server("mm-assets").await;
+        let client = reqwest::Client::new();
+
+        let js = client
+            .get(format!("{base}/mm/core.js"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(js.status(), 200, "/mm/core.js must be served");
+        let js_ct = js
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert!(
+            js_ct.starts_with("text/javascript") || js_ct.contains("application/javascript"),
+            "/mm/core.js must be JavaScript, got content-type {js_ct:?}"
+        );
+        let js_body = js.text().await.unwrap();
+        assert!(
+            !js_body.trim_start().to_ascii_lowercase().starts_with("<!doctype html"),
+            "/mm/core.js fell back to index.html"
+        );
+        assert!(
+            js_body.contains("MM.core"),
+            "/mm/core.js must contain the mindmap module code"
+        );
+
+        let css = client
+            .get(format!("{base}/mm/style.css"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(css.status(), 200, "/mm/style.css must be served");
+        let css_ct = css
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert!(
+            css_ct.starts_with("text/css"),
+            "/mm/style.css must be text/css, got content-type {css_ct:?}"
+        );
+        let css_body = css.text().await.unwrap();
+        assert!(
+            !css_body.trim_start().to_ascii_lowercase().starts_with("<!doctype html"),
+            "/mm/style.css fell back to index.html"
+        );
+        assert!(
+            css_body.contains(".mm-shell"),
+            "/mm/style.css must contain the mindmap stylesheet"
+        );
+
+        // 白名单外文件名不得落到 index fallback。
+        let missing = client
+            .get(format!("{base}/mm/does-not-exist.js"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), 404, "unknown /mm/* must be 404");
+        let missing_ct = missing
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert!(
+            !missing_ct.contains("text/html"),
+            "unknown /mm/* must not fall back to HTML, got {missing_ct:?}"
+        );
+
+        // 首页本身仍应正常返回 HTML，并引用新的 /mm/* 模块。
+        let idx = client.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(idx.status(), 200);
+        let idx_ct = idx
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert!(idx_ct.contains("text/html"), "index must stay HTML");
+        assert!(idx.text().await.unwrap().contains("/mm/app.js"));
     }
 
     #[tokio::test]

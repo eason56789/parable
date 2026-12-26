@@ -675,19 +675,26 @@ enabled = true
     }
 
     // --- 12. static assets -------------------------------------------------
+    // 回归：旧二进制缺 /mm/{file} 路由时，fallback 会把 index.html 当 JS/CSS 返回，
+    // 浏览器不执行脚本 → 团队页报「思维导图模块加载失败」。这里必须是 200 + 正确 MIME + 真实模块内容。
     console.log('\n[12] static /mm assets');
-    for (const [file, ct] of [['core.js', 'javascript'], ['style.css', 'css']]) {
+    for (const [file, ct, marker] of [['core.js', 'javascript', 'MM.core'], ['style.css', 'css', '.mm-shell']]) {
       const res = await fetch(`http://127.0.0.1:${PORT}/mm/${file}`, {
         headers: { 'X-Parable-Token': TOKEN },
       });
-      if (res.status === 404) {
-        skipCheck('/mm/' + file, 'static route not integrated yet');
-      } else {
-        check('/mm/' + file + ' 200', res.status === 200, 'status=' + res.status);
-        const type = res.headers.get('content-type') || '';
-        check('/mm/' + file + ' content-type', type.includes(ct), type);
-      }
+      check('/mm/' + file + ' 200', res.status === 200, 'status=' + res.status);
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      check('/mm/' + file + ' content-type', type.includes(ct), type);
+      const body = await res.text();
+      check('/mm/' + file + ' is not index.html fallback',
+        !/^\s*<!doctype html/i.test(body) && body.length > 100,
+        'len=' + body.length + ' head=' + JSON.stringify(body.slice(0, 40)));
+      check('/mm/' + file + ' serves real module body', body.includes(marker), 'missing marker ' + marker);
     }
+    const unknownMm = await fetch(`http://127.0.0.1:${PORT}/mm/does-not-exist.js`, {
+      headers: { 'X-Parable-Token': TOKEN },
+    });
+    check('unknown /mm/* -> 404 (not HTML fallback)', unknownMm.status === 404, 'status=' + unknownMm.status);
 
     // --- 13. AI edit endpoint ---------------------------------------------
     console.log('\n[13] AI edit endpoint');

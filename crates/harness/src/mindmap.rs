@@ -923,13 +923,6 @@ fn normalize_orders(map: &mut MindMap) {
     }
 }
 
-fn sibling_count(map: &MindMap, parent_id: &str) -> usize {
-    map.nodes
-        .iter()
-        .filter(|n| n.parent_id.as_deref() == Some(parent_id))
-        .count()
-}
-
 fn clamp_index(index: Option<usize>, sibling_count: usize) -> usize {
     match index {
         Some(i) => i.min(sibling_count),

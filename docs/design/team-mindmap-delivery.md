@@ -206,11 +206,12 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 
 | 命令 | 结果 | 覆盖范围 |
 |---|---|---|
-| `cargo test -p harness` | **595 passed; 0 failed** | 全部 Rust 单测（含导图引擎/工具/路由） |
+| `cargo test -p harness` | **596 passed; 0 failed** | 全部 Rust 单测（含导图引擎/工具/路由、`/mm` 静态资源回归测试、CSP 头单测） |
 | `cargo test -p harness mindmap` | **42 passed** | 名称含 `mindmap` 的用例：`mindmap.rs` 40 个 + `tools/mod.rs` 2 个声明/schema 测试 |
 | `node --test web/mm/core.test.mjs` | **35 passed** | 纯函数：ops、布局、防环、导入导出往返、搜索、统计 |
-| `node tests/mindmap-e2e.mjs 8899 testtoken` | **100 passed / 0 failed / 0 skipped** | HTTP API 层：创建/模板、ops、CAS、原子性、undo/redo、复制/改名/删除、from-team、SSE 事件、AI 端点 |
+| `node tests/mindmap-e2e.mjs 8899 testtoken` | **105 passed / 0 failed / 0 skipped** | HTTP API 层：创建/模板、ops、CAS、原子性、undo/redo、复制/改名/删除、from-team、SSE 事件、AI 端点、`/mm/*` 真实静态资源 MIME/内容与未知路径 404 |
 | `node tests/mindmap-ui.mjs 8977 uitoken` | **33 passed / 0 failed** | 真实 Edge headless（CDP）DOM 交互：默认 tab、加节点、双击编辑、属性/大纲/AI 面板、模板、演示模式、切回重挂载、无 JS 运行时错误 |
+| 已安装 `0.5.56`（WebView2 CDP 验收） | **19 passed / 0 failed / 0 console errors** | 真机安装版：仓库根目录工作目录 & 无 `web/` 独立工作目录各跑一遍，均确认团队页默认思维导图挂载、`/mm/core.js` 与 `/mm/style.css` 返回真实模块 |
 
 ### 6.2 先决条件
 
@@ -243,7 +244,14 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 - **前端 P1**：操作队列失败后不再“中毒”（内部链始终 settle，后续编辑照常提交）；`undo/redo` 纳入同一串行队列并在 stale 后刷新重试；Canvas 补 `editNode/isEditing/resize` 别名（新增节点自动进入编辑、SSE 编辑保护、容器 resize 生效）；SSE 刷新在编辑中改为循环延后直到提交结束；修复 `cancelEdit` 重入导致 `removeChild` 抛 `NotFoundError`。
 - **前端 P2**：`REPLAYABLE_OPS` 补 `add_node`；导入畸形 JSON 捕获提示；AI 复制到聊天改为纯文本（不 HTML 转义）；`freshEdgeId` 对边表查重；`normalizeMap` 校验 position 有限数并过滤非法链接协议；节点超链接可点击（经宿主 `openLink` → 系统浏览器/邮件）；`unmount` 关闭残留弹窗/菜单并复位队列与选择；`host.confirmBox` 对齐。
 
-本轮复测结果：`cargo test -p harness` **595 passed**、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **100 passed**、`node tests/mindmap-ui.mjs` **33 passed / 0 console errors**。
+本轮复测结果：`cargo test -p harness` **596 passed**、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **105 passed**、`node tests/mindmap-ui.mjs` **33 passed / 0 console errors**。
+
+### 6.5 0.5.56 实机回归：旧安装版导图空白修复
+
+- **现场根因**：已安装的旧版 `0.5.55` 二进制从含 `web/` 的工作目录启动时，`load_index()` 磁盘优先读到新版 `web/index.html`；旧二进制没有 `/mm/{file}` 路由，`/mm/core.js`、`/mm/style.css` 被 fallback 返回 `index.html`（`text/html`），脚本不执行、`window.MM` 为空，团队页报「思维导图模块加载失败」。
+- **修复**：版本升至 `0.5.56` 并重新打包安装；新增 `server.rs` 回归测试 `mm_assets_are_real_modules_not_index_fallback`（`/mm/core.js` 200 + JS MIME + 非 HTML 且含 `MM.core`；`/mm/style.css` 200 + `text/css` + 非 HTML 且含 `.mm-shell`；未知 `/mm/*` 404 且非 HTML），`tests/mindmap-e2e.mjs` 第 12 节同步改为硬断言。
+- **桌面壳 CSP**：页面由本机 axum 下发，不经过 Tauri 自动注入的 CSP；在响应头与 `web/index.html` 的 meta CSP 中同时放行 `ipc:` / `http://ipc.localhost`，桌面端启动不再出现 `browser_rect` / `glass_native` 被 CSP 拦截的 console error。
+- **安装包验证**：`Parable_0.5.56_x64-setup.exe`（NSIS 简体中文引导）静默覆盖安装到 `%LOCALAPPDATA%\Parable`；安装后 exe 版本 `0.5.56`，与 `target/release/parable-app.exe` 仅差 Tauri 注入的 3 字节 bundle 类型标记（`NSIS`），其余字节一致；无 `web/` 目录时 `/mm/core.js` 返回内嵌模块（200，`text/javascript; charset=utf-8`，60,536 字节，含 `MM.core`）。
 
 ## 7. 构建与安装
 
@@ -280,8 +288,8 @@ npx --yes @tauri-apps/cli@2.12.4 build --config crates/app/tauri.conf.json --bun
 
 ### 7.4 运行与验证纪律
 
-- 不要关闭/覆盖正在运行的已安装 Parable 实例；UI 验证一律使用独立端口 + 临时 `PARABLE_HOME`。
-- 桌面壳固定监听 `127.0.0.1:7789`（避开开发浏览器 7788），每次运行生成独立 token；页面与浏览器版共用同一 HTTP/SSE 链路，不走 Tauri IPC。
+- 不要关闭/覆盖正在运行的已安装 Parable 实例（经用户明确授权修复现场旧版本时除外）；UI 验证一律使用独立端口 + 临时 `PARABLE_HOME`。
+- 桌面壳固定监听 `127.0.0.1:7789`（避开开发浏览器 7788），每次运行生成独立 token；页面与浏览器版共用同一 HTTP/SSE 链路。桌面壳专属能力（`browser_rect` / `glass_native` 等）走 Tauri IPC（`ipc:` / `http://ipc.localhost`），响应头与 meta CSP 均已显式放行。
 - 改完 `web/` 静态资源后重新构建才会进入安装包（`load_index` 磁盘优先，编译期 `include_str!` 兜底）。
 
 ## 8. 已知限制与后续可做
