@@ -140,6 +140,29 @@ pub fn build_messages(messages: &[Msg]) -> Value {
     Value::Array(out)
 }
 
+/// 默认输出 token 预算。
+///
+/// 固定 8192 在一次 `write_file` 写整页 HTML 这类长工具参数时会截断
+/// （`stop_reason=max_tokens`，参数 JSON 只剩半截 → `__args_error`）。
+/// 与 openai.rs 的 DeepSeek 预算保持一致：DeepSeek 模型开启思考时给
+/// 32768（最高档 65536）；其他支持思考的模型也给 32768 留足正文空间；
+/// 普通模型维持 8192，避免向只支持小输出的模型发送过大的 max_tokens。
+/// 若兼容中转仍以 400 拒绝 max_tokens，stream_chat 会自动下调重试。
+fn default_max_tokens(model: &str, thinking_supported: bool, thinking_level: u32) -> u32 {
+    let deepseek = model.to_ascii_lowercase().contains("deepseek");
+    if deepseek && thinking_level > 0 {
+        if thinking_level >= 3 {
+            65536
+        } else {
+            32768
+        }
+    } else if thinking_level > 0 && thinking_supported {
+        32768
+    } else {
+        8192
+    }
+}
+
 pub fn build_body(req: &ChatRequest, thinking_supported: bool) -> Value {
     build_body_with_cache(req, thinking_supported, false)
 }
@@ -169,9 +192,12 @@ pub fn build_body_with_cache(
         }
     }
 
-    // max_tokens：None 回落到 agent 历史默认 8192（与改动前行为一致），
-    // 配置了就用配置值；1024 是 API 的硬下限。
-    let mut max_tokens = req.max_tokens.unwrap_or(8192).max(1024);
+    // max_tokens：显式配置优先；None 用按模型/思考档位计算的默认预算
+    //（历史固定 8192 会截断长工具参数）；1024 是 API 的硬下限。
+    let mut max_tokens = req
+        .max_tokens
+        .unwrap_or_else(|| default_max_tokens(&req.model, thinking_supported, req.thinking_level))
+        .max(1024);
     let mut body = json!({
         "model": req.model,
         "max_tokens": max_tokens,
@@ -269,7 +295,7 @@ impl Provider for AnthropicProvider {
         if req.model.is_empty() {
             return Err(HarnessError::Provider("no model id set for this request".into()));
         }
-        let body = build_body_with_cache(&req, self.thinking_supported, self.cache_breakpoints);
+        let mut body = build_body_with_cache(&req, self.thinking_supported, self.cache_breakpoints);
         // 代理感知共享 client（设置 → 网络与隐私 → HTTP 代理）。
         // 回环地址走 300ms 快速失败 client：本地服务没起时秒级进「正在重连」，
         // 不等满 10s（见 config::is_loopback_base_url）。
@@ -294,6 +320,20 @@ impl Provider for AnthropicProvider {
                     }
                     let retry_after = retry_after_ms(&r);
                     let text = r.text().await.unwrap_or_default();
+                    // 上游（多为兼容中转）若不接受我们给长输出准备的
+                    // max_tokens，会以 400 点名 max_tokens 上限；按一半逐步
+                    // 下调重试，最低回到历史默认 8192，避免整轮直接失败。
+                    if status.as_u16() == 400 && mentions_max_tokens(&text) {
+                        let current = body["max_tokens"].as_u64().unwrap_or(0);
+                        if current > 8192 {
+                            let next = (current / 2).max(8192);
+                            tracing::warn!(
+                                "anthropic: 上游拒绝 max_tokens={current}，自动下调为 {next} 重试"
+                            );
+                            body["max_tokens"] = json!(next);
+                            continue;
+                        }
+                    }
                     // Anthropic 过载时错误体 type 是 overloaded_error,即使
                     // 状态码不在常规列表里也值得退避重试。
                     let overloaded = serde_json::from_str::<Value>(&text)
@@ -428,6 +468,15 @@ fn backoff_delay(retry: u32) -> std::time::Duration {
     let base = (800u64 << retry.min(4)).min(8_000);
     let jitter = crate::event::now_ms() % 250;
     std::time::Duration::from_millis(base + jitter)
+}
+
+/// 错误体是否在说 max_tokens 超限（不同中转措辞略有差异）。
+fn mentions_max_tokens(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    lower.contains("max_tokens")
+        || lower.contains("max_output_tokens")
+        || lower.contains("maximum tokens")
+        || (lower.contains("max") && lower.contains("token") && lower.contains("exceed"))
 }
 
 /// 解析 Retry-After 头(只认秒数形态;HTTP 日期形态回落到常规退避)。
@@ -829,6 +878,43 @@ mod tests {
         let body = build_body(&mk(Some(16384), Some(0.3), 1), true);
         assert_eq!(body["max_tokens"], json!(16384));
         assert!(body.get("temperature").is_none());
+    }
+
+    /// 默认预算：DeepSeek 模型（哪怕走自定义 Anthropic 中转）按思考档位
+    /// 给 32768/65536，避免一次长 write_file 在 8192 处被截断成坏 JSON；
+    /// 显式配置仍优先，普通模型维持 8192。
+    #[test]
+    fn default_max_tokens_avoids_truncating_long_tool_args() {
+        assert_eq!(default_max_tokens("deepseek-v4.1-flash", false, 2), 32768);
+        assert_eq!(default_max_tokens("deepseek-v4.1-flash", false, 3), 65536);
+        assert_eq!(default_max_tokens("deepseek-chat", false, 0), 8192);
+        assert_eq!(default_max_tokens("claude-sonnet-4-5", true, 2), 32768);
+        assert_eq!(default_max_tokens("claude-3-5-sonnet", false, 0), 8192);
+
+        let mut req = ChatRequest {
+            model: "deepseek-v4.1-flash".into(),
+            system: String::new(),
+            messages: vec![Msg::user("hi")],
+            tools: std::sync::Arc::new(Vec::new()),
+            max_tokens: Some(4096),
+            temperature: None,
+            thinking_level: 2,
+            workspace: String::new(),
+        };
+        assert_eq!(build_body(&req, false)["max_tokens"], json!(4096));
+        req.max_tokens = None;
+        let body = build_body(&req, false);
+        assert_eq!(body["max_tokens"], json!(32768));
+        assert!(body.get("thinking").is_none());
+    }
+
+    #[test]
+    fn detects_upstream_max_tokens_rejections() {
+        assert!(mentions_max_tokens(
+            "{\"error\":{\"message\":\"max_tokens: 32768 > 16384, which is the maximum allowed\"}}"
+        ));
+        assert!(mentions_max_tokens("maximum tokens exceeded"));
+        assert!(!mentions_max_tokens("invalid api key"));
     }
 
     /// 部分 Anthropic 兼容中转把 input_tokens / cache 用量放在 message_delta

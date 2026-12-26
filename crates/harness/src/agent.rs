@@ -2978,6 +2978,19 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                                 continue;
                             }
                         }
+                        if let Some(msg) = invalid_tool_args_message(&name, &args, &stop_reason) {
+                            {
+                                let e0 = tool_stats.entry(name.clone()).or_insert((0, 0, 0));
+                                e0.0 += 1;
+                                e0.1 += 1;
+                            }
+                            self.record_outcome(
+                                session_id, turn_id, &id, &name,
+                                Err(HarnessError::Tool(msg)), &mut outcomes,
+                            )
+                            .await;
+                            continue;
+                        }
                         let permit = match sem.clone().acquire_owned().await {
                             Ok(p) => p,
                             Err(_) => {
@@ -3077,6 +3090,19 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
                             .await;
                             continue;
                         }
+                    }
+                    if let Some(msg) = invalid_tool_args_message(&name, &args, &stop_reason) {
+                        {
+                            let e0 = tool_stats.entry(name.clone()).or_insert((0, 0, 0));
+                            e0.0 += 1;
+                            e0.1 += 1;
+                        }
+                        self.record_outcome(
+                            session_id, turn_id, &id, &name,
+                            Err(HarnessError::Tool(msg)), &mut outcomes,
+                        )
+                        .await;
+                        continue;
                     }
                     let reg = Arc::clone(&registry);
                     let ctx = self.tool_ctx(&workspace, &opts, session_id, turn_id, &id, &search_key, &search_pref, &anysearch_key, &search_providers).await;
@@ -3988,6 +4014,27 @@ fn is_readonly_tool(name: &str) -> bool {
         | "desktop_snapshot" | "desktop_screenshot" | "desktop_extract"
         | "doc_read"
     )
+}
+
+/// 工具参数 JSON 解析失败时的兜底提示。provider 层在流式参数不完整
+///（最常见于输出达到 max_tokens 被截断）时会把 `__args_error` 塞进 args；
+/// 这里在执行前拦截，避免带着错误对象去调工具（只会得到 `path must not be
+/// empty` 这类误导性报错），并明确告诉模型如何恢复。
+fn invalid_tool_args_message(name: &str, args: &Value, stop_reason: &str) -> Option<String> {
+    let err = args.get("__args_error")?.as_str()?;
+    let truncated = matches!(
+        stop_reason,
+        "max_tokens" | "length" | "MAX_TOKENS" | "max_output_tokens"
+    );
+    if truncated {
+        Some(format!(
+            "工具 `{name}` 的参数不是完整 JSON：模型输出达到 max_tokens 上限被截断，本次调用未执行。请缩小单次输出——长文件分多次写入（例如 write_file 每次只写一部分，再用 edit_file 追加补齐），不要在一次调用里输出全部内容。"
+        ))
+    } else {
+        Some(format!(
+            "工具 `{name}` 的参数不是合法 JSON（{err}），本次调用未执行。请重新生成完整参数后再调用。"
+        ))
+    }
 }
 
 /// system + tools 的固定 token 估计（compaction 阈值口径，与
@@ -4991,6 +5038,27 @@ mod tests {
         }
         // Second pass clears nothing.
         assert_eq!(microcompact_history(&mut h), 0);
+    }
+
+    #[test]
+    fn invalid_tool_args_are_blocked_with_actionable_message() {
+        let args = json!({
+            "__args_error": "arguments were not valid JSON",
+            "raw": "{\"content\":\"<!DOCTYPE html>..."
+        });
+        // 输出被 max_tokens 截断：明确告知截断原因并要求分块，不再让工具报空 path。
+        let truncated = invalid_tool_args_message("write_file", &args, "max_tokens").unwrap();
+        assert!(truncated.contains("截断"));
+        assert!(truncated.contains("分多次写入"));
+        assert!(!truncated.contains("path must not be empty"));
+        assert!(invalid_tool_args_message("write_file", &args, "length")
+            .unwrap()
+            .contains("截断"));
+        // 非截断的坏 JSON：提示重新生成完整参数。
+        let malformed = invalid_tool_args_message("write_file", &args, "tool_use").unwrap();
+        assert!(malformed.contains("不是合法 JSON"));
+        // 正常参数不受影响。
+        assert!(invalid_tool_args_message("write_file", &json!({"path": "a"}), "end_turn").is_none());
     }
 
     #[tokio::test]
