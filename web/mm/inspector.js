@@ -1356,6 +1356,8 @@
       : '';
     var taskBadge = node.taskId ? '<span class="mm-outline-badge" title="关联团队任务">任务</span>' : '';
     var count = hasKids ? '<span class="mm-outline-count">' + kids.length + '</span>' : '';
+    var sel = this.host.getSelection ? this.host.getSelection() : null;
+    var selected = !!(sel && (sel.primary === node.id || (sel.nodes || []).indexOf(node.id) >= 0));
 
     var rowInner;
     if (editing) {
@@ -1370,7 +1372,8 @@
         '" aria-label="' + (collapsed ? '展开' : '折叠') + '">' + (collapsed ? '▸' : '▾') + '</button>'
       : '<span class="mm-outline-toggle mm-outline-toggle--leaf"></span>';
 
-    lines.push('<div class="mm-outline-row' + (editing ? ' mm-outline-row--edit' : '') + '" role="treeitem" aria-expanded="' + (!collapsed) +
+    lines.push('<div class="mm-outline-row' + (selected ? ' is-selected' : '') + (editing ? ' mm-outline-row--edit' : '') +
+      '" role="treeitem" aria-selected="' + (selected ? 'true' : 'false') + '" aria-expanded="' + (!collapsed) +
       '" data-node-id="' + esc(node.id) + '" style="padding-left:' + (depth * 14 + 6) + 'px">' +
       toggle + rowInner + '</div>');
 
@@ -1402,12 +1405,10 @@
       this.host.setSelection({ nodes: [id], edges: [], primary: id });
     }
     if (typeof this.host.focusNode === 'function') this.host.focusNode(id);
+    this.render();
   };
 
-  Outline.prototype.onDblClick = function (e) {
-    var row = e.target.closest('.mm-outline-row');
-    if (!row || e.target.closest('input')) return;
-    var id = row.getAttribute('data-node-id');
+  Outline.prototype.editNode = function (id) {
     var node = findNode(this.map(), id);
     if (!node) return;
     this.state.editing = id;
@@ -1415,6 +1416,14 @@
     this.render();
     var input = this.container.querySelector('[data-mm-field="outline-rename"]');
     if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  };
+
+  Outline.prototype.isEditing = function () { return this.state.editing != null; };
+
+  Outline.prototype.onDblClick = function (e) {
+    var row = e.target.closest('.mm-outline-row');
+    if (!row || e.target.closest('input')) return;
+    this.editNode(row.getAttribute('data-node-id'));
   };
 
   Outline.prototype.onInput = function (e) {
@@ -1447,6 +1456,8 @@
   };
 
   Outline.prototype.commitRename = function (id, raw) {
+    // 防止 Enter 提交后 applyOps 的乐观重绘把输入框移出 DOM，触发 blur 再次提交。
+    if (this.state.editing !== id) return;
     var v = String(raw || '').trim();
     var node = findNode(this.map(), id);
     if (!node) return;
@@ -1495,6 +1506,8 @@
     outline.render();
     return {
       render: function () { outline.render(); },
+      editNode: function (id) { outline.editNode(id); },
+      isEditing: function () { return outline.isEditing(); },
       destroy: function () { outline.destroy(); }
     };
   }

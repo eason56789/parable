@@ -203,6 +203,7 @@ var app = {
   rootEl: null,
   ctx: null,
   mounted: false,
+  outlineOnly: false,
 
   maps: [],
   activeId: null,
@@ -363,6 +364,10 @@ function confirmBox(message, opts) {
 
 function buildModules() {
   var host = makeHost();
+  if (app.outlineOnly) {
+    app.outline = buildOutline(host);
+    return;
+  }
   if (MM.Canvas && typeof MM.Canvas.create === 'function' && app.els.canvasHost) {
     try { app.canvas = MM.Canvas.create(app.els.canvasHost, host); }
     catch (e) { app.canvas = null; toast(String(e.message || e)); }
@@ -423,6 +428,22 @@ function buildOutline(host) {
 
 function renderSkeleton() {
   var root = app.rootEl;
+  if (app.outlineOnly) {
+    root.classList.add('mm-shell', 'mm-shell--outline-only');
+    root.classList.remove('mm-rail-open', 'mm-shell--narrow');
+    root.innerHTML =
+      '<div class="mm-outline-page">' +
+      '  <div class="mm-outline-page__bar" data-toolbar></div>' +
+      '  <div class="mm-outline-page__body" data-outline-panel></div>' +
+      '</div>';
+    app.els = {
+      toolbar: root.querySelector('[data-toolbar]'),
+      outlinePanel: root.querySelector('[data-outline-panel]')
+    };
+    app.els.outlineWrap = app.els.outlinePanel;
+    return;
+  }
+  root.classList.remove('mm-shell--outline-only');
   root.classList.add('mm-shell');
   root.classList.toggle('mm-rail-open', app.railOpen);
   if (app.mq && app.mq.matches) root.classList.add('mm-shell--narrow');
@@ -499,7 +520,7 @@ function load() {
   bindEvents();
   renderRailLoading();
   app.els.toolbar.innerHTML = '<div class="mm-toolbar__loading">…</div>';
-  app.els.statusbar.innerHTML = '';
+  if (app.els.statusbar) app.els.statusbar.innerHTML = '';
 
   var sid = sessionId();
   var pMaps = api('/mindmaps?session=' + encodeURIComponent(sid)).catch(function (e) {
@@ -589,6 +610,13 @@ function normalizeState() {
 function renderAll(opts) {
   if (!app.mounted || !app.rootEl) return;
   opts = opts || {};
+  if (app.outlineOnly) {
+    renderOutlineToolbar();
+    if (app.outline && typeof app.outline.render === 'function') {
+      try { app.outline.render(); } catch (e) {}
+    }
+    return;
+  }
   renderRail();
   renderTabs();
   renderToolbar();
@@ -654,7 +682,49 @@ function toolbarBtn(key, iconName, label, action, extra) {
     (extra || '') + '>' + icon(iconName) + '<span class="mm-tbtn__label">' + escHtml(label) + '</span></button>';
 }
 
+// ---- 简化大纲模式：顶部操作条 ------------------------------------------------
+
+function renderOutlineToolbar() {
+  var bar = app.els && app.els.toolbar;
+  if (!bar) return;
+  if (!app.map) { bar.innerHTML = ''; return; }
+  var zh = isZh();
+  var m = app.map;
+  var mapsHtml = (app.maps || []).map(function (sm) {
+    return '<option value="' + escHtml(sm.id) + '"' + (sm.id === app.activeId ? ' selected' : '') + '>' +
+      escHtml(sm.title || (zh ? '未命名导图' : 'Untitled')) + '</option>';
+  }).join('');
+  var primary = primaryNodeId();
+  var isRoot = !!primary && primary === rootId();
+  var undoCount = (m.undoStack || []).length;
+  var redoCount = (m.redoStack || []).length;
+  var saveLabel = app.saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '已保存' : 'Saved');
+  bar.innerHTML =
+    '<div class="mm-obar__group">' +
+      '<select class="mm-select" data-act="map-select" title="' + (zh ? '切换导图' : 'Switch map') + '">' + mapsHtml + '</select>' +
+      '<button type="button" class="mm-tbtn mm-obar__title" data-act="rename-map" title="' + (zh ? '重命名导图' : 'Rename map') + '">' +
+        icon('rename') + '<span>' + escHtml(m.title || (zh ? '未命名导图' : 'Untitled')) + '</span></button>' +
+      '<span class="mm-save-state' + (app.saving ? ' is-saving' : ' is-saved') + '">' + escHtml(saveLabel) + ' · rev ' + escHtml(m.revision || 0) + '</span>' +
+    '</div>' +
+    '<div class="mm-obar__group">' +
+      '<button type="button" class="mm-tbtn" data-act="add-child" title="' + (zh ? '添加子节点' : 'Add child') + '">' +
+        icon('plus') + '<span class="mm-tbtn__label">' + (zh ? '子节点' : 'Child') + '</span></button>' +
+      '<button type="button" class="mm-tbtn" data-act="add-sibling" title="' + (zh ? '添加同级节点' : 'Add sibling') + '"' +
+        (isRoot || !primary ? ' disabled' : '') + '>' +
+        icon('chevronRight') + '<span class="mm-tbtn__label">' + (zh ? '同级节点' : 'Sibling') + '</span></button>' +
+      '<button type="button" class="mm-tbtn" data-act="delete-selection" title="' + (zh ? '删除选中节点' : 'Delete selected') + '"' +
+        (primary && !isRoot ? '' : ' disabled') + '>' +
+        icon('trash') + '<span class="mm-tbtn__label">' + (zh ? '删除' : 'Delete') + '</span></button>' +
+      '<span class="mm-toolbar__sep"></span>' +
+      '<button type="button" class="mm-tbtn" data-act="undo" title="' + (zh ? '撤销' : 'Undo') + '"' + (undoCount ? '' : ' disabled') + '>' + icon('undo') + '</button>' +
+      '<button type="button" class="mm-tbtn" data-act="redo" title="' + (zh ? '重做' : 'Redo') + '"' + (redoCount ? '' : ' disabled') + '>' + icon('redo') + '</button>' +
+      '<button type="button" class="mm-tbtn" data-act="new-map" title="' + (zh ? '新建空白导图' : 'New blank map') + '">' +
+        icon('plus') + '<span class="mm-tbtn__label">' + (zh ? '新建导图' : 'New map') + '</span></button>' +
+    '</div>';
+}
+
 function renderToolbar() {
+  if (app.outlineOnly) { renderOutlineToolbar(); return; }
   if (!app.els.toolbar) return;
   if (!app.map) { app.els.toolbar.innerHTML = ''; return; }
 
@@ -1028,7 +1098,10 @@ function addSibling(nodeId) {
 
 function editNode(id) {
   if (app.canvas && typeof app.canvas.editNode === 'function') {
-    try { app.canvas.editNode(id); } catch (e) {}
+    try { app.canvas.editNode(id); return; } catch (e) {}
+  }
+  if (app.outline && typeof app.outline.editNode === 'function') {
+    try { app.outline.editNode(id); } catch (e) {}
   }
 }
 
@@ -2020,18 +2093,18 @@ function bindEvents() {
   // 先解绑旧监听：renderSkeleton() 会重建 rail/toolbar/tabs 元素，重试加载后
   // 必须把监听重新挂到新元素上，同时不能重复挂 document/window 级监听。
   unbindEvents();
-  // 左栏：事件委托
-  app.els.railList.addEventListener('click', onRailClick);
   app.rootEl.addEventListener('click', onRootClick);
   app.rootEl.addEventListener('input', onRootInput);
   app.els.toolbar.addEventListener('click', onToolbarClick);
   app.els.toolbar.addEventListener('keydown', onToolbarKey);
   app.els.toolbar.addEventListener('change', onToolbarChange);
   app.els.toolbar.addEventListener('input', onToolbarInput);
-  app.els.tabs.addEventListener('click', onTabsClick);
-
   document.addEventListener('keydown', onGlobalKey, true);
   window.addEventListener('resize', onResize);
+  if (app.outlineOnly) return;
+  // 左栏：事件委托
+  app.els.railList.addEventListener('click', onRailClick);
+  app.els.tabs.addEventListener('click', onTabsClick);
   if (app.mq) app.mq.addListener(onNarrow);
 }
 
@@ -2116,6 +2189,7 @@ function onToolbarClick(e) {
     case 'toggle-outline': toggleOutline(); break;
     case 'shortcuts': openShortcutsModal(); break;
     case 'rename-map': openRenameModal(app.activeId); break;
+    case 'new-map': createMap('blank', isZh() ? '新导图' : 'Untitled map'); break;
   }
 }
 
@@ -2132,6 +2206,8 @@ function onToolbarKey(e) {
 }
 
 function onToolbarChange(e) {
+  var mapSel = e.target.closest ? e.target.closest('select[data-act="map-select"]') : null;
+  if (mapSel) { openMap(mapSel.value); return; }
   var sel = e.target.closest ? e.target.closest('select[data-act="layout"]') : null;
   if (sel) {
     applyOps([{ op: 'update_map', layout: sel.value }], { label: 'layout' });
@@ -2200,13 +2276,19 @@ function applySseRefresh(payload) {
   });
 }
 
+function isEditingAny() {
+  if (app.canvas && typeof app.canvas.isEditing === 'function' && app.canvas.isEditing()) return true;
+  if (app.outline && typeof app.outline.isEditing === 'function' && app.outline.isEditing()) return true;
+  return false;
+}
+
 // 内联编辑 / 拖拽进行中时把 SSE 刷新推迟到提交结束，而不是固定 600ms 后打断输入。
 function scheduleSseRefresh(payload) {
   var key = 'mm-sse-refresh';
   if (app.timers[key]) clearTimeout(app.timers[key]);
   var tries = 0;
   function tick() {
-    var editing = app.canvas && typeof app.canvas.isEditing === 'function' && app.canvas.isEditing();
+    var editing = isEditingAny();
     if (editing && tries < 75) {
       tries += 1;
       app.timers[key] = setTimeout(tick, 400);
@@ -2233,7 +2315,7 @@ function onSse(ev) {
     if (payload.revision && app.map && payload.revision <= app.map.revision) return;
 
     // 内联编辑 / 拖拽中：延迟刷新，避免打断。
-    var editing = app.canvas && typeof app.canvas.isEditing === 'function' && app.canvas.isEditing();
+    var editing = isEditingAny();
     if (editing) {
       scheduleSseRefresh(payload);
       return;
@@ -2273,6 +2355,7 @@ function refreshMapListOnly() {
 function mount(rootEl, ctxConfig) {
   app.rootEl = rootEl;
   app.ctx = ctxConfig || {};
+  app.outlineOnly = !!(ctxConfig && ctxConfig.outlineOnly);
   if (typeof window !== 'undefined' && window.matchMedia) {
     app.mq = window.matchMedia('(max-width: 760px)');
   }
@@ -2312,6 +2395,7 @@ function unmount() {
   if (app.rootEl) app.rootEl.innerHTML = '';
   app.canvas = app.inspector = app.outline = app.ai = null;
   app.mounted = false;
+  app.outlineOnly = false;
   app.map = null;
   app.maps = [];
   app.activeId = null;

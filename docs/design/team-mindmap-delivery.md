@@ -6,7 +6,9 @@
 
 ## 1. 功能总览
 
-思维导图是团队页（智能体团队）的默认工作区。团队页顶部有三个 tab：**思维导图（默认）**、任务板、智能体库；思维导图模块挂载在 `mindmap` tab 下，任务板与智能体库保留原有内容。
+> **0.5.57 简化说明**：按用户要求，团队页已精简为 **团队大纲（默认）** 与 **智能体库** 两个 tab；不再在团队页暴露图形画布、任务板和右侧三面板。团队大纲以全宽树形列表呈现导图，支持切换/新建/重命名导图、添加子节点/同级节点、双击或新建后内联重命名、删除、撤销/重做，底层仍用同一套导图数据与 AI 工具。下文第 2–5 节保留完整画布模式（`web/mm/canvas.js` 等仍随 `/mm/*` 提供，`MM.app.mount(..., { outlineOnly: true })` 时只挂载大纲）的实现记录供维护参考。
+
+原「思维导图」完整工作区（现已不挂在团队页）。完整模式下团队页顶部曾有 **思维导图（默认）**、任务板、智能体库三个 tab。
 
 - **多导图管理**：左侧导图 rail 列表，支持新建（选模板）、切换、重命名、复制、删除、从团队任务生成、导出；无导图时挂载后自动创建一张默认导图（有团队任务用 `team` 模板，否则 `blank`）。
 - **画布**：无限世界坐标，点阵/网格/纯色背景，滚轮以光标为中心缩放，空白拖拽/中键/空格+拖拽平移，小地图单击定位，缩放控件（− / 百分比 / + / 适应画布 / 100% / 聚焦选中）。
@@ -210,8 +212,9 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 | `cargo test -p harness mindmap` | **42 passed** | 名称含 `mindmap` 的用例：`mindmap.rs` 40 个 + `tools/mod.rs` 2 个声明/schema 测试 |
 | `node --test web/mm/core.test.mjs` | **35 passed** | 纯函数：ops、布局、防环、导入导出往返、搜索、统计 |
 | `node tests/mindmap-e2e.mjs 8899 testtoken` | **105 passed / 0 failed / 0 skipped** | HTTP API 层：创建/模板、ops、CAS、原子性、undo/redo、复制/改名/删除、from-team、SSE 事件、AI 端点、`/mm/*` 真实静态资源 MIME/内容与未知路径 404 |
-| `node tests/mindmap-ui.mjs 8977 uitoken` | **33 passed / 0 failed** | 真实 Edge headless（CDP）DOM 交互：默认 tab、加节点、双击编辑、属性/大纲/AI 面板、模板、演示模式、切回重挂载、无 JS 运行时错误 |
+| `node tests/mindmap-ui.mjs 8977 uitoken` | **24 passed / 0 failed / 0 console errors** | 真实 Edge headless（CDP）DOM 交互：简化团队页默认「团队大纲」tab、仅两个 tab、无画布、加子节点/同级节点并内联重命名、删除确认、撤销/重做、切到智能体库再切回、服务端落盘与无 JS 运行时错误 |
 | 已安装 `0.5.56`（WebView2 CDP 验收） | **19 passed / 0 failed / 0 console errors** | 真机安装版：仓库根目录工作目录 & 无 `web/` 独立工作目录各跑一遍，均确认团队页默认思维导图挂载、`/mm/core.js` 与 `/mm/style.css` 返回真实模块 |
+| 已安装 `0.5.57`（WebView2 CDP 验收） | **21 passed / 0 failed / 0 console errors** | 简化团队页真机安装版：两个 tab、默认「团队大纲」、全宽大纲行与操作条、无画布、`/mm/core.js` 与 `/mm/style.css` 返回真实模块 |
 
 ### 6.2 先决条件
 
@@ -234,6 +237,8 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 | `mindmap-07-templates.png` | 新建导图模板弹窗：空白/团队/项目/学习/会议/头脑风暴 6 套 |
 | `mindmap-08-template-map.png` | 由模板生成的第二张导图，画布已切换到新图 |
 | `mindmap-09-present.png` | 演示模式全屏画布；导图自身面板/控件隐藏，宿主页面右上角全局状态图标保留 |
+| `team-outline.png` | 0.5.57 简化团队页：两个 tab（团队大纲/智能体库）、全宽树形大纲与操作条（无画布/无任务板） |
+| `team-outline-child.png` | 团队大纲添加子节点后的选中高亮与层级缩进 |
 
 ### 6.4 独立代码审查与修复记录
 
@@ -244,7 +249,15 @@ DOM 骨架：`.mm-shell` → `.mm-rail`（导图列表）+ `.mm-main`（`.mm-too
 - **前端 P1**：操作队列失败后不再“中毒”（内部链始终 settle，后续编辑照常提交）；`undo/redo` 纳入同一串行队列并在 stale 后刷新重试；Canvas 补 `editNode/isEditing/resize` 别名（新增节点自动进入编辑、SSE 编辑保护、容器 resize 生效）；SSE 刷新在编辑中改为循环延后直到提交结束；修复 `cancelEdit` 重入导致 `removeChild` 抛 `NotFoundError`。
 - **前端 P2**：`REPLAYABLE_OPS` 补 `add_node`；导入畸形 JSON 捕获提示；AI 复制到聊天改为纯文本（不 HTML 转义）；`freshEdgeId` 对边表查重；`normalizeMap` 校验 position 有限数并过滤非法链接协议；节点超链接可点击（经宿主 `openLink` → 系统浏览器/邮件）；`unmount` 关闭残留弹窗/菜单并复位队列与选择；`host.confirmBox` 对齐。
 
-本轮复测结果：`cargo test -p harness` **596 passed**、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **105 passed**、`node tests/mindmap-ui.mjs` **33 passed / 0 console errors**。
+本轮复测结果：`cargo test -p harness` **596 passed**、`cargo test -p harness mindmap` **42 passed**、`node --test web/mm/core.test.mjs` **35 passed**、`node tests/mindmap-e2e.mjs` **105 passed**、`node tests/mindmap-ui.mjs` **24 passed / 0 console errors**（0.5.57 简化团队页版本）。
+
+### 6.6 0.5.57 团队页简化：保留团队大纲 + 智能体库
+
+- 团队页顶部只保留两个 tab：**团队大纲（默认）** 与 **智能体库**；图形画布、任务板和右侧属性/AI 面板不再在团队页展示。
+- `MM.app.mount(host, { outlineOnly: true })`：同一套数据加载、CAS 乐观队列、SSE 同步、撤销/重做，只挂载全宽树形大纲。
+- 大纲顶部操作条：导图下拉切换、点击标题重命名导图、新建空白导图、添加子节点/同级节点、删除、撤销/重做、保存状态与 revision。
+- 大纲行：折叠/展开、状态点、关联任务徽标、子节点计数、选中高亮；双击或新建后内联重命名（Enter 提交 / Esc 取消）。
+- 修复 `Outline.commitRename` 在 Enter 提交后乐观重绘触发 blur 二次提交导致的 `NotFoundError`。
 
 ### 6.5 0.5.56 实机回归：旧安装版导图空白修复
 
@@ -331,7 +344,7 @@ npx --yes @tauri-apps/cli@2.12.4 build --config crates/app/tauri.conf.json --bun
 | 属性/大纲面板 | `web/mm/inspector.js` |
 | AI 副驾 | `web/mm/ai.js` |
 | 主控制器/集成 | `web/mm/app.js` |
-| 团队页挂载与 SSE 分发 | `web/index.html`（`TM_TAB='mindmap'`、`MM.app.mount`、`team.mindmap`） |
+| 团队页挂载与 SSE 分发 | `web/index.html`（`TM_TAB='outline'`、`MM.app.mount(..., { outlineOnly: true })`、`team.mindmap`） |
 | 后端 E2E | `tests/mindmap-e2e.mjs` |
 | 浏览器 UI 验证 | `tests/mindmap-ui.mjs` |
 | 截图 | `tests/screenshots/mindmap-01..09-*.png` |

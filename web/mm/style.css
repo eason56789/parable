@@ -1151,6 +1151,98 @@
 .mm-outline__dot{flex: none;width: 7px;height: 7px;border-radius: 50%;background: var(--fg2)}
 
 /* =============================================================================
+ * 7b. 团队页简化模式：独立全宽「团队大纲」
+ * ========================================================================== */
+.mm-shell.mm-shell--outline-only{
+  display: block;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.mm-outline-page{
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 420px;
+  max-height: calc(100vh - 210px);
+  border: .5px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) var(--bg-a, 70%), transparent);
+}
+.mm-outline-page__bar{
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: .5px solid var(--line);
+  background: var(--hov);
+}
+.mm-outline-page__bar .mm-obar__group{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mm-outline-page__bar .mm-obar__group:last-child{margin-left: auto}
+.mm-outline-page__bar .mm-select{
+  height: 30px;
+  max-width: 180px;
+  padding: 0 8px;
+  border: .5px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--fg);
+  font: 13px var(--sans);
+}
+.mm-outline-page__bar .mm-tbtn{
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: .5px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: 13px var(--sans);
+  cursor: pointer;
+}
+.mm-outline-page__bar .mm-tbtn:hover:not(:disabled){background: var(--hov); border-color: var(--line)}
+.mm-outline-page__bar .mm-tbtn:disabled{opacity: .4; cursor: not-allowed}
+.mm-outline-page__bar .mm-tbtn svg{width: 14px; height: 14px}
+.mm-outline-page__bar .mm-obar__title{font-weight: 600; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.mm-outline-page__bar .mm-save-state{font: 12px var(--mono); color: var(--fg2); white-space: nowrap}
+.mm-outline-page__body{
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.mm-outline-page__body > .mm-outline{width: 100%}
+.mm-outline-page .mm-outline-head{
+  padding: 10px 14px 6px;
+  border-bottom: .5px solid var(--line);
+  background: color-mix(in srgb, var(--hov) 60%, transparent);
+  font-size: 12px;
+}
+.mm-outline-page .mm-outline-tree{padding: 8px 10px 16px; gap: 2px}
+.mm-outline-page .mm-outline-row{padding: 9px 10px; border-radius: 8px; font-size: 13.5px}
+.mm-outline-page .mm-outline-row.is-selected{background: var(--hov); box-shadow: inset 2px 0 0 var(--accent)}
+.mm-outline-page .mm-outline-label{font-size: 13.5px}
+.mm-outline-page .mm-outline-toggle{background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 12px; color: var(--fg2)}
+.mm-outline-page .mm-outline-count{opacity: .75}
+@media (max-width: 760px){
+  .mm-outline-page__bar .mm-tbtn__label{display: none}
+  .mm-outline-page__bar .mm-obar__group:last-child{margin-left: 0}
+}
+
+/* =============================================================================
  * 8. AI 副驾面板
  * ========================================================================== */
 .mm-ai{

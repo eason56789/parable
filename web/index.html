@@ -6641,28 +6641,16 @@ const agFace = (k, size) => {
     '</svg>';
 };
 
-/* 团队页当前 tab：思维导图（默认）/ 任务板 / 智能体库。跨团队页重渲染保留。 */
-let TM_TAB = 'mindmap';
+/* 团队页当前 tab：团队大纲（默认）/ 智能体库。跨团队页重渲染保留。 */
+let TM_TAB = 'outline';
 
 async function renderTeamPage() {
   const z = S.lang === 'zh';
-  // 智能体库不依赖会话；成员/任务板才有会话前提。两个请求并行。
   const hasConv = !!(conv && conv.id);
-  const pDefs = api('/agents/defs')
+  // 简化后的团队页只依赖智能体库；大纲数据由 MM.app（outlineOnly）自己加载。
+  await api('/agents/defs')
     .then(r => { AG.defs = r.agents || []; AG.problems = r.problems || []; if (r.roots) AG.roots = r.roots; })
     .catch(() => {});
-  const pTeam = hasConv
-    ? api('/team?session=' + encodeURIComponent(conv.id)).catch(e => ({ error: e.message }))
-    : Promise.resolve(null);
-  const data = await pTeam;
-  await pDefs;
-  if (data && data.error) {
-    return '<div class="pg-head"><h2>' + (z ? '智能体团队' : 'Agent team') + '</h2>' +
-      '<p>' + esc(data.error) + '</p></div>';
-  }
-  const enabled = !!(data && data.enabled);
-  const members = (data && data.members) || [];
-  const tasks = (data && data.tasks) || [];
 
   // —— 智能体库行（当前作用域）
   const mine = AG.defs.filter(d => d.scope === AG.scope);
@@ -6686,90 +6674,6 @@ async function renderTeamPage() {
   }).join('');
   const probList = AG.problems.filter(p => p.scope === AG.scope);
 
-  const modeBtn = enabled
-    ? '<button class="btn" data-act="mode-off">' + (z ? '关闭团队模式' : 'Turn team mode off') + '</button>'
-    : '<button class="btn" data-act="mode-on">' + (z ? '开启团队模式' : 'Turn team mode on') + '</button>';
-
-  const memberRows = members.map(m =>
-    '<div class="taskrow col" data-mid="' + esc(m.id) + '">' +
-      '<div class="tk-top">' +
-        '<b class="tk-name">' + esc(m.name) + '</b>' +
-        '<span class="tk-st ' + (m.status === 'Running' ? 'active' : m.status === 'Done' ? 'active' : 'ended') + '">' +
-          esc(teamMemberStatus(m.status)) + '</span>' +
-        '<span class="tk-ver">' + esc(m.label || '') + '</span>' +
-        '<span class="tk-ver">' + (z ? '第 ' + (m.depth || 1) + ' 层' : 'depth ' + (m.depth || 1)) + '</span>' +
-        '<span class="tk-ver">' + (m.toolCalls || 0) + (z ? ' 次工具调用' : ' tool calls') + '</span>' +
-      '</div>' +
-      (m.result ? '<div class="tk-prompt">' + esc(String(m.result).slice(0, 400)) + '</div>' : '') +
-      (m.error ? '<div class="tk-meta" style="color:var(--danger-text)">' + esc(m.error) + '</div>' : '') +
-      (m.status === 'Running'
-        ? '<div class="tk-acts" style="margin-top:10px"><button class="btn danger" data-act="stop">' + (z ? '中断' : 'Interrupt') + '</button></div>'
-        : '') +
-    '</div>'
-  ).join('');
-
-  const taskRows = tasks.map(t => {
-    const owner = t.ownerName || t.ownerId || (z ? '未认领' : 'Unowned');
-    const blockers = (t.blockedBy || []).length
-      ? (z ? '依赖 ' : 'blocked by ') + t.blockedBy.join(', ') : '';
-    const scopes = (t.writeScopes || []).length
-      ? (z ? '写入范围 ' : 'scopes ') + t.writeScopes.join(', ') : '';
-    const warns = (t.writeScopeWarnings || []).length
-      ? '<div class="tk-meta" style="color:var(--warn)">' + (z ? '注意：' : 'warning: ') + esc(t.writeScopeWarnings.join('; ')) + '</div>' : '';
-    const ready = t.ready ? (z ? ' · 可认领' : ' · ready') : '';
-    let acts = '';
-    if (t.status === 'pending') {
-      acts += '<button class="btn" data-act="claim">' + (z ? '认领' : 'Claim') + '</button>';
-    }
-    if (t.status === 'in_progress') {
-      acts += '<button class="btn" data-act="complete">' + (z ? '完成' : 'Complete') + '</button>';
-      acts += '<button class="btn" data-act="release">' + (z ? '释放' : 'Release') + '</button>';
-    }
-    if (t.status === 'completed') {
-      acts += '<button class="btn" data-act="reopen">' + (z ? '重开' : 'Reopen') + '</button>';
-    }
-    acts += '<button class="btn danger" data-act="delete">' + (z ? '删除' : 'Delete') + '</button>';
-    return '<div class="taskrow col" data-tid="' + esc(t.id) + '" data-rev="' + (t.revision || 0) + '">' +
-      '<div class="tk-top">' +
-        '<b class="tk-name">' + esc(t.id) + ' · ' + esc(t.subject) + '</b>' +
-        '<span class="tk-st ' + teamStatusClass(t.status) + '">' + esc(teamStatusLabel(t.status)) + '</span>' +
-        '<span class="tk-ver">' + (z ? 'v' : 'rev ') + (t.revision || 0) + '</span>' +
-      '</div>' +
-      '<div class="tk-meta">' + (z ? '负责人 ' : 'owner ') + esc(owner) + ready +
-        (blockers ? ' <span class="tk-dot">·</span> ' + esc(blockers) : '') +
-        (scopes ? ' <span class="tk-dot">·</span> ' + esc(scopes) : '') + '</div>' +
-      warns +
-      '<div class="tk-prompt">' + esc(t.description || '') + '</div>' +
-      '<div class="tk-acts" style="margin-top:10px">' + acts + '</div>' +
-    '</div>';
-  }).join('');
-
-  // —— 团队部分：需要会话；智能体库永远可用
-  let teamHtml;
-  if (!hasConv) {
-    teamHtml = '<div class="sksh"><b>' + (z ? '成员' : 'Members') + '</b></div>' +
-      '<div class="skl"><div class="pempty">' +
-        (z ? '先打开一个会话，再回来组建团队——智能体库不需要会话，随时可以创建。'
-           : 'Open a conversation to build a team — the agent library itself needs no session.') +
-      '</div></div>';
-  } else {
-    teamHtml = '<div class="tk-acts" style="margin-bottom:16px">' + modeBtn +
-      '<button class="btn" id="tm-refresh">' + (z ? '刷新' : 'Refresh') + '</button>' +
-      (enabled ? '<span class="tk-ver">' + (z ? '团队已开启' : 'team mode on') + '</span>'
-               : '<span class="tk-ver">' + (z ? '团队未开启——模型看不到任务板' : 'team mode off — the model cannot see the board') + '</span>') +
-    '</div>' +
-    '<div class="sksh"><b>' + (z ? '成员' : 'Members') + '</b><em>' + members.length + '</em></div>' +
-    '<div class="skl">' + (memberRows || '<div class="pempty">' + (z ? '还没有子代理。用 spawn_agent 委派任务，或从上面的智能体库直接启动。' : 'No subagents yet. Delegate with spawn_agent or launch one from the library above.') + '</div>') + '</div>' +
-    '<div class="sksh"><b>' + (z ? '任务板' : 'Task board') + '</b><em>' + tasks.length + '</em></div>' +
-    '<div class="skl">' + (taskRows || '<div class="pempty">' + (z ? '还没有共享任务。' : 'No shared tasks yet.') + '</div>') + '</div>';
-  }
-
-  // —— 三个 tab：思维导图（默认）/ 任务板 / 智能体库。
-  // 思维导图是独立模块（/mm/*.js），这里只放挂载点；任务板与智能体库保留原内容。
-  const tab = (TM_TAB === 'board' || TM_TAB === 'agents') ? TM_TAB : 'mindmap';
-  const tabBtn = (id, label) =>
-    '<button type="button" class="tm-tab' + (tab === id ? ' on' : '') + '" data-tmtab="' + id + '">' + label + '</button>';
-
   const agentsHtml =
     '<div class="sksh"><b>' + (z ? '智能体库' : 'Agent library') + '</b><em>' + mine.length + '</em>' +
       '<span class="fl"></span>' +
@@ -6786,20 +6690,21 @@ async function renderTeamPage() {
     '<div class="skl" id="ag-list">' + (defRows || '<div class="pempty">' +
       (z ? '还没有智能体。新建一个，给它名字、人设和工具。' : 'No agents yet. Create one with a name, persona and tools.') + '</div>') + '</div>';
 
+  // —— 两个 tab：团队大纲（默认）/ 智能体库。
+  const tab = TM_TAB === 'agents' ? 'agents' : 'outline';
+  const tabBtn = (id, label) =>
+    '<button type="button" class="tm-tab' + (tab === id ? ' on' : '') + '" data-tmtab="' + id + '">' + label + '</button>';
+
   return '<div class="pg-head"><h2>' + (z ? '智能体团队' : 'Agent team') + '</h2>' +
     '<p>' + (z
-      ? '思维导图 + 共享任务板 + 智能体库：导图支持 AI 与手动编辑、实时同步、撤销重做与导入导出；一份 Markdown 就是一份智能体人设。'
-      : 'Mind map + shared task board + agent library: edit the map yourself or with AI, with live sync, undo/redo and import/export.') + '</p></div>' +
+      ? '团队大纲 + 智能体库：用树形大纲整理团队思路、任务和分工，用智能体库管理可复用的角色；一份 Markdown 就是一份智能体人设。'
+      : 'Team outline + agent library: organize the team plan as a tree and manage reusable agent personas in Markdown.') + '</p></div>' +
     '<div class="tm-tabs" role="tablist">' +
-      tabBtn('mindmap', (z ? '思维导图' : 'Mind map')) +
-      tabBtn('board', (z ? '任务板' : 'Task board')) +
+      tabBtn('outline', (z ? '团队大纲' : 'Team outline')) +
       tabBtn('agents', (z ? '智能体库' : 'Agent library')) +
     '</div>' +
-    '<div class="tm-pane" id="tm-pane-mindmap" data-tmpane="mindmap"' + (tab === 'mindmap' ? '' : ' hidden') + '>' +
-      '<div id="mm-root"></div>' +
-    '</div>' +
-    '<div class="tm-pane" id="tm-pane-board" data-tmpane="board"' + (tab === 'board' ? '' : ' hidden') + '>' +
-      teamHtml +
+    '<div class="tm-pane" id="tm-pane-outline" data-tmpane="outline"' + (tab === 'outline' ? '' : ' hidden') + '>' +
+      '<div id="tm-outline-root"></div>' +
     '</div>' +
     '<div class="tm-pane" id="tm-pane-agents" data-tmpane="agents"' + (tab === 'agents' ? '' : ' hidden') + '>' +
       agentsHtml +
@@ -6992,13 +6897,12 @@ function bindTeamPage(root) {
   const sid = conv && conv.id ? conv.id : '';
   const refresh = () => go('team', true);
 
-  // —— 思维导图 tab（默认）：挂载 /mm/app.js 的 MM.app；切到别的 tab 时保留实例，
-  // 回到导图 tab 只需让画布重新测量尺寸（隐藏容器宽度为 0）。
-  const mmMount = () => {
-    const host = root.querySelector('#mm-root');
+  // —— 团队大纲 tab（默认）：复用 /mm/app.js，但只挂载树形大纲（outlineOnly）。
+  const outlineMount = () => {
+    const host = root.querySelector('#tm-outline-root');
     if (!host) return;
     if (!window.MM || !MM.app) {
-      host.innerHTML = '<div class="mm-empty">' + (z ? '思维导图模块加载失败，请刷新页面重试。' : 'Mind map modules failed to load — refresh the page.') + '</div>';
+      host.innerHTML = '<div class="mm-empty">' + (z ? '团队大纲模块加载失败，请刷新页面重试。' : 'Team outline modules failed to load — refresh the page.') + '</div>';
       return;
     }
     if (MM.app.isMounted && MM.app.isMounted()) {
@@ -7007,58 +6911,23 @@ function bindTeamPage(root) {
     }
     MM.app.mount(host, {
       api: (path, opts) => api(path, opts),
-      esc, toast, confirmBox, ic,
+      toast, confirmBox, ic,
       lang: S.lang,
       sessionId: sid,
-      onOpenChat: () => {
-        try { if (MM.app && MM.app.unmount) MM.app.unmount(); } catch (e) {}
-        go(null);
-      },
-      openLink: (url) => {
-        try {
-          if (/^https?:\/\//i.test(url)) openExternal(url);
-          else if (/^mailto:/i.test(url)) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click(); }
-        } catch (e) {}
-      }
+      outlineOnly: true
     }).catch(err => {
       host.innerHTML = '<div class="mm-empty">' + esc(String(err && err.message || err)) + '</div>';
     });
   };
   const switchTab = (tab) => {
-    TM_TAB = (tab === 'board' || tab === 'agents') ? tab : 'mindmap';
+    TM_TAB = tab === 'agents' ? 'agents' : 'outline';
     root.querySelectorAll('.tm-tab').forEach(b => b.classList.toggle('on', b.dataset.tmtab === TM_TAB));
     root.querySelectorAll('.tm-pane').forEach(p => { p.hidden = p.dataset.tmpane !== TM_TAB; });
-    if (TM_TAB === 'mindmap') setTimeout(() => {
-      mmMount();
-      try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-    }, 20);
+    if (TM_TAB === 'outline') setTimeout(outlineMount, 0);
   };
   root.querySelectorAll('.tm-tab').forEach(b => { b.onclick = () => switchTab(b.dataset.tmtab); });
-  if (!root.querySelector('.tm-tab.on')) switchTab('mindmap');
-  else if (TM_TAB === 'mindmap') setTimeout(mmMount, 0);
-
-  root.querySelectorAll('[data-act="mode-on"],[data-act="mode-off"]').forEach(b => {
-    b.onclick = async () => {
-      try {
-        await api('/team/mode', { method: 'POST', body: { session_id: sid, enabled: b.dataset.act === 'mode-on' } });
-        refresh();
-      } catch (e) { toast(e.message); }
-    };
-  });
-  const r = root.querySelector('#tm-refresh');
-  if (r) r.onclick = refresh;
-
-  // 中断成员
-  root.querySelectorAll('.taskrow[data-mid]').forEach(row => {
-    const b = row.querySelector('[data-act="stop"]');
-    if (!b) return;
-    b.onclick = async () => {
-      try {
-        await api('/agents/' + encodeURIComponent(row.dataset.mid) + '/interrupt', { method: 'POST' });
-        refresh();
-      } catch (e) { toast(e.message); }
-    };
-  });
+  if (!root.querySelector('.tm-tab.on')) switchTab('outline');
+  else if (TM_TAB === 'outline') setTimeout(outlineMount, 0);
 
   // —— 智能体库（委托分发：启动 > 开关 > 删除 > 编辑/行点击）
   const agsc = root.querySelector('#agsc');
@@ -7096,31 +6965,6 @@ function bindTeamPage(root) {
     if (g('data-aged')) { agEdit(g('data-aged').dataset.aged); return; }
     if (row) agEdit(row.dataset.agerow);
   };
-
-  // 任务状态流转：每个动作都带上当前 revision 做乐观并发控制。
-  root.querySelectorAll('.taskrow[data-tid]').forEach(row => {
-    const tid = row.dataset.tid;
-    const rev = +(row.dataset.rev || 0);
-    row.querySelectorAll('[data-act]').forEach(b => {
-      b.onclick = async () => {
-        const act = b.dataset.act;
-        if (act === 'claim' && !(await confirmBox(z ? '认领这个任务？' : 'Claim this task?'))) return;
-        if (act === 'delete' && !(await confirmBox(z ? '删除这个任务？' : 'Delete this task?'))) return;
-        try {
-          await api('/team/tasks/' + encodeURIComponent(tid), {
-            method: 'PATCH',
-            body: { session_id: sid, expected_revision: rev, action: act }
-          });
-          refresh();
-        } catch (e) {
-          // 版本过期：服务端拒绝。此时提示先刷新，而不是重试覆盖。
-          toast(/stale/i.test(e.message)
-            ? (z ? '任务已被他人修改，请刷新' : 'the task changed — refresh and retry')
-            : e.message);
-        }
-      };
-    });
-  });
 }
 
 /* ---------------------------------------------------------------- streaming render */
@@ -12061,11 +11905,9 @@ function dispatch(ev) {
 
     case 'team.task':
     case 'team.mode':
-      // 任务板变了：任务板 tab 开着就整页刷新；导图 tab 不重建画布，
-      // 只让导图刷新任务徽标/下拉（MM.app.onSse 已先收到事件）。
+      // 任务板变了：团队大纲 tab 开着就只让大纲刷新任务徽标/下拉，不重建整页。
       if (pg === 'team') {
-        if (TM_TAB === 'board') go('team', true);
-        else if (TM_TAB === 'mindmap' && window.MM && MM.app && MM.app.refreshTeam) {
+        if (TM_TAB === 'outline' && window.MM && MM.app && MM.app.refreshTeam) {
           try { MM.app.refreshTeam(); } catch (e) {}
         }
       }
@@ -12077,11 +11919,9 @@ function dispatch(ev) {
 
     case 'subagent.start':
     case 'subagent.end':
-      // 成员上下线：任务板 tab 开着就刷新名册；导图 tab 交给 MM.app.onSse
-      //（AI 编辑结束只刷新导图，不销毁画布）；智能体库不受影响。
+      // 成员上下线：团队大纲只需刷新任务徽标，不整页重绘；智能体库不受影响。
       if (pg === 'team') {
-        if (TM_TAB === 'board') go('team', true);
-        else if (TM_TAB === 'mindmap' && window.MM && MM.app && MM.app.refreshTeam) {
+        if (TM_TAB === 'outline' && window.MM && MM.app && MM.app.refreshTeam) {
           try { MM.app.refreshTeam(); } catch (e) {}
         }
       }
