@@ -414,19 +414,43 @@ fn parse_docx_document_xml(xml: &str) -> (String, usize, usize) {
 fn extract_pptx(path: &Path) -> Result<(String, usize), HarnessError> {
     check_doc_size(path)?;
     let mut archive = open_zip(path)?;
-    let mut slides: Vec<(u32, String)> = archive
+    let all_names: Vec<String> = archive
         .file_names()
-        .filter_map(|n| pptx_slide_num(n).map(|num| (num, n.to_string())))
+        .filter(|n| pptx_slide_num(n).is_some())
+        .map(String::from)
         .collect();
-    if slides.is_empty() {
+    if all_names.is_empty() {
         return Err(HarnessError::Tool(format!(
             "{} 里没有 ppt/slides/slideN.xml——不是有效的 pptx 包",
             path.display()
         )));
     }
-    slides.sort_by_key(|(n, _)| *n);
+    // 按 presentation.xml 的 sldIdLst 页序读取（move_slide / 真实 PPT 的
+    // 非数字顺序都靠它）；元数据缺失时回退按 slideN 文件名排序。
+    let preso_order: Vec<String> = {
+        let mut meta: ZipEntries = Vec::new();
+        for name in ["ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"] {
+            if let Ok(bytes) = zip_read_entry(path, name) {
+                meta.push((name.to_string(), bytes));
+            }
+        }
+        pptx_slides(&meta)
+            .map(|refs| refs.into_iter().map(|r| r.target).collect())
+            .unwrap_or_default()
+    };
+    let mut ordered: Vec<String> = preso_order
+        .into_iter()
+        .filter(|n| all_names.iter().any(|x| x == n))
+        .collect();
+    let mut leftovers: Vec<String> = all_names
+        .into_iter()
+        .filter(|n| !ordered.iter().any(|x| x == n))
+        .collect();
+    leftovers.sort_by_key(|n| pptx_slide_num(n).unwrap_or(u32::MAX));
+    ordered.extend(leftovers);
+
     let mut out = String::new();
-    for (i, (_, name)) in slides.iter().enumerate() {
+    for (i, name) in ordered.iter().enumerate() {
         let mut f = archive
             .by_name(name)
             .map_err(|e| HarnessError::Tool(format!("读 {name} 失败: {e}")))?;
@@ -436,7 +460,7 @@ fn extract_pptx(path: &Path) -> Result<(String, usize), HarnessError> {
         out.push_str(&lines.join("\n"));
         out.push('\n');
     }
-    Ok((out, slides.len()))
+    Ok((out, ordered.len()))
 }
 
 /// `ppt/slides/slideN.xml` → N（_rels 目录因前缀不符自然被排除）。
@@ -658,10 +682,14 @@ fn extract_text_file(path: &Path) -> Result<(String, usize), HarnessError> {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Block {
-    /// (1|2|3, 文本)
+    /// (1..=4, 文本)
     Heading(u8, String),
     Para(String),
     Bullet(String),
+    /// 有序列表项（1. 2. 3. …）
+    Numbered(String),
+    /// 强制分页
+    PageBreak,
     Table(Vec<Vec<String>>),
 }
 
@@ -671,11 +699,11 @@ struct SlideSpec {
     bullets: Vec<String>,
 }
 
-/// blocks 数组解析：[{type:"h1"|"h2"|"h3"|"p"|"bullet", text}, {type:"table", rows:[[…]]}]
+/// blocks 数组解析：支持 h1~h4 / p / bullet / numbered / page_break / table。
 fn parse_blocks(v: &Value) -> Result<Vec<Block>, HarnessError> {
     let arr = v.as_array().ok_or_else(|| {
         HarnessError::Tool(
-            "`blocks` 必须是数组：[{type:\"h1\"|\"h2\"|\"h3\"|\"p\"|\"bullet\", text}, {type:\"table\", rows:[[…]]}, …]".into(),
+            "`blocks` 必须是数组：[{type:\"h1\"|\"h2\"|\"h3\"|\"h4\"|\"p\"|\"bullet\"|\"numbered\", text}, {type:\"page_break\"}, {type:\"table\", rows:[[…]]}, …]".into(),
         )
     })?;
     let mut out = Vec::with_capacity(arr.len());
@@ -685,7 +713,7 @@ fn parse_blocks(v: &Value) -> Result<Vec<Block>, HarnessError> {
             .and_then(|t| t.as_str())
             .ok_or_else(|| HarnessError::Tool(format!("blocks[{i}] 缺少 `type` 字段")))?;
         match ty {
-            "h1" | "h2" | "h3" => {
+            "h1" | "h2" | "h3" | "h4" => {
                 let text = b.get("text").and_then(|t| t.as_str()).ok_or_else(|| {
                     HarnessError::Tool(format!("blocks[{i}]（{ty}）缺少 `text`"))
                 })?;
@@ -706,6 +734,13 @@ fn parse_blocks(v: &Value) -> Result<Vec<Block>, HarnessError> {
                 })?;
                 out.push(Block::Bullet(text.to_string()));
             }
+            "numbered" | "number" | "ol" => {
+                let text = b.get("text").and_then(|t| t.as_str()).ok_or_else(|| {
+                    HarnessError::Tool(format!("blocks[{i}]（numbered）缺少 `text`"))
+                })?;
+                out.push(Block::Numbered(text.to_string()));
+            }
+            "page_break" | "pagebreak" => out.push(Block::PageBreak),
             "table" => {
                 let rows = b.get("rows").ok_or_else(|| {
                     HarnessError::Tool(format!("blocks[{i}]（table）缺少 `rows`"))
@@ -714,7 +749,7 @@ fn parse_blocks(v: &Value) -> Result<Vec<Block>, HarnessError> {
             }
             other => {
                 return Err(HarnessError::Tool(format!(
-                    "blocks[{i}] 的 type `{other}` 不支持；可用：h1 / h2 / h3 / p / bullet / table"
+                    "blocks[{i}] 的 type `{other}` 不支持；可用：h1 / h2 / h3 / h4 / p / bullet / numbered / page_break / table"
                 )))
             }
         }
@@ -896,6 +931,10 @@ fn xlsx_write_cell(
         Value::String(s) if s.is_empty() => Ok(()),
         Value::Bool(b) => ws.write_boolean(r, c16, *b).map(|_| ()),
         Value::Number(n) => ws.write_number(r, c16, n.as_f64().unwrap_or(0.0)).map(|_| ()),
+        // 与 doc_edit 的 set_cells 一致：以 = 开头的字符串写成公式。
+        Value::String(s) if s.starts_with('=') && s.len() > 1 => {
+            ws.write_formula(r, c16, s.as_str()).map(|_| ())
+        }
         Value::String(s) => ws.write_string(r, c16, s.as_str()).map(|_| ()),
         other => ws.write_string(r, c16, other.to_string()).map(|_| ()),
     };
@@ -904,16 +943,22 @@ fn xlsx_write_cell(
 
 // ---- docx（docx-rs）----
 
-const HEADING_STYLES: [(&str, &str, usize); 3] =
-    [("Heading1", "Heading 1", 48), ("Heading2", "Heading 2", 36), ("Heading3", "Heading 3", 30)];
+const HEADING_STYLES: [(&str, &str, usize); 4] = [
+    ("Heading1", "Heading 1", 48),
+    ("Heading2", "Heading 2", 36),
+    ("Heading3", "Heading 3", 30),
+    ("Heading4", "Heading 4", 26),
+];
 
-/// 项目符号列表编号定义。为什么用 900 的高位 id：追加块场景下源文档可能自带
+/// 列表编号定义。为什么用 900 的高位 id：追加块场景下源文档可能自带
 /// 1 号 numbering（read_docx 不回读 numberings.xml），错开避免冲突。
 const BULLET_NUM_ID: usize = 900;
+const NUMBER_NUM_ID: usize = 901;
 
-fn bullet_numberings() -> docx_rs::Numberings {
-    docx_rs::Numberings::new()
-        .add_abstract_numbering(
+/// 向 Numberings 追加项目符号 + 有序列表定义（已存在的同 id 定义跳过）。
+fn add_list_numbering_defs(n: &mut docx_rs::Numberings, bullet: bool, numbered: bool) {
+    if bullet && !n.abstract_nums.iter().any(|a| a.id == BULLET_NUM_ID) {
+        n.abstract_nums.push(
             docx_rs::AbstractNumbering::new(BULLET_NUM_ID).add_level(docx_rs::Level::new(
                 0,
                 docx_rs::Start::new(1),
@@ -921,8 +966,34 @@ fn bullet_numberings() -> docx_rs::Numberings {
                 docx_rs::LevelText::new("•"),
                 docx_rs::LevelJc::new("left"),
             )),
-        )
-        .add_numbering(docx_rs::Numbering::new(BULLET_NUM_ID, BULLET_NUM_ID))
+        );
+        n.numberings
+            .push(docx_rs::Numbering::new(BULLET_NUM_ID, BULLET_NUM_ID));
+    }
+    if numbered && !n.abstract_nums.iter().any(|a| a.id == NUMBER_NUM_ID) {
+        n.abstract_nums.push(
+            docx_rs::AbstractNumbering::new(NUMBER_NUM_ID).add_level(docx_rs::Level::new(
+                0,
+                docx_rs::Start::new(1),
+                docx_rs::NumberFormat::new("decimal"),
+                docx_rs::LevelText::new("%1."),
+                docx_rs::LevelJc::new("left"),
+            )),
+        );
+        n.numberings
+            .push(docx_rs::Numbering::new(NUMBER_NUM_ID, NUMBER_NUM_ID));
+    }
+}
+
+/// 创建/编辑文档时按需补列表编号定义，保留源文档已有的编号定义。
+fn docx_ensure_list_numberings(docx: &mut docx_rs::Docx, blocks: &[Block]) {
+    let bullet = blocks.iter().any(|b| matches!(b, Block::Bullet(_)));
+    let numbered = blocks.iter().any(|b| matches!(b, Block::Numbered(_)));
+    if !bullet && !numbered {
+        return;
+    }
+    add_list_numbering_defs(&mut docx.numberings, bullet, numbered);
+    docx.document_rels.has_numberings = true;
 }
 
 fn make_heading_style(id: &str, name: &str, size: usize) -> docx_rs::Style {
@@ -932,32 +1003,40 @@ fn make_heading_style(id: &str, name: &str, size: usize) -> docx_rs::Style {
         .size(size)
 }
 
-/// Docx::new() 的默认样式表是空的——h1/h2/h3 的样式定义必须显式加，
+/// Docx::new() 的默认样式表是空的——h1~h4 的样式定义必须显式加，
 /// 否则 Word/WPS 把引用 Heading1 的段落回退成普通文本。
-fn docx_base(has_bullet: bool) -> docx_rs::Docx {
+fn docx_base() -> docx_rs::Docx {
     let mut d = docx_rs::Docx::new();
     for (id, name, size) in HEADING_STYLES {
         if d.styles.find_style_by_id(id).is_none() {
             d = d.add_style(make_heading_style(id, name, size));
         }
     }
-    if has_bullet {
-        d = d.numberings(bullet_numberings());
-    }
     d
 }
 
 fn docx_paragraph_for(b: &Block) -> docx_rs::Paragraph {
     match b {
-        Block::Heading(n, t) => docx_rs::Paragraph::new()
-            .style(&format!("Heading{n}"))
-            .add_run(docx_rs::Run::new().add_text(t.as_str())),
+        Block::Heading(n, t) => {
+            let style_id = format!("Heading{}", (*n).clamp(1, 4));
+            let mut p = docx_rs::Paragraph::new()
+                .add_run(docx_rs::Run::new().add_text(t.as_str()));
+            // 真实 Word 文档里若没有对应 Heading 样式定义，直接无样式文本会变成
+            // 普通正文；至少保证 styleId 仍被写入，Word 会按内置样式渲染。
+            p = p.style(&style_id);
+            p
+        }
         Block::Para(t) => {
             docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text(t.as_str()))
         }
         Block::Bullet(t) => docx_rs::Paragraph::new()
             .numbering(docx_rs::NumberingId::new(BULLET_NUM_ID), docx_rs::IndentLevel::new(0))
             .add_run(docx_rs::Run::new().add_text(t.as_str())),
+        Block::Numbered(t) => docx_rs::Paragraph::new()
+            .numbering(docx_rs::NumberingId::new(NUMBER_NUM_ID), docx_rs::IndentLevel::new(0))
+            .add_run(docx_rs::Run::new().add_text(t.as_str())),
+        Block::PageBreak => docx_rs::Paragraph::new()
+            .add_run(docx_rs::Run::new().add_break(docx_rs::BreakType::Page)),
         Block::Table(_) => docx_rs::Paragraph::new(),
     }
 }
@@ -977,10 +1056,21 @@ fn docx_table_for(rows: &[Vec<String>]) -> docx_rs::Table {
     docx_rs::Table::new(built)
 }
 
+fn docx_block_to_child(b: &Block) -> docx_rs::DocumentChild {
+    match b {
+        Block::Table(rows) => {
+            docx_rs::DocumentChild::Table(Box::new(docx_table_for(rows)))
+        }
+        _ => {
+            docx_rs::DocumentChild::Paragraph(Box::new(docx_paragraph_for(b)))
+        }
+    }
+}
+
 fn create_docx_file(path: &Path, blocks: &[Block]) -> Result<String, HarnessError> {
     ensure_parent(path)?;
-    let has_bullet = blocks.iter().any(|b| matches!(b, Block::Bullet(_)));
-    let mut docx = docx_base(has_bullet);
+    let mut docx = docx_base();
+    docx_ensure_list_numberings(&mut docx, blocks);
     for b in blocks {
         match b {
             Block::Table(rows) => docx = docx.add_table(docx_table_for(rows)),
@@ -1250,7 +1340,8 @@ fn create_pdf_file(path: &Path, blocks: &[Block]) -> Result<String, HarnessError
                 let size: u8 = match n {
                     1 => 20,
                     2 => 16,
-                    _ => 14,
+                    3 => 14,
+                    _ => 13,
                 };
                 doc.push(
                     genpdf::elements::Paragraph::new(t.clone())
@@ -1275,6 +1366,23 @@ fn create_pdf_file(path: &Path, blocks: &[Block]) -> Result<String, HarnessError
                 doc.push(list);
                 doc.push(genpdf::elements::Break::new(0.4));
                 continue;
+            }
+            Block::Numbered(_) => {
+                let mut list = genpdf::elements::OrderedList::new();
+                while i < blocks.len() {
+                    if let Block::Numbered(t) = &blocks[i] {
+                        list.push(genpdf::elements::Paragraph::new(t.clone()));
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                doc.push(list);
+                doc.push(genpdf::elements::Break::new(0.4));
+                continue;
+            }
+            Block::PageBreak => {
+                doc.push(genpdf::elements::PageBreak::new());
             }
             // genpdf 的 TableLayout 需要逐格布局元素，此处文本化渲染保读性
             Block::Table(rows) => {
@@ -1337,6 +1445,11 @@ fn umya_write_cell(ws: &mut umya_spreadsheet::Worksheet, col: u32, row: u32, v: 
         Value::Number(n) => {
             cell.set_value_number(n.as_f64().unwrap_or(0.0));
         }
+        // 以 `=` 开头的字符串视为公式（Excel 内层 XML 的 <f> 不带等号）。
+        // 需要“看起来像公式的普通文本”时可在前面加单引号 `'=...`。
+        Value::String(s) if s.starts_with('=') && s.len() > 1 => {
+            cell.set_formula(s[1..].to_string());
+        }
         Value::String(s) => {
             cell.set_value_string(s.as_str());
         }
@@ -1346,12 +1459,17 @@ fn umya_write_cell(ws: &mut umya_spreadsheet::Worksheet, col: u32, row: u32, v: 
     }
 }
 
-fn umya_write_rows(ws: &mut umya_spreadsheet::Worksheet, rows: &[Vec<Value>]) -> Result<(), HarnessError> {
+/// umya 从指定 1 基行号开始写二维数据（append_rows / insert_rows 共用）。
+fn umya_write_rows_at(
+    ws: &mut umya_spreadsheet::Worksheet,
+    start_row: u32,
+    rows: &[Vec<Value>],
+) -> Result<(), HarnessError> {
     for (r, row) in rows.iter().enumerate() {
-        let row_no = (r + 1) as u32;
+        let row_no = start_row + r as u32;
         for (c, cell) in row.iter().enumerate() {
             let col_no = (c + 1) as u32;
-            if row_no > XLSX_MAX_ROWS || col_no > XLSX_MAX_COLS {
+            if row_no == 0 || row_no > XLSX_MAX_ROWS || col_no > XLSX_MAX_COLS {
                 return Err(HarnessError::Tool(format!(
                     "单元格 ({row_no},{col_no}) 超出 Excel 网格上限"
                 )));
@@ -1360,6 +1478,123 @@ fn umya_write_rows(ws: &mut umya_spreadsheet::Worksheet, rows: &[Vec<Value>]) ->
         }
     }
     Ok(())
+}
+
+/// 列号（1 基）→ 列字母（1→A，27→AA）。
+fn col_letters(mut col: u32) -> String {
+    let mut out = Vec::new();
+    while col > 0 {
+        let rem = (col - 1) % 26;
+        out.push((b'A' + rem as u8) as char);
+        col = (col - 1) / 26;
+    }
+    out.iter().rev().collect()
+}
+
+/// 解析列选择器：`"A"` / `"A:C"` / `["A","C"]`，返回 1 基列号列表。
+fn parse_col_selector(v: &Value) -> Result<Vec<u32>, HarnessError> {
+    fn one(s: &str) -> Result<u32, HarnessError> {
+        let t = s.trim().to_uppercase();
+        if t.is_empty() {
+            return Err(HarnessError::Tool("列名不能为空".into()));
+        }
+        let (col, _) = parse_cell_coord(&format!("{t}1"))?;
+        Ok(col)
+    }
+    let raw: Vec<u32> = match v {
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some((a, b)) = s.split_once(':') {
+                let (ca, cb) = (one(a)?, one(b)?);
+                if ca > cb {
+                    return Err(HarnessError::Tool(format!(
+                        "列区间 `{s}` 非法：起始列不能大于结束列"
+                    )));
+                }
+                (ca..=cb).collect()
+            } else {
+                vec![one(s)?]
+            }
+        }
+        Value::Array(arr) => {
+            let mut out = Vec::new();
+            for (i, x) in arr.iter().enumerate() {
+                let s = x.as_str().ok_or_else(|| {
+                    HarnessError::Tool(format!("columns[{i}] 必须是列名字符串（如 A）"))
+                })?;
+                out.push(one(s)?);
+            }
+            out
+        }
+        _ => {
+            return Err(HarnessError::Tool(
+                "columns 需要列名字符串（如 A 或 A:C）或列名数组（如 [\"A\",\"C\"]）".into(),
+            ))
+        }
+    };
+    if raw.is_empty() {
+        return Err(HarnessError::Tool("columns 不能为空".into()));
+    }
+    Ok(raw)
+}
+
+/// 解析 A1 区间（如 `A1:C3`），返回 (start_col, start_row, end_col, end_row)。
+fn parse_cell_range(s: &str) -> Result<(u32, u32, u32, u32), HarnessError> {
+    let (a, b) = s.trim().split_once(':').ok_or_else(|| {
+        HarnessError::Tool(format!("区间 `{s}` 非法——请用 A1:C3 形式"))
+    })?;
+    let (c1, r1) = parse_cell_coord(a)?;
+    let (c2, r2) = parse_cell_coord(b)?;
+    if c1 > c2 || r1 > r2 {
+        return Err(HarnessError::Tool(format!(
+            "区间 `{s}` 非法：左上角不能大于右下角"
+        )));
+    }
+    Ok((c1, r1, c2, r2))
+}
+
+/// 解析行区间选择器：`row` / `from`+`to` / `rows:[...]`，返回去重排序后的 1 基行号。
+fn parse_row_selector(op: &Value) -> Result<Vec<u32>, HarnessError> {
+    let mut rows: Vec<u32> = Vec::new();
+    if let Some(arr) = op.get("rows").and_then(|r| r.as_array()) {
+        for (i, v) in arr.iter().enumerate() {
+            let n = v
+                .as_u64()
+                .filter(|n| *n >= 1 && *n <= XLSX_MAX_ROWS as u64)
+                .ok_or_else(|| {
+                    HarnessError::Tool(format!("rows[{i}] 必须是 1..={XLSX_MAX_ROWS} 的行号"))
+                })? as u32;
+            rows.push(n);
+        }
+    } else if let Some(from) = op.get("from").and_then(|r| r.as_u64()) {
+        let to = op
+            .get("to")
+            .and_then(|r| r.as_u64())
+            .ok_or_else(|| HarnessError::Tool("使用 from 时必须同时给 to（结束行号）".into()))?;
+        if from < 1 || to < from || to > XLSX_MAX_ROWS as u64 {
+            return Err(HarnessError::Tool(format!(
+                "行号区间 {from}..{to} 非法（须在 1..={XLSX_MAX_ROWS} 内且 from <= to）"
+            )));
+        }
+        rows.extend(from as u32..=to as u32);
+    } else if let Some(row) = op.get("row").and_then(|r| r.as_u64()) {
+        if row < 1 || row > XLSX_MAX_ROWS as u64 {
+            return Err(HarnessError::Tool(format!("row 必须在 1..={XLSX_MAX_ROWS} 内")));
+        }
+        rows.push(row as u32);
+    }
+    if rows.is_empty() {
+        return Err(HarnessError::Tool(
+            "需要行号：row（单行）、rows（数组）或 from+to（区间）".into(),
+        ));
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    Ok(rows)
+}
+
+fn umya_write_rows(ws: &mut umya_spreadsheet::Worksheet, rows: &[Vec<Value>]) -> Result<(), HarnessError> {
+    umya_write_rows_at(ws, 1, rows)
 }
 
 /// xlsx 单个 op 的执行（拿 &mut book，让循环层统一做失败中断与序号标注）。
@@ -1445,8 +1680,254 @@ fn xlsx_apply_op(book: &mut umya_spreadsheet::Spreadsheet, op: &Value) -> Result
             ws.set_name(to);
             Ok(format!("rename_sheet `{from}` → `{to}`"))
         }
+        "delete_sheet" => {
+            let name = op
+                .get("name")
+                .and_then(|n| n.as_str())
+                .ok_or_else(|| HarnessError::Tool("delete_sheet 需要 `name`".into()))?;
+            if book.get_sheet_by_name(name).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{name}` 不存在。现有表：{names}"
+                )));
+            }
+            if book.get_sheet_collection().len() <= 1 {
+                return Err(HarnessError::Tool(
+                    "不能删除最后一个工作表——Excel 工作簿至少要保留一张表".into(),
+                ));
+            }
+            book.remove_sheet_by_name(name)
+                .map_err(|e| HarnessError::Tool(format!("delete_sheet `{name}` 失败: {e}")))?;
+            Ok(format!("delete_sheet `{name}`"))
+        }
+        "append_rows" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("append_rows 需要 `sheet`".into()))?;
+            let rows_v = op
+                .get("rows")
+                .and_then(|r| r.as_array())
+                .ok_or_else(|| HarnessError::Tool("append_rows 需要 `rows` 数组".into()))?;
+            let rows: Vec<Vec<Value>> = rows_v
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    r.as_array()
+                        .cloned()
+                        .ok_or_else(|| HarnessError::Tool(format!("rows[{i}] 必须是数组（一行）")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            let start = ws.get_highest_row().saturating_add(1);
+            umya_write_rows_at(ws, start, &rows)?;
+            Ok(format!("append_rows {} 行（自第 {start} 行）", rows.len()))
+        }
+        "insert_rows" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("insert_rows 需要 `sheet`".into()))?;
+            let row = op
+                .get("row")
+                .and_then(|r| r.as_u64())
+                .filter(|r| *r >= 1 && *r <= XLSX_MAX_ROWS as u64)
+                .ok_or_else(|| HarnessError::Tool("insert_rows 需要 `row`（1 基插入位置）".into()))?
+                as u32;
+            let rows: Vec<Vec<Value>> = match op.get("rows") {
+                Some(v) => v
+                    .as_array()
+                    .ok_or_else(|| HarnessError::Tool("insert_rows 的 `rows` 必须是二维数组".into()))?
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        r.as_array().cloned().ok_or_else(|| {
+                            HarnessError::Tool(format!("rows[{i}] 必须是数组（一行）"))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                None => Vec::new(),
+            };
+            let count = op
+                .get("count")
+                .and_then(|c| c.as_u64())
+                .map(|c| c as u32)
+                .unwrap_or_else(|| rows.len().max(1) as u32);
+            if count < 1 || count as usize > XLSX_MAX_ROWS as usize {
+                return Err(HarnessError::Tool("insert_rows 的 `count` 必须为正整数".into()));
+            }
+            if rows.len() > count as usize {
+                return Err(HarnessError::Tool(format!(
+                    "insert_rows 需要 {} 行数据，但 count 只有 {count}",
+                    rows.len()
+                )));
+            }
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            ws.insert_new_row(&row, &count);
+            if !rows.is_empty() {
+                umya_write_rows_at(ws, row, &rows)?;
+            }
+            Ok(format!("insert_rows 第 {row} 行起 +{count} 行"))
+        }
+        "delete_rows" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("delete_rows 需要 `sheet`".into()))?;
+            let row = op
+                .get("row")
+                .and_then(|r| r.as_u64())
+                .filter(|r| *r >= 1 && *r <= XLSX_MAX_ROWS as u64)
+                .ok_or_else(|| HarnessError::Tool("delete_rows 需要 `row`（1 基起始行）".into()))?
+                as u32;
+            let count = op
+                .get("count")
+                .and_then(|c| c.as_u64())
+                .map(|c| c as u32)
+                .unwrap_or(1);
+            if count < 1 || row as u64 + count as u64 - 1 > XLSX_MAX_ROWS as u64 {
+                return Err(HarnessError::Tool("delete_rows 的 `count` 非法".into()));
+            }
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            let max_row = ws.get_highest_row().max(1);
+            let end = row + count - 1;
+            if end > max_row {
+                return Err(HarnessError::Tool(format!(
+                    "delete_rows 区间 {row}-{end} 超出当前数据范围（最高第 {max_row} 行）"
+                )));
+            }
+            ws.remove_row(&row, &count);
+            Ok(format!("delete_rows {count} 行（自第 {row} 行）"))
+        }
+        "merge_cells" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("merge_cells 需要 `sheet`".into()))?;
+            let raw = op
+                .get("range")
+                .and_then(|r| r.as_str())
+                .ok_or_else(|| HarnessError::Tool("merge_cells 需要 `range`（如 A1:C1）".into()))?;
+            let (c1, r1, c2, r2) = parse_cell_range(raw)?;
+            let range = format!("{}{}:{}{}", col_letters(c1), r1, col_letters(c2), r2);
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            if ws
+                .get_merge_cells()
+                .iter()
+                .any(|m| m.get_range().eq_ignore_ascii_case(&range))
+            {
+                return Err(HarnessError::Tool(format!("合并区域 `{range}` 已存在")));
+            }
+            ws.add_merge_cells(&range);
+            Ok(format!("merge_cells {range}"))
+        }
+        "unmerge_cells" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("unmerge_cells 需要 `sheet`".into()))?;
+            let raw = op
+                .get("range")
+                .and_then(|r| r.as_str())
+                .ok_or_else(|| HarnessError::Tool("unmerge_cells 需要 `range`（如 A1:C1）".into()))?;
+            let (c1, r1, c2, r2) = parse_cell_range(raw)?;
+            let range = format!("{}{}:{}{}", col_letters(c1), r1, col_letters(c2), r2);
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            let before = ws.get_merge_cells().len();
+            ws.get_merge_cells_mut()
+                .retain(|m| !m.get_range().eq_ignore_ascii_case(&range));
+            if ws.get_merge_cells().len() == before {
+                return Err(HarnessError::Tool(format!("未找到合并区域 `{range}`")));
+            }
+            Ok(format!("unmerge_cells {range}"))
+        }
+        "set_column_width" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("set_column_width 需要 `sheet`".into()))?;
+            let cols = parse_col_selector(
+                op.get("columns")
+                    .ok_or_else(|| HarnessError::Tool("set_column_width 需要 `columns`（如 A 或 A:C）".into()))?,
+            )?;
+            let width = op
+                .get("width")
+                .and_then(|w| w.as_f64())
+                .filter(|w| *w > 0.0 && *w <= 255.0)
+                .ok_or_else(|| {
+                    HarnessError::Tool("set_column_width 需要 `width`（0~255 之间的数字）".into())
+                })?;
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            for c in &cols {
+                ws.get_column_dimension_by_number_mut(c).set_width(width);
+            }
+            Ok(format!("set_column_width {} 列 → {width}", cols.len()))
+        }
+        "set_row_height" => {
+            let sheet = op
+                .get("sheet")
+                .and_then(|s| s.as_str())
+                .ok_or_else(|| HarnessError::Tool("set_row_height 需要 `sheet`".into()))?;
+            let rows = parse_row_selector(op)?;
+            let height = op
+                .get("height")
+                .and_then(|h| h.as_f64())
+                .filter(|h| *h > 0.0 && *h <= 409.0)
+                .ok_or_else(|| {
+                    HarnessError::Tool("set_row_height 需要 `height`（0~409 之间的数字）".into())
+                })?;
+            if book.get_sheet_by_name(sheet).is_none() {
+                let names = sheet_names_of(&book);
+                return Err(HarnessError::Tool(format!(
+                    "工作表 `{sheet}` 不存在。现有表：{names}"
+                )));
+            }
+            let ws = book.get_sheet_by_name_mut(sheet).unwrap();
+            for r in &rows {
+                ws.get_row_dimension_mut(r)
+                    .set_height(height)
+                    .set_custom_height(true);
+            }
+            Ok(format!("set_row_height {} 行 → {height}", rows.len()))
+        }
         other => Err(HarnessError::Tool(format!(
-            "xlsx 不支持 op `{other}`；可用：set_cells / add_sheet / rename_sheet"
+            "xlsx 不支持 op `{other}`；可用：set_cells / add_sheet / rename_sheet / delete_sheet / append_rows / insert_rows / delete_rows / merge_cells / unmerge_cells / set_column_width / set_row_height"
         ))),
     }
 }
@@ -1583,6 +2064,133 @@ fn docx_replace_in_table(t: &mut docx_rs::Table, find: &str, replace: &str) -> u
     n
 }
 
+/// 覆盖段落文本：保留段落样式与第一个含文本 run 的字符格式，其余文本 run 清空。
+fn docx_set_paragraph_text(p: &mut docx_rs::Paragraph, text: &str) {
+    let mut placed = false;
+    for child in &mut p.children {
+        if let docx_rs::ParagraphChild::Run(r) = child {
+            for rc in &mut r.children {
+                if let docx_rs::RunChild::Text(t) = rc {
+                    if !placed {
+                        t.text = text.to_string();
+                        placed = true;
+                    } else {
+                        t.text.clear();
+                    }
+                }
+            }
+        }
+    }
+    if !placed {
+        p.children.insert(
+            0,
+            docx_rs::ParagraphChild::Run(Box::new(docx_rs::Run::new().add_text(text))),
+        );
+    }
+}
+
+/// set_paragraph_text / delete_paragraphs 共用的段落选择器。
+fn docx_paragraph_selector(op: &Value) -> Result<(String, bool, bool), HarnessError> {
+    let needle = op
+        .get("match")
+        .or_else(|| op.get("find"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| HarnessError::Tool("需要非空 `match`（要匹配的段落文本）".into()))?
+        .to_string();
+    let exact = op.get("exact").and_then(|v| v.as_bool()).unwrap_or(false);
+    let all = op.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+    Ok((needle, exact, all))
+}
+
+fn docx_paragraph_matches(p: &docx_rs::Paragraph, needle: &str, exact: bool) -> bool {
+    let text = docx_paragraph_text(p);
+    if exact {
+        text == needle
+    } else {
+        text.contains(needle)
+    }
+}
+
+fn docx_matching_paragraph_indices(docx: &docx_rs::Docx, needle: &str, exact: bool) -> Vec<usize> {
+    docx.document
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| match c {
+            docx_rs::DocumentChild::Paragraph(p) if docx_paragraph_matches(p, needle, exact) => {
+                Some(i)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn docx_text_head(docx: &docx_rs::Docx) -> String {
+    let all: String = docx
+        .document
+        .children
+        .iter()
+        .filter_map(|c| match c {
+            docx_rs::DocumentChild::Paragraph(p) => Some(docx_paragraph_text(p)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    all.chars().take(80).collect()
+}
+
+fn docx_table_by_index_mut(
+    docx: &mut docx_rs::Docx,
+    one_based: usize,
+) -> Result<&mut docx_rs::Table, HarnessError> {
+    if one_based == 0 {
+        return Err(HarnessError::Tool("`table` 从 1 开始计数".into()));
+    }
+    let total = docx
+        .document
+        .children
+        .iter()
+        .filter(|c| matches!(c, docx_rs::DocumentChild::Table(_)))
+        .count();
+    docx.document
+        .children
+        .iter_mut()
+        .filter_map(|c| match c {
+            docx_rs::DocumentChild::Table(t) => Some(t.as_mut()),
+            _ => None,
+        })
+        .nth(one_based - 1)
+        .ok_or_else(|| {
+            HarnessError::Tool(format!(
+                "第 {one_based} 个表格不存在（文档共 {total} 个表格）"
+            ))
+        })
+}
+
+fn docx_cell_set_text(cell: &mut docx_rs::TableCell, text: &str) {
+    let mut placed = false;
+    for content in &mut cell.children {
+        if let docx_rs::TableCellContent::Paragraph(p) = content {
+            if !placed {
+                docx_set_paragraph_text(p, text);
+                placed = true;
+            } else {
+                // 单元格里多余的段落清空，避免旧文本残留
+                docx_set_paragraph_text(p, "");
+            }
+        }
+    }
+    if !placed {
+        cell.children.insert(
+            0,
+            docx_rs::TableCellContent::Paragraph(Box::new(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text(text)),
+            )),
+        );
+    }
+}
+
 /// docx 单个 op 的执行。
 fn docx_apply_op(docx: &mut docx_rs::Docx, op: &Value) -> Result<String, HarnessError> {
     let kind = op
@@ -1595,18 +2203,195 @@ fn docx_apply_op(docx: &mut docx_rs::Docx, op: &Value) -> Result<String, Harness
                 .get("blocks")
                 .ok_or_else(|| HarnessError::Tool("append_blocks 需要 `blocks` 数组".into()))?;
             let blocks = parse_blocks(blocks_v)?;
-            let has_bullet = blocks.iter().any(|b| matches!(b, Block::Bullet(_)));
-            if has_bullet {
-                *docx = std::mem::take(docx).numberings(bullet_numberings());
-                docx.document_rels.has_numberings = true;
+            if blocks.is_empty() {
+                return Err(HarnessError::Tool("append_blocks 的 `blocks` 不能为空".into()));
             }
+            docx_ensure_list_numberings(docx, &blocks);
             for b in &blocks {
-                match b {
-                    Block::Table(rows) => *docx = std::mem::take(docx).add_table(docx_table_for(rows)),
-                    _ => *docx = std::mem::take(docx).add_paragraph(docx_paragraph_for(b)),
-                }
+                docx.document.children.push(docx_block_to_child(b));
             }
             Ok(format!("append_blocks {} 块", blocks.len()))
+        }
+        "insert_blocks" => {
+            let blocks_v = op
+                .get("blocks")
+                .ok_or_else(|| HarnessError::Tool("insert_blocks 需要 `blocks` 数组".into()))?;
+            let blocks = parse_blocks(blocks_v)?;
+            if blocks.is_empty() {
+                return Err(HarnessError::Tool("insert_blocks 的 `blocks` 不能为空".into()));
+            }
+            let at_opt = op.get("at").and_then(|v| v.as_u64()).map(|v| v as usize);
+            let before = op.get("before").and_then(|v| v.as_str());
+            let after = op.get("after").and_then(|v| v.as_str());
+            let exact = op.get("exact").and_then(|v| v.as_bool()).unwrap_or(false);
+            let specified = at_opt.is_some() as usize
+                + before.is_some() as usize
+                + after.is_some() as usize;
+            if specified != 1 {
+                return Err(HarnessError::Tool(
+                    "insert_blocks 需要且只能给一种定位：`at`（0 基正文块下标）、`before`（匹配段落之前）或 `after`（匹配段落之后）".into(),
+                ));
+            }
+            let idx = if let Some(at) = at_opt {
+                if at > docx.document.children.len() {
+                    return Err(HarnessError::Tool(format!(
+                        "insert_blocks 的 at={at} 超出范围（正文共 {} 块，可用 0..={}）",
+                        docx.document.children.len(),
+                        docx.document.children.len()
+                    )));
+                }
+                at
+            } else {
+                let (needle, is_after) = if let Some(s) = before {
+                    (s, false)
+                } else {
+                    (after.unwrap_or(""), true)
+                };
+                if needle.is_empty() {
+                    return Err(HarnessError::Tool(
+                        "insert_blocks 的 `before` / `after` 不能为空".into(),
+                    ));
+                }
+                let hits = docx_matching_paragraph_indices(docx, needle, exact);
+                let pos = hits.first().copied().ok_or_else(|| {
+                    HarnessError::Tool(format!(
+                        "insert_blocks 未找到匹配段落 `{needle}`。文档现有文本开头：{}",
+                        docx_text_head(docx)
+                    ))
+                })?;
+                if is_after { pos + 1 } else { pos }
+            };
+            docx_ensure_list_numberings(docx, &blocks);
+            let children: Vec<docx_rs::DocumentChild> = blocks.iter().map(docx_block_to_child).collect();
+            let n = children.len();
+            docx.document.children.splice(idx..idx, children);
+            Ok(format!("insert_blocks {n} 块 @ 位置 {idx}"))
+        }
+        "set_paragraph_text" => {
+            let (needle, exact, all) = docx_paragraph_selector(op)?;
+            let text = op
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| HarnessError::Tool("set_paragraph_text 需要 `text`".into()))?;
+            let hits = docx_matching_paragraph_indices(docx, &needle, exact);
+            if hits.is_empty() {
+                return Err(HarnessError::Tool(format!(
+                    "未找到匹配段落 `{needle}`（精确匹配={exact}）。文档现有文本开头：{}",
+                    docx_text_head(docx)
+                )));
+            }
+            if hits.len() > 1 && !all {
+                return Err(HarnessError::Tool(format!(
+                    "匹配 `{needle}` 命中 {} 个段落；请把 match 写得更精确，或加 all:true 一并修改",
+                    hits.len()
+                )));
+            }
+            let targets: Vec<usize> = if all { hits } else { vec![hits[0]] };
+            for i in &targets {
+                if let docx_rs::DocumentChild::Paragraph(p) = &mut docx.document.children[*i] {
+                    docx_set_paragraph_text(p, text);
+                }
+            }
+            Ok(format!("set_paragraph_text ×{}", targets.len()))
+        }
+        "delete_paragraphs" => {
+            let (needle, exact, all) = docx_paragraph_selector(op)?;
+            let hits = docx_matching_paragraph_indices(docx, &needle, exact);
+            if hits.is_empty() {
+                return Err(HarnessError::Tool(format!(
+                    "未找到匹配段落 `{needle}`（精确匹配={exact}）。文档现有文本开头：{}",
+                    docx_text_head(docx)
+                )));
+            }
+            if hits.len() > 1 && !all {
+                return Err(HarnessError::Tool(format!(
+                    "匹配 `{needle}` 命中 {} 个段落；请把 match 写得更精确，或加 all:true 一并删除",
+                    hits.len()
+                )));
+            }
+            let mut targets: Vec<usize> = if all { hits } else { vec![hits[0]] };
+            targets.sort_unstable_by(|a, b| b.cmp(a));
+            for i in &targets {
+                docx.document.children.remove(*i);
+            }
+            Ok(format!("delete_paragraphs ×{}", targets.len()))
+        }
+        "set_table_cell" => {
+            let table_no = op.get("table").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+            let row_no = op
+                .get("row")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v >= 1)
+                .ok_or_else(|| HarnessError::Tool("set_table_cell 需要 `row`（1 基行号）".into()))?
+                as usize;
+            let col_no = op
+                .get("col")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v >= 1)
+                .ok_or_else(|| HarnessError::Tool("set_table_cell 需要 `col`（1 基列号）".into()))?
+                as usize;
+            let text = match op.get("text") {
+                Some(Value::Null) | None => String::new(),
+                Some(v) => value_to_cell_text(v),
+            };
+            let table = docx_table_by_index_mut(docx, table_no)?;
+            let row_len = table.rows.len();
+            if row_no > row_len {
+                return Err(HarnessError::Tool(format!(
+                    "第 {table_no} 个表格没有第 {row_no} 行（共 {row_len} 行）"
+                )));
+            }
+            let row = &mut table.rows[row_no - 1];
+            let docx_rs::TableChild::TableRow(tr) = row;
+            let cell_len = tr.cells.len();
+            if col_no > cell_len {
+                return Err(HarnessError::Tool(format!(
+                    "第 {table_no} 个表格第 {row_no} 行没有第 {col_no} 列（共 {cell_len} 列）"
+                )));
+            }
+            let cell = &mut tr.cells[col_no - 1];
+            let docx_rs::TableRowChild::TableCell(tc) = cell;
+            docx_cell_set_text(tc, &text);
+            Ok(format!("set_table_cell T{table_no}[{row_no},{col_no}]"))
+        }
+        "add_table_row" => {
+            let table_no = op.get("table").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+            let cells_v = op
+                .get("cells")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| HarnessError::Tool("add_table_row 需要 `cells` 数组".into()))?;
+            let cells: Vec<String> = cells_v.iter().map(value_to_cell_text).collect();
+            if cells.is_empty() {
+                return Err(HarnessError::Tool("add_table_row 的 `cells` 不能为空".into()));
+            }
+            let at = op.get("at").and_then(|v| v.as_u64()).map(|v| v as usize);
+            let table = docx_table_by_index_mut(docx, table_no)?;
+            let row_len = table.rows.len();
+            let insert_at = match at {
+                Some(n) if n >= 1 && n <= row_len + 1 => n - 1,
+                Some(n) => {
+                    return Err(HarnessError::Tool(format!(
+                        "add_table_row 的 at={n} 超出范围（共 {row_len} 行，可用 1..={}）",
+                        row_len + 1
+                    )))
+                }
+                None => row_len,
+            };
+            let row = docx_rs::TableRow::new(
+                cells
+                    .iter()
+                    .map(|c| {
+                        docx_rs::TableCell::new().add_paragraph(
+                            docx_rs::Paragraph::new()
+                                .add_run(docx_rs::Run::new().add_text(c.as_str())),
+                        )
+                    })
+                    .collect(),
+            );
+            table
+                .rows
+                .insert(insert_at, docx_rs::TableChild::TableRow(row));
+            Ok(format!("add_table_row T{table_no} @ 第 {} 行", insert_at + 1))
         }
         "replace_text" => {
             let find = op
@@ -1631,19 +2416,7 @@ fn docx_apply_op(docx: &mut docx_rs::Docx, op: &Value) -> Result<String, Harness
             }
             if total == 0 {
                 // 无法精确命中时列出实际文本前 80 字符，帮模型对齐
-                let all: String = docx
-                    .document
-                    .children
-                    .iter()
-                    .filter_map(|c| match c {
-                        docx_rs::DocumentChild::Paragraph(p) => {
-                            Some(docx_paragraph_text(p))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let head: String = all.chars().take(80).collect();
+                let head = docx_text_head(docx);
                 return Err(HarnessError::Tool(format!(
                     "未找到待替换文本 `{find}`（精确匹配、不跨段落边界）。文档现有文本开头：{head}"
                 )));
@@ -1651,7 +2424,7 @@ fn docx_apply_op(docx: &mut docx_rs::Docx, op: &Value) -> Result<String, Harness
             Ok(format!("replace_text ×{total}"))
         }
         other => Err(HarnessError::Tool(format!(
-            "docx 不支持 op `{other}`；可用：append_blocks / replace_text"
+            "docx 不支持 op `{other}`；可用：append_blocks / insert_blocks / set_paragraph_text / delete_paragraphs / set_table_cell / add_table_row / replace_text"
         ))),
     }
 }
@@ -1711,6 +2484,382 @@ fn scan_max_num(xml: &str, needle: &str) -> u32 {
         rest = &after[end..];
     }
     max
+}
+
+/// `<tag ...>` 的结束 `>` 位置（跳过引号内的 `>`）。
+fn xml_tag_end(s: &str, start: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < b.len() {
+        match quote {
+            Some(q) => {
+                if b[i] == q {
+                    quote = None;
+                }
+            }
+            None => match b[i] {
+                b'"' | b'\'' => quote = Some(b[i]),
+                b'>' => return Some(i),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 从 XML 开始标签里取属性值（`name="v"` 或 `name='v'`）。
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let mut rest = tag;
+    while let Some(pos) = rest.find(name) {
+        let before_ok = pos == 0
+            || matches!(rest.as_bytes()[pos - 1], b' ' | b'\t' | b'\n' | b'\r');
+        let after = &rest[pos + name.len()..];
+        if before_ok {
+            if let Some(v) = after.trim_start().strip_prefix('=') {
+                let v = v.trim_start();
+                let q = v.chars().next()?;
+                if q == '"' || q == '\'' {
+                    let inner = &v[1..];
+                    if let Some(end) = inner.find(q) {
+                        return Some(inner[..end].to_string());
+                    }
+                }
+            }
+        }
+        rest = &rest[pos + name.len()..];
+    }
+    None
+}
+
+/// zip 内部相对路径归一化：`ppt/slides/../slides/slide1.xml` → `ppt/slides/slide1.xml`。
+fn norm_zip_path(base_dir: &str, target: &str) -> String {
+    let joined = if let Some(abs) = target.strip_prefix('/') {
+        abs.to_string()
+    } else if base_dir.is_empty() {
+        target.to_string()
+    } else {
+        format!("{base_dir}/{target}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in joined.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+#[derive(Debug, Clone)]
+struct PptxSlideRef {
+    /// presentation.xml 中的 `<p:sldId>` 元素原文
+    sld_el: String,
+    rid: String,
+    /// 归一化后的 zip 条目路径，如 ppt/slides/slide1.xml
+    target: String,
+}
+
+/// 按 presentation.xml 的 sldIdLst 顺序解析所有幻灯片（顺序即用户看到的页序）。
+fn pptx_slides(entries: &ZipEntries) -> Result<Vec<PptxSlideRef>, HarnessError> {
+    let px = entries
+        .iter()
+        .find(|(n, _)| n == "ppt/presentation.xml")
+        .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+        .ok_or_else(|| HarnessError::Tool("包内缺少 ppt/presentation.xml".into()))?;
+    let rels = entries
+        .iter()
+        .find(|(n, _)| n == "ppt/_rels/presentation.xml.rels")
+        .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    let mut rid_targets = std::collections::HashMap::new();
+    let mut search = 0usize;
+    while let Some(rel) = rels[search..].find("<Relationship") {
+        let start = search + rel;
+        let end = match xml_tag_end(&rels, start) {
+            Some(e) => e + 1,
+            None => break,
+        };
+        let tag = &rels[start..end];
+        if let (Some(id), Some(target)) = (xml_attr(tag, "Id"), xml_attr(tag, "Target")) {
+            rid_targets.insert(id, norm_zip_path("ppt", &target));
+        }
+        search = end;
+    }
+    let mut out = Vec::new();
+    let lst_start = match px.find("<p:sldIdLst") {
+        Some(i) => i,
+        None => return Ok(out),
+    };
+    let lst_open_end = match xml_tag_end(&px, lst_start) {
+        Some(e) => e + 1,
+        None => return Err(HarnessError::Tool("presentation.xml 的 sldIdLst 结构异常".into())),
+    };
+    if px[lst_start..lst_open_end].trim_end().ends_with("/>") {
+        return Ok(out);
+    }
+    let lst_close = px[lst_open_end..]
+        .find("</p:sldIdLst>")
+        .map(|i| lst_open_end + i)
+        .ok_or_else(|| HarnessError::Tool("presentation.xml 缺少 </p:sldIdLst>".into()))?;
+    let inner = &px[lst_open_end..lst_close];
+    let mut s = 0usize;
+    while let Some(rel) = inner[s..].find("<p:sldId") {
+        let start = s + rel;
+        let end = match xml_tag_end(inner, start) {
+            Some(e) => e + 1,
+            None => break,
+        };
+        let tag = &inner[start..end];
+        if let Some(rid) = xml_attr(tag, "r:id") {
+            if let Some(target) = rid_targets.get(&rid) {
+                out.push(PptxSlideRef {
+                    sld_el: tag.to_string(),
+                    rid,
+                    target: target.clone(),
+                });
+            }
+        }
+        s = end;
+    }
+    Ok(out)
+}
+
+/// 从 XML 里删除指定属性匹配的元素（自闭合或成对均可，用于 Relationship / sldId）。
+fn xml_remove_elements_with_attr(xml: &str, tag_name: &str, attr: &str, value: &str) -> (String, usize) {
+    let needle = format!("<{tag_name}");
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    let mut removed = 0usize;
+    while let Some(rel) = xml[cursor..].find(&needle) {
+        let start = cursor + rel;
+        let end = match xml_tag_end(xml, start) {
+            Some(e) => e + 1,
+            None => break,
+        };
+        let tag = &xml[start..end];
+        let matches = xml_attr(tag, attr).as_deref() == Some(value);
+        if !matches {
+            out.push_str(&xml[cursor..end]);
+            cursor = end;
+            continue;
+        }
+        out.push_str(&xml[cursor..start]);
+        let self_closing = tag.trim_end().ends_with("/>");
+        let close_tag = format!("</{tag_name}>");
+        cursor = if self_closing {
+            end
+        } else {
+            match xml[end..].find(&close_tag) {
+                Some(pos) => end + pos + close_tag.len(),
+                None => end,
+            }
+        };
+        removed += 1;
+    }
+    out.push_str(&xml[cursor..]);
+    (out, removed)
+}
+
+fn pptx_entry_index(entries: &ZipEntries, name: &str) -> Option<usize> {
+    entries.iter().position(|(n, _)| n == name)
+}
+
+/// pptx 文本替换：逐 `a:p` 段落处理，先尝试单 run 替换保留行内样式；
+/// 若待替换文字跨 run 边界，则整段合并进第一个 `a:t`（保留段落级格式）。
+fn pptx_replace_in_paragraph(block: &str, find: &str, replace: &str) -> (String, usize) {
+    let mut chunks: Vec<(usize, usize, String)> = Vec::new(); // (text_start, text_end, decoded)
+    let mut search = 0usize;
+    while let Some(rel) = block[search..].find("<a:t") {
+        let start = search + rel;
+        let after = &block[start + 4..];
+        let next = after.chars().next();
+        if !matches!(next, Some('>') | Some('/') | Some(' ') | Some('\t') | Some('\n') | Some('\r')) {
+            search = start + 4;
+            continue;
+        }
+        let open_end = match xml_tag_end(block, start) {
+            Some(e) => e + 1,
+            None => break,
+        };
+        if block[start..open_end].trim_end().ends_with("/>") {
+            search = open_end;
+            continue;
+        }
+        let close_rel = match block[open_end..].find("</a:t>") {
+            Some(p) => p,
+            None => break,
+        };
+        let close_start = open_end + close_rel;
+        let raw = &block[open_end..close_start];
+        let decoded = quick_xml::escape::unescape(raw)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| raw.to_string());
+        chunks.push((open_end, close_start, decoded));
+        search = close_start + "</a:t>".len();
+    }
+    if chunks.is_empty() {
+        return (block.to_string(), 0);
+    }
+    let joined: String = chunks.iter().map(|(_, _, t)| t.as_str()).collect();
+    if !joined.contains(find) {
+        return (block.to_string(), 0);
+    }
+    let total = joined.matches(find).count();
+    let per_sum: usize = chunks
+        .iter()
+        .map(|(_, _, t)| t.matches(find).count())
+        .sum();
+    let merged: Vec<String> = if per_sum == total {
+        chunks
+            .iter()
+            .map(|(_, _, t)| t.replace(find, replace))
+            .collect()
+    } else {
+        chunks
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                if i == 0 {
+                    joined.replace(find, replace)
+                } else {
+                    String::new()
+                }
+            })
+            .collect()
+    };
+    let mut out = String::with_capacity(block.len() + 16);
+    let mut cur = 0usize;
+    for (i, (start, end, _)) in chunks.iter().enumerate() {
+        out.push_str(&block[cur..*start]);
+        out.push_str(&xml_escape(&merged[i]));
+        cur = *end;
+    }
+    out.push_str(&block[cur..]);
+    (out, total)
+}
+
+fn pptx_replace_text_in_xml(xml: &str, find: &str, replace: &str) -> (String, usize) {
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    let mut total = 0usize;
+    while let Some(rel) = xml[cursor..].find("<a:p") {
+        let start = cursor + rel;
+        let after = &xml[start + 4..];
+        let next = after.chars().next();
+        if !matches!(next, Some('>') | Some(' ') | Some('\t') | Some('\n') | Some('\r') | Some('/')) {
+            out.push_str(&xml[cursor..start + 4]);
+            cursor = start + 4;
+            continue;
+        }
+        let open_end = match xml_tag_end(xml, start) {
+            Some(e) => e + 1,
+            None => break,
+        };
+        let self_closing = xml[start..open_end].trim_end().ends_with("/>");
+        let end = if self_closing {
+            open_end
+        } else {
+            match xml[open_end..].find("</a:p>") {
+                Some(pos) => open_end + pos + "</a:p>".len(),
+                None => break,
+            }
+        };
+        let block = &xml[start..end];
+        let (new_block, n) = pptx_replace_in_paragraph(block, find, replace);
+        total += n;
+        out.push_str(&xml[cursor..start]);
+        out.push_str(&new_block);
+        cursor = end;
+    }
+    out.push_str(&xml[cursor..]);
+    (out, total)
+}
+
+fn pptx_delete_slide(entries: &mut ZipEntries, slide_no: usize) -> Result<(), HarnessError> {
+    let slides = pptx_slides(entries)?;
+    if slides.len() <= 1 {
+        return Err(HarnessError::Tool(
+            "不能删除最后一个幻灯片——演示文稿至少要保留 1 页".into(),
+        ));
+    }
+    if slide_no == 0 || slide_no > slides.len() {
+        return Err(HarnessError::Tool(format!(
+            "页码 {slide_no} 无效：演示文稿共 {} 页（1..={}）",
+            slides.len(),
+            slides.len()
+        )));
+    }
+    let s = &slides[slide_no - 1];
+    let sld_id = xml_attr(&s.sld_el, "id").unwrap_or_default();
+    let px_idx = pptx_entry_index(entries, "ppt/presentation.xml")
+        .ok_or_else(|| HarnessError::Tool("包内缺少 ppt/presentation.xml".into()))?;
+    let px = String::from_utf8_lossy(&entries[px_idx].1).into_owned();
+    let (new_px, n_px) = xml_remove_elements_with_attr(&px, "p:sldId", "r:id", &s.rid);
+    if n_px == 0 && !sld_id.is_empty() {
+        // 兜底：极少数生成器用 id 属性区分
+        let (p2, _) = xml_remove_elements_with_attr(&px, "p:sldId", "id", &sld_id);
+        entries[px_idx].1 = p2.into_bytes();
+    } else {
+        entries[px_idx].1 = new_px.into_bytes();
+    }
+    let rels_idx = pptx_entry_index(entries, "ppt/_rels/presentation.xml.rels")
+        .ok_or_else(|| HarnessError::Tool("包内缺少 ppt/_rels/presentation.xml.rels".into()))?;
+    let rels = String::from_utf8_lossy(&entries[rels_idx].1).into_owned();
+    let (new_rels, _) = xml_remove_elements_with_attr(&rels, "Relationship", "Id", &s.rid);
+    entries[rels_idx].1 = new_rels.into_bytes();
+    let ct_idx = pptx_entry_index(entries, "[Content_Types].xml")
+        .ok_or_else(|| HarnessError::Tool("包内缺少 [Content_Types].xml".into()))?;
+    let ct = String::from_utf8_lossy(&entries[ct_idx].1).into_owned();
+    let part_name = format!("/{}", s.target);
+    let (new_ct, _) = xml_remove_elements_with_attr(&ct, "Override", "PartName", &part_name);
+    entries[ct_idx].1 = new_ct.into_bytes();
+    entries.retain(|(n, _)| n != &s.target);
+    let file = s.target.rsplit('/').next().unwrap_or(&s.target);
+    let rels_path = format!("ppt/slides/_rels/{file}.rels");
+    entries.retain(|(n, _)| n != &rels_path);
+    Ok(())
+}
+
+fn pptx_move_slide(entries: &mut ZipEntries, from: usize, to: usize) -> Result<(), HarnessError> {
+    let slides = pptx_slides(entries)?;
+    let total = slides.len();
+    if from == 0 || from > total || to == 0 || to > total {
+        return Err(HarnessError::Tool(format!(
+            "move_slide 页码无效（from={from}, to={to}）：共 {total} 页（1..={total}）"
+        )));
+    }
+    if from == to {
+        return Ok(());
+    }
+    let px_idx = pptx_entry_index(entries, "ppt/presentation.xml")
+        .ok_or_else(|| HarnessError::Tool("包内缺少 ppt/presentation.xml".into()))?;
+    let px = String::from_utf8_lossy(&entries[px_idx].1).into_owned();
+    let lst_start = px
+        .find("<p:sldIdLst")
+        .ok_or_else(|| HarnessError::Tool("presentation.xml 缺少 p:sldIdLst".into()))?;
+    let lst_open_end = xml_tag_end(&px, lst_start).ok_or_else(|| {
+        HarnessError::Tool("presentation.xml 的 sldIdLst 结构异常".into())
+    })? + 1;
+    let lst_close = px[lst_open_end..]
+        .find("</p:sldIdLst>")
+        .map(|i| lst_open_end + i)
+        .ok_or_else(|| HarnessError::Tool("presentation.xml 缺少 </p:sldIdLst>".into()))?;
+    let mut els: Vec<String> = slides.iter().map(|s| s.sld_el.clone()).collect();
+    let item = els.remove(from - 1);
+    els.insert(to - 1, item);
+    let new_px = format!(
+        "{}{}{}",
+        &px[..lst_open_end],
+        els.join(""),
+        &px[lst_close..]
+    );
+    entries[px_idx].1 = new_px.into_bytes();
+    Ok(())
 }
 
 /// add_slide：用 create 的 slide 模板生成新页追加。直接补丁三处索引文件
@@ -1803,8 +2952,93 @@ fn pptx_apply_op(entries: &mut ZipEntries, op: &Value) -> Result<String, Harness
             let n = pptx_add_slide(entries, &spec)?;
             Ok(format!("add_slide → 第 {n} 页"))
         }
+        "replace_text" => {
+            let find = op
+                .get("find")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| HarnessError::Tool("replace_text 需要非空 `find`".into()))?;
+            let replace = op.get("replace").and_then(|v| v.as_str()).unwrap_or("");
+            let slides = pptx_slides(entries)?;
+            if slides.is_empty() {
+                return Err(HarnessError::Tool("演示文稿没有可编辑的幻灯片".into()));
+            }
+            let only = op.get("slide").and_then(|v| v.as_u64()).map(|v| v as usize);
+            if let Some(n) = only {
+                if n == 0 || n > slides.len() {
+                    return Err(HarnessError::Tool(format!(
+                        "replace_text 的 slide={n} 无效：共 {} 页（1..={}）",
+                        slides.len(),
+                        slides.len()
+                    )));
+                }
+            }
+            let mut total = 0usize;
+            let mut pages: Vec<usize> = Vec::new();
+            for (i, s) in slides.iter().enumerate() {
+                if let Some(n) = only {
+                    if i + 1 != n {
+                        continue;
+                    }
+                }
+                let idx = match pptx_entry_index(entries, &s.target) {
+                    Some(idx) => idx,
+                    None => continue,
+                };
+                let xml = String::from_utf8_lossy(&entries[idx].1).into_owned();
+                let (new_xml, n) = pptx_replace_text_in_xml(&xml, find, replace);
+                if n > 0 {
+                    entries[idx].1 = new_xml.into_bytes();
+                    total += n;
+                    pages.push(i + 1);
+                }
+            }
+            if total == 0 {
+                let scope = only
+                    .map(|n| format!("第 {n} 页"))
+                    .unwrap_or_else(|| "全部幻灯片".into());
+                return Err(HarnessError::Tool(format!(
+                    "未在{scope}找到待替换文本 `{find}`（精确匹配；可先用 doc_read 确认原文）"
+                )));
+            }
+            Ok(format!(
+                "replace_text ×{total}（第 {} 页）",
+                pages
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ))
+        }
+        "delete_slide" => {
+            let slide = op
+                .get("slide")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v >= 1)
+                .ok_or_else(|| HarnessError::Tool("delete_slide 需要 `slide`（1 基页码）".into()))?
+                as usize;
+            pptx_delete_slide(entries, slide)?;
+            let left = pptx_slides(entries).map(|v| v.len()).unwrap_or(0);
+            Ok(format!("delete_slide 第 {slide} 页（剩余 {left} 页）"))
+        }
+        "move_slide" => {
+            let from = op
+                .get("from")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v >= 1)
+                .ok_or_else(|| HarnessError::Tool("move_slide 需要 `from`（1 基原页码）".into()))?
+                as usize;
+            let to = op
+                .get("to")
+                .and_then(|v| v.as_u64())
+                .filter(|v| *v >= 1)
+                .ok_or_else(|| HarnessError::Tool("move_slide 需要 `to`（1 基目标页码）".into()))?
+                as usize;
+            pptx_move_slide(entries, from, to)?;
+            Ok(format!("move_slide 第 {from} 页 → 第 {to} 页"))
+        }
         other => Err(HarnessError::Tool(format!(
-            "pptx 不支持 op `{other}`；可用：add_slide"
+            "pptx 不支持 op `{other}`；可用：add_slide / replace_text / delete_slide / move_slide"
         ))),
     }
 }
@@ -1874,13 +3108,138 @@ fn merge_pdf_documents(docs: Vec<lopdf::Document>) -> Result<lopdf::Document, Ha
     Ok(result)
 }
 
-/// pdf 单个 op 的执行。extract_pages 边改边落盘（另存副本文件），merge 直接
-/// 覆盖主文件——所以任一 op 失败后已落盘的部分确实不回滚，报错注明序号。
+fn pdf_load(path: &Path) -> Result<PdfDocument, HarnessError> {
+    PdfDocument::load(path).map_err(|e| {
+        HarnessError::Tool(format!(
+            "pdf 读取失败: {e}（加密 PDF 需先解密；损坏文件可尝试让用户重新导出）"
+        ))
+    })
+}
+
+fn pdf_ensure_loaded<'a>(
+    path: &Path,
+    current: &'a mut Option<PdfDocument>,
+) -> Result<&'a mut PdfDocument, HarnessError> {
+    if current.is_none() {
+        *current = Some(pdf_load(path)?);
+    }
+    Ok(current.as_mut().unwrap())
+}
+
+/// 解析页码选择器：`pages:[1,3]` 或 `from`+`to`（`from` 缺省 1），返回去重升序的 1 基页码。
+fn pdf_parse_pages(op: &Value, total: u32, kind: &str) -> Result<Vec<u32>, HarnessError> {
+    let mut nums: Vec<u32> = Vec::new();
+    if let Some(arr) = op.get("pages").and_then(|v| v.as_array()) {
+        for (i, v) in arr.iter().enumerate() {
+            let n = v
+                .as_u64()
+                .filter(|n| *n >= 1 && *n <= total as u64)
+                .ok_or_else(|| {
+                    HarnessError::Tool(format!(
+                        "{kind} 的 pages[{i}]={} 无效：文档共 {total} 页（1..={total}）",
+                        v
+                    ))
+                })? as u32;
+            nums.push(n);
+        }
+    } else if op.get("from").is_some() || op.get("to").is_some() {
+        let from = op.get("from").and_then(|v| v.as_u64()).unwrap_or(1);
+        let to = op
+            .get("to")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| HarnessError::Tool(format!("{kind} 使用 from 时必须给 `to`")))?;
+        if from < 1 || from > to || to > total as u64 {
+            return Err(HarnessError::Tool(format!(
+                "{kind} 页码区间 {from}-{to} 无效：文档共 {total} 页（1..={total}）"
+            )));
+        }
+        nums.extend(from as u32..=to as u32);
+    } else {
+        return Err(HarnessError::Tool(format!(
+            "{kind} 需要 `pages` 数组或 `from`/`to` 页码区间"
+        )));
+    }
+    if nums.is_empty() {
+        return Err(HarnessError::Tool(format!("{kind} 的页码列表不能为空")));
+    }
+    nums.sort_unstable();
+    nums.dedup();
+    Ok(nums)
+}
+
+/// 重排 PDF 页面：把根 Pages 节点拍平成有序 Kids，并同步每页 Parent。
+fn pdf_reorder_pages(doc: &mut PdfDocument, order: &[u32]) -> Result<(), HarnessError> {
+    let page_ids: Vec<ObjectId> = doc.get_pages().values().copied().collect();
+    if order.len() != page_ids.len() {
+        return Err(HarnessError::Tool(format!(
+            "reorder_pages 需要包含全部 {} 页的排列（当前给了 {} 个）",
+            page_ids.len(),
+            order.len()
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (i, n) in order.iter().enumerate() {
+        if *n < 1 || *n as usize > page_ids.len() {
+            return Err(HarnessError::Tool(format!(
+                "reorder_pages 的第 {} 项 {n} 无效：页码须在 1..={}",
+                i + 1,
+                page_ids.len()
+            )));
+        }
+        if !seen.insert(*n) {
+            return Err(HarnessError::Tool(format!(
+                "reorder_pages 页码 {n} 重复出现——必须是 1..={} 的一个完整排列",
+                page_ids.len()
+            )));
+        }
+    }
+    let root_id = doc
+        .trailer
+        .get(b"Root")
+        .ok()
+        .and_then(|o| o.as_reference().ok())
+        .ok_or_else(|| HarnessError::Tool("pdf trailer 缺少 Root 引用".into()))?;
+    let pages_id = doc
+        .get_object(root_id)
+        .ok()
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|d| d.get(b"Pages").ok())
+        .and_then(|o| o.as_reference().ok())
+        .ok_or_else(|| HarnessError::Tool("pdf Catalog 缺少 Pages 引用".into()))?;
+    let ordered_ids: Vec<ObjectId> = order.iter().map(|n| page_ids[*n as usize - 1]).collect();
+    for id in &ordered_ids {
+        if let Ok(obj) = doc.get_object_mut(*id) {
+            if let Ok(dict) = obj.as_dict_mut() {
+                dict.set("Parent", Object::Reference(pages_id));
+            }
+        }
+    }
+    let pages_dict = doc
+        .get_object_mut(pages_id)
+        .map_err(|e| HarnessError::Tool(format!("pdf 读取 Pages 节点失败: {e}")))?
+        .as_dict_mut()
+        .map_err(|e| HarnessError::Tool(format!("pdf Pages 节点不是字典: {e}")))?;
+    pages_dict.set(
+        "Kids",
+        Object::Array(
+            ordered_ids
+                .iter()
+                .map(|id| Object::Reference(*id))
+                .collect(),
+        ),
+    );
+    pages_dict.set("Count", Object::Integer(ordered_ids.len() as i64));
+    Ok(())
+}
+
+/// pdf 单个 op 的执行。主文件修改都留在内存里，最后统一原子落盘；
+/// extract_pages 是另存副本，不影响主文件。
 fn pdf_apply_op(
     path: &Path,
     op: &Value,
     resolve: &dyn Fn(&str) -> Result<PathBuf, HarnessError>,
     current: &mut Option<PdfDocument>,
+    dirty: &mut bool,
 ) -> Result<String, HarnessError> {
     let kind = op
         .get("op")
@@ -1895,9 +3254,11 @@ fn pdf_apply_op(
                 .ok_or_else(|| {
                     HarnessError::Tool("merge 需要 `paths` 数组（至少一个待合并 PDF）".into())
                 })?;
-            let mut docs = vec![PdfDocument::load(path).map_err(|e| {
-                HarnessError::Tool(format!("pdf 读取失败: {e}"))
-            })?];
+            let base = match current.take() {
+                Some(d) => d,
+                None => pdf_load(path)?,
+            };
+            let mut docs = vec![base];
             for (i, p) in paths.iter().enumerate() {
                 let raw = p
                     .as_str()
@@ -1908,13 +3269,9 @@ fn pdf_apply_op(
                 })?;
                 docs.push(d);
             }
-            let mut merged = merge_pdf_documents(docs)?;
-            let tmp = tmp_path(path);
-            merged.save(&tmp).map_err(|e| {
-                HarnessError::Tool(format!("合并结果保存失败: {e}"))
-            })?;
-            atomic_rename(&tmp, path)?;
-            *current = None; // 落盘后内存副本作废
+            let merged = merge_pdf_documents(docs)?;
+            *current = Some(merged);
+            *dirty = true;
             Ok(format!("merge +{} 页", paths.len()))
         }
         "extract_pages" => {
@@ -1924,15 +3281,7 @@ fn pdf_apply_op(
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32)
                 .ok_or_else(|| HarnessError::Tool("extract_pages 需要 `to`（结束页码）".into()))?;
-            if current.is_none() {
-                let d = PdfDocument::load(path).map_err(|e| {
-                    HarnessError::Tool(format!(
-                        "pdf 读取失败: {e}（加密 PDF 需先解密；损坏文件可尝试让用户重新导出）"
-                    ))
-                })?;
-                *current = Some(d);
-            }
-            let doc = current.as_mut().unwrap();
+            let doc = pdf_ensure_loaded(path, current)?;
             let total = doc.get_pages().len() as u32;
             if from < 1 || from > to || to > total {
                 return Err(HarnessError::Tool(format!(
@@ -1941,7 +3290,8 @@ fn pdf_apply_op(
             }
             let remove: Vec<u32> =
                 (1..=total).filter(|p| *p < from || *p > to).collect();
-            doc.delete_pages(&remove);
+            let mut copy = doc.clone();
+            copy.delete_pages(&remove);
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -1954,7 +3304,7 @@ fn pdf_apply_op(
                 n += 1;
             }
             let tmp = tmp_path(&out);
-            doc.save(&tmp).map_err(|e| {
+            copy.save(&tmp).map_err(|e| {
                 HarnessError::Tool(format!("保存 {} 失败: {e}", out.display()))
             })?;
             atomic_rename(&tmp, &out)?;
@@ -1963,8 +3313,77 @@ fn pdf_apply_op(
                 out.file_name().unwrap_or_default().to_string_lossy()
             ))
         }
+        "delete_pages" => {
+            let doc = pdf_ensure_loaded(path, current)?;
+            let total = doc.get_pages().len() as u32;
+            let nums = pdf_parse_pages(op, total, "delete_pages")?;
+            if nums.len() >= total as usize {
+                return Err(HarnessError::Tool(format!(
+                    "delete_pages 不能删除全部 {total} 页；如要只取部分请用 extract_pages 另存副本"
+                )));
+            }
+            doc.delete_pages(&nums);
+            *dirty = true;
+            Ok(format!("delete_pages {} 页", nums.len()))
+        }
+        "rotate_pages" => {
+            let doc = pdf_ensure_loaded(path, current)?;
+            let total = doc.get_pages().len() as u32;
+            let nums = pdf_parse_pages(op, total, "rotate_pages")?;
+            let degrees = op
+                .get("degrees")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| HarnessError::Tool("rotate_pages 需要 `degrees`（90 的整数倍）".into()))?;
+            if degrees % 90 != 0 {
+                return Err(HarnessError::Tool(format!(
+                    "rotate_pages 的 degrees={degrees} 非法：须为 90 的整数倍（如 90 / 180 / 270 / -90）"
+                )));
+            }
+            let norm = ((degrees % 360) + 360) % 360;
+            let page_map: std::collections::HashMap<u32, ObjectId> =
+                doc.get_pages().into_iter().collect();
+            for p in &nums {
+                let id = page_map.get(p).copied().ok_or_else(|| {
+                    HarnessError::Tool(format!("第 {p} 页不存在"))
+                })?;
+                let dict = doc
+                    .get_object_mut(id)
+                    .map_err(|e| HarnessError::Tool(format!("读取第 {p} 页失败: {e}")))?
+                    .as_dict_mut()
+                    .map_err(|e| HarnessError::Tool(format!("第 {p} 页对象不是字典: {e}")))?;
+                if norm == 0 {
+                    dict.remove(b"Rotate");
+                } else {
+                    dict.set("Rotate", Object::Integer(norm));
+                }
+            }
+            *dirty = true;
+            Ok(format!("rotate_pages {} 页 → {norm}°", nums.len()))
+        }
+        "reorder_pages" => {
+            let order_v = op
+                .get("order")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| HarnessError::Tool("reorder_pages 需要 `order` 数组（页面新顺序）".into()))?;
+            let order: Vec<u32> = order_v
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    v.as_u64()
+                        .filter(|n| *n >= 1)
+                        .map(|n| n as u32)
+                        .ok_or_else(|| {
+                            HarnessError::Tool(format!("reorder_pages 的 order[{i}] 必须是正整数页码"))
+                        })
+                })
+                .collect::<Result<_, _>>()?;
+            let doc = pdf_ensure_loaded(path, current)?;
+            pdf_reorder_pages(doc, &order)?;
+            *dirty = true;
+            Ok(format!("reorder_pages {} 页", order.len()))
+        }
         other => Err(HarnessError::Tool(format!(
-            "pdf 不支持 op `{other}`；可用：merge / extract_pages"
+            "pdf 不支持 op `{other}`；可用：merge / extract_pages / delete_pages / rotate_pages / reorder_pages"
         ))),
     }
 }
@@ -1979,20 +3398,30 @@ fn edit_pdf_file(
     let op_arr = ops
         .as_array()
         .ok_or_else(|| HarnessError::Tool("`ops` 必须是数组".into()))?;
-    // 当前文档只 load 一次，跨 op 复用内存副本
+    // 当前文档只 load 一次，跨 op 复用内存副本；最后统一原子落盘。
     let mut current: Option<PdfDocument> = None;
+    let mut dirty = false;
     let mut notes: Vec<String> = Vec::new();
     for (idx, op) in op_arr.iter().enumerate() {
-        match pdf_apply_op(path, op, resolve, &mut current) {
+        match pdf_apply_op(path, op, resolve, &mut current, &mut dirty) {
             Ok(note) => notes.push(note),
             Err(e) => {
                 return Err(HarnessError::Tool(format!(
-                    "执行到第 {} 个操作时失败：{}。之前已落盘的部分不回滚",
+                    "执行到第 {} 个操作时失败：{}。主文件保持原样未写盘",
                     idx + 1,
                     e.for_model()
                 )))
             }
         }
+    }
+    if dirty {
+        let doc = current
+            .as_mut()
+            .ok_or_else(|| HarnessError::Tool("pdf 修改结果为空".into()))?;
+        let tmp = tmp_path(path);
+        doc.save(&tmp)
+            .map_err(|e| HarnessError::Tool(format!("pdf 保存失败: {e}")))?;
+        atomic_rename(&tmp, path)?;
     }
     Ok(notes.join(" · "))
 }
@@ -2861,6 +4290,334 @@ mod tests {
         let ops = json!([{"op": "extract_pages", "from": 1, "to": 99}]);
         let err = edit_pdf_file(&dir.path().join("b.pdf"), &ops, &resolve).unwrap_err();
         assert!(err.to_string().contains("区间"), "{err}");
+    }
+
+    // ---------- 扩展编辑能力 ----------
+
+    #[test]
+    fn xlsx_create_formula_roundtrip() {
+        let dir = tmp_dir();
+        let p = dir.path().join("formula.xlsx");
+        let doc = json!({"sheets": [{"name": "表1", "rows": [
+            ["a", 1],
+            ["b", 2],
+            ["合计", "=SUM(B1:B2)"]
+        ]}]});
+        create_xlsx_file(&p, &parse_sheets(&doc).unwrap()).unwrap();
+        let book = umya_spreadsheet::reader::xlsx::read(&p).unwrap();
+        let ws = book.get_sheet_by_name("表1").unwrap();
+        assert_eq!(ws.get_cell((2, 3)).unwrap().get_formula(), "SUM(B1:B2)");
+    }
+
+    #[test]
+    fn xlsx_extended_edit_ops() {
+        let dir = tmp_dir();
+        let p = dir.path().join("extended.xlsx");
+        let doc = json!({"sheets": [
+            {"name": "销售", "rows": [
+                ["商品", "数量"],
+                ["苹果", 3],
+                ["梨", 5]
+            ]},
+            {"name": "备份", "rows": [["x", 1]]}
+        ]});
+        let summary = create_xlsx_file(&p, &parse_sheets(&doc).unwrap()).unwrap();
+        assert!(summary.contains("2 表"), "{summary}");
+
+        let ops = json!([
+            {"op": "set_cells", "sheet": "销售", "cells": {"B4": "=SUM(B2:B3)"}},
+            {"op": "append_rows", "sheet": "销售", "rows": [["香蕉", 7, "=B5*2"]]},
+            {"op": "insert_rows", "sheet": "销售", "row": 2, "count": 1, "rows": [["临时", 0]]},
+            {"op": "delete_rows", "sheet": "销售", "row": 2, "count": 1},
+            {"op": "merge_cells", "sheet": "销售", "range": "D1:E1"},
+            {"op": "set_column_width", "sheet": "销售", "columns": "A:C", "width": 18},
+            {"op": "set_row_height", "sheet": "销售", "rows": [1, 2], "height": 24},
+            {"op": "delete_sheet", "name": "备份"}
+        ]);
+        let summary = edit_xlsx_file(&p, &ops).unwrap();
+        assert!(summary.contains("set_cells 1 格"), "{summary}");
+        assert!(summary.contains("append_rows 1 行"), "{summary}");
+        assert!(summary.contains("insert_rows"), "{summary}");
+        assert!(summary.contains("delete_rows"), "{summary}");
+        assert!(summary.contains("merge_cells D1:E1"), "{summary}");
+        assert!(summary.contains("set_column_width 3 列"), "{summary}");
+        assert!(summary.contains("set_row_height 2 行"), "{summary}");
+        assert!(summary.contains("delete_sheet `备份`"), "{summary}");
+
+        let (text, sheets) = extract_spreadsheet(&p, Some("销售")).unwrap();
+        assert_eq!(sheets, 1);
+        assert!(text.contains("苹果\t3"), "{text}");
+        assert!(text.contains("梨\t5"), "{text}");
+        assert!(text.contains("香蕉\t7"), "{text}");
+        assert!(!text.contains("临时"), "{text}");
+        // 原始数据未被 insert/delete 打乱
+        assert!(text.find("苹果").unwrap() < text.find("梨").unwrap());
+
+        // 直接读 umya 校验公式 / 合并 / 列宽 / 行高
+        let book = umya_spreadsheet::reader::xlsx::read(&p).unwrap();
+        assert_eq!(book.get_sheet_collection().len(), 1);
+        let ws = book.get_sheet_by_name("销售").unwrap();
+        assert_eq!(ws.get_cell((2, 4)).unwrap().get_formula(), "SUM(B2:B3)");
+        assert_eq!(ws.get_cell((3, 5)).unwrap().get_formula(), "B5*2");
+        assert_eq!(ws.get_merge_cells().len(), 1);
+        assert!(ws
+            .get_merge_cells()
+            .iter()
+            .any(|r| r.get_range().eq_ignore_ascii_case("D1:E1")));
+        assert!((*ws.get_column_dimension("A").unwrap().get_width() - 18.0).abs() < 0.01);
+        assert!((*ws.get_row_dimension(&1).unwrap().get_height() - 24.0).abs() < 0.01);
+
+        // unmerge + 错误路径
+        let ops = json!([{"op": "unmerge_cells", "sheet": "销售", "range": "D1:E1"}]);
+        assert!(edit_xlsx_file(&p, &ops).unwrap().contains("unmerge_cells"));
+        let ops = json!([{"op": "unmerge_cells", "sheet": "销售", "range": "D1:E1"}]);
+        assert!(edit_xlsx_file(&p, &ops).is_err());
+        // 不能删除最后一张表
+        let ops = json!([{"op": "delete_sheet", "name": "销售"}]);
+        let err = edit_xlsx_file(&p, &ops).unwrap_err();
+        assert!(err.to_string().contains("最后一个工作表"), "{err}");
+        // delete_rows 越界
+        let ops = json!([{"op": "delete_rows", "sheet": "销售", "row": 99}]);
+        assert!(edit_xlsx_file(&p, &ops).is_err());
+    }
+
+    #[test]
+    fn docx_extended_edit_ops() {
+        let dir = tmp_dir();
+        let p = dir.path().join("extended.docx");
+        create_docx_file(
+            &p,
+            &[
+                Block::Heading(1, "总标题".into()),
+                Block::Para("第一段 待改".into()),
+                Block::Para("删除我".into()),
+                Block::Para("重复段落".into()),
+                Block::Para("重复段落".into()),
+                Block::Table(vec![
+                    vec!["A".into(), "B".into()],
+                    vec!["C".into(), "D".into()],
+                ]),
+            ],
+        )
+        .unwrap();
+
+        let ops = json!([
+            {"op": "insert_blocks", "after": "总标题", "blocks": [
+                {"type": "h4", "text": "小标题"},
+                {"type": "numbered", "text": "步骤一"},
+                {"type": "page_break"}
+            ]},
+            {"op": "set_paragraph_text", "match": "待改", "text": "已完成"},
+            {"op": "set_paragraph_text", "match": "重复段落", "exact": true, "all": true, "text": "统一段落"},
+            {"op": "delete_paragraphs", "match": "删除我", "exact": true},
+            {"op": "set_table_cell", "table": 1, "row": 2, "col": 1, "text": "C改"},
+            {"op": "add_table_row", "table": 1, "cells": ["E", "F"]},
+            {"op": "replace_text", "find": "总标题", "replace": "主标题"}
+        ]);
+        let summary = edit_docx_file(&p, &ops).unwrap();
+        assert!(summary.contains("insert_blocks 3 块"), "{summary}");
+        assert!(summary.contains("set_paragraph_text ×1"), "{summary}");
+        assert!(summary.contains("set_paragraph_text ×2"), "{summary}");
+        assert!(summary.contains("delete_paragraphs ×1"), "{summary}");
+        assert!(summary.contains("set_table_cell T1[2,1]"), "{summary}");
+        assert!(summary.contains("add_table_row T1"), "{summary}");
+        assert!(summary.contains("replace_text ×1"), "{summary}");
+
+        let (text, _ps, ts) = extract_docx(&p).unwrap();
+        assert!(text.contains("主标题"), "{text}");
+        assert!(text.contains("小标题"), "{text}");
+        assert!(text.contains("步骤一"), "{text}");
+        assert!(text.contains("已完成"), "{text}");
+        assert!(text.contains("统一段落"), "{text}");
+        assert!(!text.contains("待改") && !text.contains("删除我"), "{text}");
+        assert!(text.contains("C改 | D"), "{text}");
+        assert!(text.contains("E | F"), "{text}");
+        assert_eq!(ts, 1);
+        // 有序列表编号定义与 H4 样式都进了 package
+        let numbering = String::from_utf8(zip_read_entry(&p, "word/numbering.xml").unwrap()).unwrap();
+        assert!(numbering.contains("decimal"), "{numbering}");
+        let styles = String::from_utf8(zip_read_entry(&p, "word/styles.xml").unwrap()).unwrap();
+        assert!(styles.contains("Heading4"), "{styles}");
+
+        // 未加 all 命中多个段落 → 明确要求写精确或 all:true，且不改文件
+        let ops = json!([{"op": "set_paragraph_text", "match": "统一段落", "text": "x"}]);
+        let err = edit_docx_file(&p, &ops).unwrap_err().to_string();
+        assert!(err.contains("命中 2 个段落"), "{err}");
+        let text_after = extract_docx(&p).unwrap().0;
+        assert_eq!(text, text_after, "失败不应修改文件");
+
+        // insert_blocks before + at 越界
+        let ops = json!([{"op": "insert_blocks", "before": "小标题", "blocks": [{"type": "p", "text": "前置"}]}]);
+        edit_docx_file(&p, &ops).unwrap();
+        let t2 = extract_docx(&p).unwrap().0;
+        assert!(t2.find("前置").unwrap() < t2.find("小标题").unwrap(), "{t2}");
+        let ops = json!([{"op": "insert_blocks", "at": 999, "blocks": [{"type": "p", "text": "x"}]}]);
+        assert!(edit_docx_file(&p, &ops).is_err());
+
+        // 表格行列越界给出明确错误
+        let ops = json!([{"op": "set_table_cell", "table": 1, "row": 9, "col": 1, "text": "x"}]);
+        assert!(edit_docx_file(&p, &ops).unwrap_err().to_string().contains("共 3 行"));
+    }
+
+    #[test]
+    fn pptx_extended_edit_ops() {
+        let dir = tmp_dir();
+        let p = dir.path().join("extended.pptx");
+        create_pptx_file(
+            &p,
+            &[
+                SlideSpec { title: "开场".into(), bullets: vec!["要点1".into(), "要点2".into()] },
+                SlideSpec { title: "结尾".into(), bullets: vec!["结束1".into()] },
+            ],
+        )
+        .unwrap();
+
+        let ops = json!([
+            {"op": "replace_text", "find": "要点1", "replace": "新要点"},
+            {"op": "replace_text", "find": "结尾", "replace": "总结", "slide": 2},
+            {"op": "move_slide", "from": 2, "to": 1}
+        ]);
+        let summary = edit_pptx_file(&p, &ops).unwrap();
+        assert!(summary.contains("replace_text ×1（第 1 页）"), "{summary}");
+        assert!(summary.contains("move_slide 第 2 页 → 第 1 页"), "{summary}");
+        let (text, pages) = extract_pptx(&p).unwrap();
+        assert_eq!(pages, 2);
+        let first = text.split("--- 第 2 页 ---").next().unwrap();
+        assert!(first.contains("总结") && first.contains("结束1"), "{text}");
+        assert!(text.contains("新要点") && !text.contains("要点1"), "{text}");
+        // 移动后页面顺序跟随 presentation.xml，而不是 slide 文件名
+
+        // delete_slide 第 1 页（总结页）→ 只剩开场，索引同步清理
+        let ops = json!([{"op": "delete_slide", "slide": 1}]);
+        let summary = edit_pptx_file(&p, &ops).unwrap();
+        assert!(summary.contains("剩余 1 页"), "{summary}");
+        let (text, pages) = extract_pptx(&p).unwrap();
+        assert_eq!(pages, 1);
+        assert!(text.contains("开场") && text.contains("新要点"), "{text}");
+        assert!(!text.contains("总结"), "{text}");
+        let mut meta: ZipEntries = Vec::new();
+        for name in ["ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"] {
+            meta.push((name.to_string(), zip_read_entry(&p, name).unwrap()));
+        }
+        assert_eq!(pptx_slides(&meta).unwrap().len(), 1);
+        let ct = String::from_utf8(zip_read_entry(&p, "[Content_Types].xml").unwrap()).unwrap();
+        assert!(!ct.contains("/ppt/slides/slide2.xml"), "{ct}");
+
+        // 仅剩 1 页时拒绝继续删除
+        let ops = json!([{"op": "delete_slide", "slide": 1}]);
+        assert!(edit_pptx_file(&p, &ops)
+            .unwrap_err()
+            .to_string()
+            .contains("最后一个幻灯片"));
+
+        // 删除后还能继续 add_slide
+        let ops = json!([{"op": "add_slide", "title": "新页", "bullets": ["补充"]}]);
+        edit_pptx_file(&p, &ops).unwrap();
+        let (text, pages) = extract_pptx(&p).unwrap();
+        assert_eq!(pages, 2);
+        assert!(text.contains("新页") && text.contains("补充"), "{text}");
+
+        // 错误路径
+        let ops = json!([{"op": "delete_slide", "slide": 99}]);
+        assert!(edit_pptx_file(&p, &ops).is_err());
+        let ops = json!([{"op": "replace_text", "find": "绝不存在的字", "replace": "x"}]);
+        let err = edit_pptx_file(&p, &ops).unwrap_err().to_string();
+        assert!(err.contains("未在全部幻灯片找到"), "{err}");
+        let ops = json!([{"op": "move_slide", "from": 1, "to": 9}]);
+        assert!(edit_pptx_file(&p, &ops).is_err());
+    }
+
+    #[test]
+    fn pptx_replace_text_merges_runs_and_escapes() {
+        let xml = r#"<p:sp><p:txBody><a:p><a:r><a:t>Hel</a:t></a:r><a:r><a:t>lo &amp; 世界</a:t></a:r></a:p><a:p><a:r><a:t>独立</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        let (out, n) = pptx_replace_text_in_xml(xml, "Hello & 世界", "你好 <A&B>");
+        assert_eq!(n, 1, "{out}");
+        assert!(out.contains("你好 &lt;A&amp;B&gt;"), "{out}");
+        assert!(!out.contains("Hel"), "{out}");
+        assert!(out.contains("<a:t>独立</a:t>"), "其他段落不受影响: {out}");
+        let (out2, n2) = pptx_replace_text_in_xml(xml, "独立", "单独");
+        assert_eq!(n2, 1);
+        assert!(out2.contains("<a:t>单独</a:t>"), "{out2}");
+    }
+
+    #[test]
+    fn pdf_extended_edit_ops() {
+        if !detect_pdf_fonts() {
+            return;
+        }
+        let dir = tmp_dir();
+        let p = dir.path().join("multi.pdf");
+        let resolve = |raw: &str| -> Result<PathBuf, HarnessError> { Ok(dir.path().join(raw)) };
+        create_pdf_file(
+            &p,
+            &[
+                Block::Para("第一页AAA".into()),
+                Block::PageBreak,
+                Block::Para("第二页BBB".into()),
+                Block::PageBreak,
+                Block::Para("第三页CCC".into()),
+            ],
+        )
+        .unwrap();
+        let text = pdf_extract::extract_text(&p).unwrap();
+        assert!(text.contains("第一页AAA") && text.contains("第二页BBB") && text.contains("第三页CCC"), "{text}");
+
+        // rotate_pages + delete_pages
+        let ops = json!([
+            {"op": "rotate_pages", "pages": [1, 3], "degrees": 90},
+            {"op": "delete_pages", "pages": [2]}
+        ]);
+        let summary = edit_pdf_file(&p, &ops, &resolve).unwrap();
+        assert!(summary.contains("rotate_pages 2 页 → 90°"), "{summary}");
+        assert!(summary.contains("delete_pages 1 页"), "{summary}");
+        let doc = PdfDocument::load(&p).unwrap();
+        let pages = doc.get_pages();
+        assert_eq!(pages.len(), 2);
+        for (_, id) in pages {
+            let d = doc.get_object(id).unwrap().as_dict().unwrap();
+            assert_eq!(d.get(b"Rotate").unwrap().as_i64().unwrap(), 90);
+        }
+        let text = pdf_extract::extract_text(&p).unwrap();
+        assert!(text.contains("第一页AAA") && text.contains("第三页CCC"), "{text}");
+        assert!(!text.contains("第二页BBB"), "{text}");
+
+        // reorder_pages 2,1 → 顺序反转
+        let ops = json!([{"op": "reorder_pages", "order": [2, 1]}]);
+        let summary = edit_pdf_file(&p, &ops, &resolve).unwrap();
+        assert!(summary.contains("reorder_pages 2 页"), "{summary}");
+        let text = pdf_extract::extract_text(&p).unwrap();
+        assert!(text.find("第三页CCC").unwrap() < text.find("第一页AAA").unwrap(), "{text}");
+
+        // 非 90 倍数 / 非完整排列 / 删全部 → 报错
+        let ops = json!([{"op": "rotate_pages", "pages": [1], "degrees": 45}]);
+        assert!(edit_pdf_file(&p, &ops, &resolve).is_err());
+        let ops = json!([{"op": "reorder_pages", "order": [1]}]);
+        assert!(edit_pdf_file(&p, &ops, &resolve).is_err());
+        let ops = json!([{"op": "delete_pages", "from": 1, "to": 2}]);
+        let err = edit_pdf_file(&p, &ops, &resolve).unwrap_err();
+        assert!(err.to_string().contains("不能删除全部"), "{err}");
+
+        // 多 op 原子性：前面的 rotate 因后续失败而不落盘
+        let before = std::fs::read(&p).unwrap();
+        let ops = json!([
+            {"op": "rotate_pages", "pages": [1], "degrees": 180},
+            {"op": "delete_pages", "pages": [99]}
+        ]);
+        assert!(edit_pdf_file(&p, &ops, &resolve).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), before, "失败时主文件必须保持原样");
+    }
+
+    #[test]
+    fn parse_extended_blocks() {
+        let blocks = parse_blocks(&json!([
+            {"type": "h4", "text": "四级"},
+            {"type": "numbered", "text": "第一项"},
+            {"type": "page_break"}
+        ]))
+        .unwrap();
+        assert_eq!(blocks[0], Block::Heading(4, "四级".into()));
+        assert_eq!(blocks[1], Block::Numbered("第一项".into()));
+        assert_eq!(blocks[2], Block::PageBreak);
     }
 
     // ---------- soffice 探测 ----------

@@ -753,8 +753,15 @@ pub async fn run_plugin_tool(
     } else if cfg!(target_os = "windows") {
         let mut c = tokio::process::Command::new("cmd");
         // PL-03：raw_arg 原样透传整条命令，避免 MSVCRT 引号转义被 cmd.exe 弄坏。
-        c.raw_arg("/C");
-        c.raw_arg(&cmd);
+        #[cfg(windows)]
+        {
+            c.raw_arg("/C");
+            c.raw_arg(&cmd);
+        }
+        #[cfg(not(windows))]
+        {
+            c.arg("/C").arg(&cmd);
+        }
         c
     } else {
         let mut c = tokio::process::Command::new("sh");

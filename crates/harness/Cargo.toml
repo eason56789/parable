@@ -61,10 +61,17 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # OpenCode 免费通道的 TLS 指纹伪装（BoringSSL，JA4=Chrome/Bun 密码表）。
 # 门禁按 ClientHello 的 JA4 指纹放行，reqwest/rustls 的指纹会被 429 拒掉，
 # 只能用 wreq（wreq-js 的 Rust 内核）配 cipher_list 伪装。
-wreq = { version = "6.0.0-rc.31", features = ["stream"] }
+wreq = { version = "6.0.0-rc.31", features = ["stream"], optional = true }
 # zip 是通用依赖：除了 Windows 侧的 Office 文档读写，skill 导入（zip 包 /
 # GitHub zipball）在所有平台上都要解开压缩包。
 zip = { version = "1", default-features = false, features = ["deflate"] }
+
+[features]
+# OpenCode 免费通道需要 wreq（BoringSSL 指纹伪装，构建要 cmake + libclang）。
+# 默认开启（Windows 正式构建）；Linux 开发/验证构建可用 --no-default-features 关闭，
+# 此时该通道只返回「未编译」错误，其余 provider 不受影响。
+default = ["opencode-free"]
+opencode-free = ["dep:wreq"]
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

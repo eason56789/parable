@@ -85,6 +85,35 @@ pub struct SkillInput {
     pub rename_from: Option<String>,
 }
 
+/// 随二进制内置的技能（编译期嵌入）。首次启动会写入用户技能目录，
+/// 之后与普通用户技能一样可查看、可禁用、可编辑；已存在同名文件时不覆盖。
+pub const BUILTIN_SKILLS: &[(&str, &str)] = &[(
+    "pdf",
+    include_str!("../builtin_skills/pdf/SKILL.md"),
+)];
+
+/// 把内置技能落到指定的 skills 根目录（通常为用户 `~/.parable/skills`）。
+///
+/// 只补齐缺失的 `SKILL.md`：用户已经修改过或禁用的同名技能保持原样。
+pub fn ensure_builtin_skills_in(dir: &Path) -> std::io::Result<()> {
+    for (id, text) in BUILTIN_SKILLS {
+        let skill_dir = dir.join(id);
+        let file = skill_dir.join("SKILL.md");
+        if file.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(&skill_dir)?;
+        crate::atomic_write(&file, text.as_bytes())?;
+        tracing::info!("installed built-in skill: {id} -> {}", file.display());
+    }
+    Ok(())
+}
+
+/// 将内置技能安装到当前用户的技能目录。
+pub fn ensure_builtin_skills() -> std::io::Result<()> {
+    ensure_builtin_skills_in(&user_dir())
+}
+
 /// Where the two scopes live for this process.
 pub fn user_dir() -> PathBuf {
     crate::config::Config::skills_dir()
@@ -1303,5 +1332,32 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(!ws.join("evil.txt").exists());
         assert!(!user_dir().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn builtin_pdf_skill_is_seeded_but_does_not_overwrite_user_edits() {
+        let sc = Scratch::new("builtin-pdf");
+        let ws = sc.ws();
+        let dir = user_dir();
+        ensure_builtin_skills_in(&dir).unwrap();
+
+        let listing = list(&ws, Some("user"));
+        let pdf = listing
+            .skills
+            .iter()
+            .find(|s| s.id == "pdf")
+            .expect("built-in pdf skill should be listed");
+        assert!(pdf.enabled, "built-in pdf skill should be enabled by default");
+        assert!(pdf.description.contains("HTML"), "description: {}", pdf.description);
+        assert!(pdf.body.contains("--print-to-pdf"), "skill body should explain browser PDF export");
+        assert!(pdf.body.contains("--screenshot"), "skill body should ask to render preview first");
+        assert!(pdf.body.contains("doc_read"), "skill body should verify the exported PDF");
+
+        // 用户改写后再次启动不能覆盖。
+        let file = dir.join("pdf").join("SKILL.md");
+        std::fs::write(&file, "---\nname: pdf\ndescription: custom\n---\n\ncustom body\n").unwrap();
+        ensure_builtin_skills_in(&dir).unwrap();
+        let edited = std::fs::read_to_string(&file).unwrap();
+        assert!(edited.contains("custom body"), "user edits must survive seeding");
     }
 }

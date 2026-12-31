@@ -795,6 +795,21 @@ pub(crate) fn workspace_key(path: &str) -> String {
     s
 }
 
+/// 剥掉 Windows `canonicalize` 引入的 `\\?\` / `\\?\UNC\` 前缀。
+///
+/// 会话元数据和工具工作区必须使用同一种路径形态：`canonicalize` 返回的
+/// verbatim 路径写进会话后，如果不归一化就展示/比对，很容易和普通
+/// `C:\...` 路径看起来像两个地方。
+pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
 /// 工作区路径的显示/存储写法：统一正斜杠、去掉尾斜杠。
 ///
 /// 只改分隔符，不改大小写也不解析符号链接——用户登记的是他看到的那个
@@ -1827,5 +1842,12 @@ base_url = \"http://x\"
         assert_eq!(workspace_key("  D:/Work  "), workspace_key("D:/Work"));
         // 根目录不能被削成空串。
         assert_eq!(workspace_key("C:/"), "c:");
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_and_unc_paths() {
+        assert_eq!(strip_verbatim_prefix(r"\\?\C:\Work\app"), r"C:\Work\app");
+        assert_eq!(strip_verbatim_prefix(r"\\?\UNC\server\share"), r"\\server\share");
+        assert_eq!(strip_verbatim_prefix(r"C:\Work\app"), r"C:\Work\app");
     }
 }

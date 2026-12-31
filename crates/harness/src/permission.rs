@@ -241,14 +241,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 /// dunce 风格的轻量规范化:剥离 canonicalize 在 Windows 上引入的 `\\?\` /
 /// `\\?\UNC\` 前缀,统一两边形态,避免 `\\?\C:\...` 与 `C:\...` 前缀失配。
 fn strip_verbatim(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
-        format!("\\\\{}", rest)
-    } else if let Some(rest) = s.strip_prefix("\\\\?\\") {
-        rest.to_string()
-    } else {
-        s.into_owned()
-    }
+    crate::config::strip_verbatim_prefix(&p.to_string_lossy())
 }
 
 /// 组件级归一化:丢掉 `.`、按组件弹出 `..`,再以字符串组件做前缀比较。

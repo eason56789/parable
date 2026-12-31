@@ -357,9 +357,10 @@ impl ToolCtx {
         self.gate(tool, path, risk, None, reason, preview).await
     }
 
-    /// 工作区外写操作的专项确认：即使 full 模式也**绕过 auto_allow**，必须由
-    /// 用户在权限面板明确点允许（reason 写明「工作区外路径」并附 diff 预览）；
-    /// plan 模式与 deny 规则照旧硬拒。
+    /// 工作区外写操作的专项确认：ws/ask 模式必须由用户在权限面板明确点
+    /// 允许（reason 写明「工作区外路径」并附 diff 预览）；full 模式仍遵守
+    /// deny/ask 规则，但未被规则拦住时按「完全访问」直接放行。plan 模式与
+    /// deny 规则照旧硬拒。
     pub async fn authorize_outside_workspace(
         &self,
         tool: &str,
@@ -377,6 +378,18 @@ impl ToolCtx {
             return Err(HarnessError::PermissionDenied(format!(
                 "denied by rule: {tool} on {path}"
             )));
+        }
+        // full = 用户明确选择的全放行（UI 文案：「不再询问」）。显式 ask/deny
+        // 规则仍由 auto_allow 拦截；没有规则时区外写入也不应再挂起等确认。
+        if self.permission_mode == "full"
+            && self
+                .broker
+                .auto_allow("full", tool, path, None, risk, &self.workspace)
+                .await
+        {
+            self.broker.audit_auto(&self.call_id, tool, path, risk).await;
+            self.broker.note_decision(&self.call_id, "auto").await;
+            return Ok(());
         }
         let reason = "target path is outside the workspace — confirm to let the AI access this file";
         let d = self
@@ -718,9 +731,32 @@ fn mindmap_op_schema() -> Value {
     })
 }
 
+/// `team_outline_apply` 的单条 op schema：字段按 `op` 类型填写。
+fn team_outline_op_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "单条团队结构操作；op 必填，其余字段按操作类型填写",
+        "properties": {
+            "op": str_prop("操作类型：create_team | update_team | delete_team | move_team | duplicate_team | add_agent | remove_agent | update_agent_node"),
+            "id": str_prop("create_team：新队伍自定义 id（可选，缺省生成 team-<uuid>）；add_agent：新成员节点自定义 id（可选，缺省生成 node-<uuid>）"),
+            "team_id": str_prop("目标队伍 id（也接受唯一队伍名）；别名 team。update_team/delete_team/move_team/duplicate_team/add_agent 必填；remove_agent/update_agent_node 可选（校验/移动到该队伍）"),
+            "parent_id": str_prop("父队伍 id（create_team 缺省为顶层；move_team 缺省或空串移到顶层；duplicate_team 缺省复制为同级兄弟）；别名 parent"),
+            "name": str_prop("队伍名称：create_team 必填；update_team/duplicate_team 可选"),
+            "note": str_prop("队伍备注（最多 2000 字符）"),
+            "collapsed": bool_prop("队伍是否折叠"),
+            "index": int_prop("同级插入位置（0 起，缺省末尾/原位）"),
+            "agent": str_prop("add_agent / update_agent_node：引用智能体库中的智能体（名称或 id，推荐直接用名称；会自动解析 scope 与 agent_id）"),
+            "agent_id": str_prop("add_agent / update_agent_node：智能体在库里的 id（与 scope 搭配；也可改用 agent）"),
+            "scope": str_prop("agent_id 所属作用域：user | project（缺省优先匹配已有配置）"),
+            "node_id": str_prop("remove_agent / update_agent_node：队伍里的成员节点 id（从 team_outline_get 获取）"),
+        },
+        "required": ["op"],
+    })
+}
+
 // ------------------------------------------------------------------ images
 
-/// 扩展名 → 图片 MIME。只认常见的截图/网页图片格式。
+/// 扩展名 → 图片 MIME。只认常见的截图、网页图片格式。
 fn image_mime(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -812,6 +848,7 @@ const GATED_INFO_TOOLS: &[&str] = &[
     "schedule_view",
     "team_task_list",
     "team_task_get",
+    "team_outline_get",
     "mindmap_list",
     "mindmap_get",
     "settings_get",
@@ -1374,6 +1411,21 @@ skill matches the current request, then follow the steps it contains. Read-only.
                     "owner": str_prop("Agent name of the root or any teammate for reassign; omit to unassign"),
                 }), &["task_id","expected_revision","action"]),
             },
+            // ---- 全局智能体团队结构（团队页 → 团队大纲：多级队伍 + 引用智能体库的成员节点）----
+            ToolSpec {
+                name: "team_outline_get".into(),
+                description: "查看全局智能体团队结构（团队页的「团队大纲」）：多级队伍树（id、名称、备注、折叠状态、子队伍）与每个队伍挂载的智能体成员节点（节点 id、agentId、scope，并解析出名称/是否在库/是否启用），同时返回智能体库可用成员列表与 revision。只读；修改前先调用它拿到最新结构、节点 id 与版本号。".into(),
+                input_schema: obj(json!({}), &[]),
+            },
+            ToolSpec {
+                name: "team_outline_apply".into(),
+                description: "原子应用一批全局智能体团队结构改动（团队大纲）。要么全部成功要么不改；返回每条操作结果（含新生成的队伍 id / 成员节点 id）和最新 revision。ops 支持：create_team{parent_id?,name,note?,collapsed?,index?,id?}；update_team{team_id,name?,note?,collapsed?}；delete_team{team_id}（级联删除子队伍与成员节点，不影响智能体库）；move_team{team_id,parent_id?,index?}（不能移入自身或后代）；duplicate_team{team_id,parent_id?,name?,index?}（深拷贝子队伍并为所有节点生成新 id）；add_agent{team_id,agent?|agent_id+scope,index?,id?}（从智能体库引用一个已存在的智能体，支持重复使用）；remove_agent{node_id,team_id?}；update_agent_node{node_id,agent?|agent_id+scope?,team_id?,index?}（改引用/改组/重排）。team_id 也可传唯一队伍名。建议带 expected_revision（来自 team_outline_get）作为 CAS 保护；缺省则基于最新版本应用。".into(),
+                input_schema: obj(json!({
+                    "expected_revision": int_prop("CAS 版本号（可选，建议来自最近一次 team_outline_get）：与当前版本不一致时拒绝并报 stale revision"),
+                    "label": str_prop("本次改动的简短说明（可选）"),
+                    "ops": json!({"type":"array","description":"操作数组（非空，单批最多 200 条）","items": team_outline_op_schema()}),
+                }), &["ops"]),
+            },
             // ---- 思维导图（团队页共享导图，契约 docs/design/team-mindmap.md §4.4）----
             ToolSpec {
                 name: "mindmap_list".into(),
@@ -1725,7 +1777,7 @@ skill matches the current request, then follow the steps it contains. Read-only.
             },
             ToolSpec {
                 name: "doc_create".into(),
-                description: "Create a document from a structured spec (by extension): `.docx` doc={blocks:[{type:h1|h2|h3|p|bullet|table, text?, rows?}]}; `.xlsx` doc={sheets:[{name, rows:[[cell...]]}]}; `.pptx` doc={slides:[{title, bullets:[]}]}; `.pdf` doc={blocks:[{type:h1|h2|p, text}]}; `.md`/`.csv` doc={text|rows}. Overwriting an existing file needs confirmation.".into(),
+                description: "Create a document from a structured spec (by extension): `.docx` doc={blocks:[{type:h1|h2|h3|h4|p|bullet|numbered|page_break|table, text?, rows?}]}; `.xlsx` doc={sheets:[{name, rows:[[cell...]]}]} (strings starting with '=' become formulas); `.pptx` doc={slides:[{title, bullets:[]}]}; `.pdf` doc={blocks:[...]}; `.md`/`.csv` doc={text|rows}. Overwriting an existing file is rejected — use doc_edit.".into(),
                 input_schema: obj(json!({
                     "path": str_prop("Target path; the extension picks the format"),
                     "doc": json!({"type":["object","string"],"description":"Format-specific spec, see description"}),
@@ -1733,7 +1785,12 @@ skill matches the current request, then follow the steps it contains. Read-only.
             },
             ToolSpec {
                 name: "doc_edit".into(),
-                description: "Edit an EXISTING document in place (keeps formatting where possible). ops by type: xlsx [{op:set_cells, sheet, cells:{A1:value}}, {op:add_sheet, name, rows}]; docx [{op:append_blocks, blocks:[...]}, {op:replace_text, find, replace}]; pptx [{op:add_slide, title, bullets}]; pdf [{op:merge, paths:[...]}] (merge into `path`). For .md just use write_file/edit_file.".into(),
+                description: "Edit an EXISTING document in place (keeps formatting where possible). `ops` is an array executed in order; any failure leaves the file unchanged. Ops by extension:
+- xlsx: {op:set_cells, sheet, cells:{A1:value}} (string starting with '=' becomes a formula); {op:add_sheet, name, rows}; {op:rename_sheet, from, to}; {op:delete_sheet, name}; {op:append_rows, sheet, rows}; {op:insert_rows, sheet, row, count?, rows?}; {op:delete_rows, sheet, row, count?}; {op:merge_cells|unmerge_cells, sheet, range}; {op:set_column_width, sheet, columns:\"A\"|\"A:C\"|[...], width}; {op:set_row_height, sheet, row|rows|from+to, height}.
+- docx: {op:append_blocks, blocks:[...]}; {op:insert_blocks, at|before|after, exact?, blocks:[...]}; {op:set_paragraph_text, match, text, exact?, all?}; {op:delete_paragraphs, match, exact?, all?}; {op:set_table_cell, table, row, col, text} (1-based); {op:add_table_row, table, cells, at?} (1-based); {op:replace_text, find, replace}. Block types: h1-h4 / p / bullet / numbered / page_break / table.
+- pptx: {op:add_slide, title, bullets}; {op:replace_text, find, replace, slide?} (runs across slides, slide 1-based); {op:delete_slide, slide}; {op:move_slide, from, to}.
+- pdf: {op:merge, paths:[...]}; {op:extract_pages, from, to} (saves copy); {op:delete_pages, pages|from+to}; {op:rotate_pages, pages|from+to, degrees}; {op:reorder_pages, order:[...]} (permutation of all page numbers).
+For .md/.txt/.csv use write_file/edit_file instead.".into(),
                 input_schema: obj(json!({
                     "path": str_prop("Document to edit"),
                     "ops": json!({"type":"array","description":"Ops list, see description"}),
@@ -2041,6 +2098,9 @@ skill matches the current request, then follow the steps it contains. Read-only.
             }
             "team_task_create" | "team_task_list" | "team_task_get" | "team_task_update" => {
                 self.team_tool(name, args, ctx).await
+            }
+            "team_outline_get" | "team_outline_apply" => {
+                self.team_outline_tool(name, args, ctx).await
             }
             "mindmap_list" | "mindmap_get" | "mindmap_create" | "mindmap_apply"
             | "mindmap_add_node" | "mindmap_update_node" | "mindmap_delete_node"
@@ -3744,6 +3804,180 @@ you cannot switch models yourself.",
         );
     }
 
+    // ---------------------------------------------------------------- 全局智能体团队结构（团队大纲）
+
+    fn outline_teams_view(
+        teams: &[crate::team_outline::TeamBranch],
+        library: &[crate::agents::AgentDef],
+    ) -> Vec<Value> {
+        teams
+            .iter()
+            .map(|t| {
+                let agents: Vec<Value> = t
+                    .agents
+                    .iter()
+                    .map(|n| {
+                        let def = library
+                            .iter()
+                            .find(|d| d.scope == n.scope && d.id == n.agent_id);
+                        match def {
+                            Some(d) => json!({
+                                "id": n.id,
+                                "agentId": n.agent_id,
+                                "scope": n.scope,
+                                "name": d.name,
+                                "description": d.description,
+                                "model": d.model,
+                                "enabled": d.enabled,
+                                "inLibrary": true,
+                            }),
+                            None => json!({
+                                "id": n.id,
+                                "agentId": n.agent_id,
+                                "scope": n.scope,
+                                "inLibrary": false,
+                            }),
+                        }
+                    })
+                    .collect();
+                json!({
+                    "id": t.id,
+                    "name": t.name,
+                    "note": t.note,
+                    "collapsed": t.collapsed,
+                    "teams": Self::outline_teams_view(&t.teams, library),
+                    "agents": agents,
+                })
+            })
+            .collect()
+    }
+
+    async fn team_outline_tool(
+        &self,
+        name: &str,
+        a: &Value,
+        ctx: &ToolCtx,
+    ) -> Result<ToolOutcome, HarnessError> {
+        let home = crate::config::Config::home_dir();
+        match name {
+            "team_outline_get" => {
+                let doc = {
+                    let _g = crate::team_outline::write_lock().await;
+                    crate::team_outline::load(&home)
+                        .map_err(|e| HarnessError::Tool(format!("load team outline: {e}")))?
+                };
+                let listing = crate::agents::list(&self.workspace, None);
+                let (team_count, agent_count) = crate::team_outline::stats(&doc.teams);
+                let teams = Self::outline_teams_view(&doc.teams, &listing.agents);
+                let library: Vec<Value> = listing
+                    .agents
+                    .iter()
+                    .map(|d| {
+                        json!({
+                            "id": d.id,
+                            "name": d.name,
+                            "scope": d.scope,
+                            "description": d.description,
+                            "enabled": d.enabled,
+                            "color": d.color,
+                            "model": d.model,
+                        })
+                    })
+                    .collect();
+                let body = json!({
+                    "ok": true,
+                    "revision": doc.revision,
+                    "updatedAt": doc.updated_at,
+                    "stats": {"teams": team_count, "agentNodes": agent_count},
+                    "teams": teams,
+                    "agentLibrary": library,
+                    "agentLibraryProblems": listing.problems.len(),
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!(
+                        "读取智能体团队结构（{team_count} 支队伍 · {agent_count} 个成员节点）"
+                    ),
+                    display: DisplayKind::Plain(format!(
+                        "{team_count} 支队伍 · {agent_count} 个成员节点 · rev {}",
+                        doc.revision
+                    )),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            "team_outline_apply" => {
+                let ops_arr = a
+                    .get("ops")
+                    .and_then(|v| v.as_array())
+                    .ok_or_else(|| HarnessError::Tool("`ops` must be a non-empty array".into()))?;
+                if ops_arr.is_empty() {
+                    return Err(HarnessError::Tool(
+                        "`ops` must contain at least one operation".into(),
+                    ));
+                }
+                if ops_arr.len() > 200 {
+                    return Err(HarnessError::Tool(
+                        "too many operations in one batch (max 200)".into(),
+                    ));
+                }
+                let mut ops = Vec::with_capacity(ops_arr.len());
+                for (i, v) in ops_arr.iter().enumerate() {
+                    let op: crate::team_outline::TeamOutlineOp = serde_json::from_value(v.clone())
+                        .map_err(|e| HarnessError::Tool(format!("invalid ops[{i}]: {e}")))?;
+                    if op.op.trim().is_empty() {
+                        return Err(HarnessError::Tool(format!("ops[{i}].op is required")));
+                    }
+                    ops.push(op);
+                }
+                let expected = a.get("expected_revision").and_then(|v| v.as_u64());
+                let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("AI 调整团队结构");
+                ctx.authorize("team_outline_apply", "team-outline", Risk::Write)
+                    .await?;
+                let _g = crate::team_outline::write_lock().await;
+                let mut doc = crate::team_outline::load(&home)
+                    .map_err(|e| HarnessError::Tool(format!("load team outline: {e}")))?;
+                if let Some(exp) = expected {
+                    if exp != doc.revision {
+                        return Err(HarnessError::Tool(format!(
+                            "stale revision: expected {exp}, current {} — call team_outline_get to read the latest structure and retry",
+                            doc.revision
+                        )));
+                    }
+                }
+                let results = crate::team_outline::apply_ops(&mut doc, &ops, &self.workspace)
+                    .map_err(HarnessError::Tool)?;
+                doc.version = crate::team_outline::CURRENT_VERSION;
+                doc.revision = doc.revision.saturating_add(1);
+                doc.updated_at = crate::event::now_ms();
+                crate::team_outline::save(&home, &doc)
+                    .map_err(|e| HarnessError::Tool(format!("save team outline: {e}")))?;
+                let (team_count, agent_count) = crate::team_outline::stats(&doc.teams);
+                let body = json!({
+                    "ok": true,
+                    "revision": doc.revision,
+                    "updatedAt": doc.updated_at,
+                    "applied": ops.len(),
+                    "label": label,
+                    "results": results,
+                    "stats": {"teams": team_count, "agentNodes": agent_count},
+                });
+                Ok(ToolOutcome {
+                    ok: true,
+                    title: format!("更新智能体团队结构（{} 条改动）", ops.len()),
+                    display: DisplayKind::Plain(format!(
+                        "已应用 {} 条改动（{team_count} 支队伍 · {agent_count} 个成员节点，rev {}）",
+                        ops.len(),
+                        doc.revision
+                    )),
+                    for_model: serde_json::to_string(&body).unwrap_or_default(),
+                })
+            }
+
+            other => Err(HarnessError::Tool(format!("unknown team outline tool: {other}"))),
+        }
+    }
+
     // ---------------------------------------------------------------- 思维导图
 
     /// 导图所在的根会话：子代理归属到其根，无 subagents 挂载时以本会话为根。
@@ -5438,6 +5672,138 @@ mod tests {
     }
 
     #[test]
+    fn team_outline_tools_are_declared() {
+        let specs = Registry::new(std::path::PathBuf::from(".")).build_specs();
+        let find = |name: &str| {
+            specs
+                .iter()
+                .find(|s| s.name == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("tool {name} must be declared"))
+        };
+        assert!(find("team_outline_get").input_schema.pointer("/properties").is_some());
+        let apply = find("team_outline_apply");
+        let req: Vec<&str> = apply
+            .input_schema
+            .get("required")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        assert!(req.contains(&"ops"));
+        for want in [
+            "create_team",
+            "update_team",
+            "delete_team",
+            "move_team",
+            "duplicate_team",
+            "add_agent",
+            "remove_agent",
+            "update_agent_node",
+        ] {
+            assert!(apply.description.contains(want), "description must mention {want}");
+        }
+    }
+
+    #[tokio::test]
+    async fn team_outline_tools_read_and_update_global_structure() {
+        let home = crate::testutil::TestHome::new("team-outline-tool");
+        let ws = home.root().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        crate::agents::save(
+            &ws,
+            &crate::agents::AgentInput {
+                name: "文档整理师".into(),
+                description: "整理文档".into(),
+                color: "blue".into(),
+                model: String::new(),
+                thinking: None,
+                tools: Vec::new(),
+                system_prompt: "你负责整理文档".into(),
+                scope: Some("user".into()),
+                rename_from: None,
+            },
+        )
+        .unwrap();
+
+        let mut ctx = gate_test_ctx(false);
+        ctx.permission_mode = "full".into();
+        ctx.workspace = ws.clone();
+        let reg = Registry::new(ws.clone());
+
+        let out = reg
+            .execute(
+                "team_outline_apply",
+                &serde_json::json!({
+                    "expected_revision": 0,
+                    "ops": [
+                        {"op":"create_team","id":"t-dev","name":"研发部","note":"产品研发"},
+                        {"op":"create_team","id":"t-fe","name":"前端组","parent_id":"t-dev"},
+                        {"op":"add_agent","team_id":"t-fe","agent":"文档整理师","id":"n-doc"}
+                    ]
+                }),
+                &ctx,
+            )
+            .await
+            .expect("team_outline_apply should succeed");
+        let applied: Value = serde_json::from_str(&out.for_model).unwrap();
+        assert_eq!(applied["ok"], true);
+        assert_eq!(applied["revision"], 1);
+        assert_eq!(applied["applied"], 3);
+        assert_eq!(applied["stats"]["teams"], 2);
+        assert_eq!(applied["stats"]["agentNodes"], 1);
+        assert_eq!(applied["results"][2]["agentName"], "文档整理师");
+
+        let doc = crate::team_outline::load(home.root()).unwrap();
+        assert_eq!(doc.revision, 1);
+        assert_eq!(doc.teams[0].id, "t-dev");
+        assert_eq!(doc.teams[0].teams[0].id, "t-fe");
+        assert_eq!(doc.teams[0].teams[0].agents[0].id, "n-doc");
+
+        let got = reg
+            .execute("team_outline_get", &serde_json::json!({}), &ctx)
+            .await
+            .expect("team_outline_get should succeed");
+        let view: Value = serde_json::from_str(&got.for_model).unwrap();
+        assert_eq!(view["revision"], 1);
+        assert_eq!(view["stats"]["teams"], 2);
+        assert_eq!(view["teams"][0]["name"], "研发部");
+        assert_eq!(view["teams"][0]["teams"][0]["agents"][0]["name"], "文档整理师");
+        assert_eq!(view["teams"][0]["teams"][0]["agents"][0]["inLibrary"], true);
+        assert_eq!(view["agentLibrary"][0]["name"], "文档整理师");
+
+        // 过期 revision → 明确报 stale revision，不改文件。
+        let err = reg
+            .execute(
+                "team_outline_apply",
+                &serde_json::json!({
+                    "expected_revision": 0,
+                    "ops": [{"op":"update_team","team_id":"t-dev","name":"改名"}]
+                }),
+                &ctx,
+            )
+            .await
+            .err()
+            .expect("stale revision must fail");
+        assert!(err.to_string().contains("stale revision"), "{err}");
+        assert_eq!(crate::team_outline::load(home.root()).unwrap().teams[0].name, "研发部");
+
+        // 更新后 revision 递增；缺省 expected_revision 时基于最新版本应用。
+        let out = reg
+            .execute(
+                "team_outline_apply",
+                &serde_json::json!({
+                    "ops": [{"op":"update_team","team_id":"t-dev","note":"新备注"}]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let applied: Value = serde_json::from_str(&out.for_model).unwrap();
+        assert_eq!(applied["revision"], 2);
+        assert_eq!(crate::team_outline::load(home.root()).unwrap().teams[0].note, "新备注");
+    }
+
+    #[test]
     fn mindmap_tools_are_declared() {
         let specs = Registry::new(std::path::PathBuf::from(".")).specs();
         let names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
@@ -5563,6 +5929,50 @@ mod tests {
         }
     }
 
+    /// 完全访问模式：工作区外写入不再挂起等确认（与 UI「不再询问」语义一致）。
+    #[tokio::test]
+    async fn full_access_allows_outside_workspace_write_without_prompt() {
+        let _home = crate::testutil::TestHome::new("outside-full");
+        let mut ctx = gate_test_ctx(false);
+        ctx.permission_mode = "full".into();
+        let out = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            ctx.authorize_outside_workspace(
+                "write_file",
+                "Z:/outside/parable-test.txt",
+                Risk::Write,
+                None,
+            ),
+        )
+        .await
+        .expect("full access should not wait for a permission prompt");
+        assert!(out.is_ok(), "full access outside write failed: {out:?}");
+    }
+
+    /// 完全访问仍要遵守用户手写的 ask 规则：命中的区外写入必须进入确认流。
+    #[tokio::test]
+    async fn full_access_still_asks_when_rule_requires_confirmation() {
+        let home = crate::testutil::TestHome::new("outside-full-ask-rule");
+        std::fs::write(
+            home.root().join("permissions.toml"),
+            "[[ask]]\ntool = \"write_file\"\npath = \"*\"\naction = \"ask\"\n",
+        )
+        .unwrap();
+        let mut ctx = gate_test_ctx(false);
+        ctx.permission_mode = "full".into();
+        let waiting = tokio::time::timeout(
+            std::time::Duration::from_millis(80),
+            ctx.authorize_outside_workspace(
+                "write_file",
+                "Z:/outside/parable-test.txt",
+                Risk::Write,
+                None,
+            ),
+        )
+        .await;
+        assert!(waiting.is_err(), "explicit ask rule must still open the confirmation flow");
+    }
+
     /// 权限总闸收口（P1）：名单内的工具此前从不走 authorize，plan 模式拦不住。
     /// 收口后 plan 模式下 execute 必须直接 PermissionDenied。
     #[tokio::test]
@@ -5570,7 +5980,7 @@ mod tests {
         let _home = crate::testutil::TestHome::new("gate-info-plan");
         let ctx = gate_test_ctx(true);
         let reg = Registry::new(std::path::PathBuf::from("."));
-        for name in ["list_models", "settings_get", "background_list", "schedule_list"] {
+        for name in ["list_models", "settings_get", "background_list", "schedule_list", "team_outline_get"] {
             let err = reg
                 .execute(name, &serde_json::json!({}), &ctx)
                 .await

@@ -5,7 +5,8 @@
 //!
 //! 与按会话存储的思维导图不同，这里读写 `state.home_dir/team-outline.json`。
 //! `home_dir` 来自 `serve_in` 传入的 home，测试里每个服务器各有独立目录，
-//! 不会碰真实用户目录。读-改-写全程持有 `state.team_outline_lock`。
+//! 不会碰真实用户目录。读-改-写全程持有进程级共享锁（与 Agent 的
+//! `team_outline_apply` 工具共用，见 `team_outline::write_lock`）。
 
 use crate::server::*;
 use crate::team_outline::{self, TeamBranch, TeamOutlineDoc, CURRENT_VERSION};
@@ -18,7 +19,7 @@ pub(crate) struct TeamOutlinePutReq {
 }
 
 pub(crate) async fn get_team_outline(State(state): State<SharedState>) -> Response {
-    let _guard = state.team_outline_lock.lock().await;
+    let _guard = team_outline::write_lock().await;
     match team_outline::load(&state.home_dir) {
         Ok(outline) => Json(json!({ "outline": outline })).into_response(),
         Err(e) => server_error(e),
@@ -33,7 +34,7 @@ pub(crate) async fn put_team_outline(
         Ok(t) => t,
         Err(msg) => return bad_request(&msg),
     };
-    let _guard = state.team_outline_lock.lock().await;
+    let _guard = team_outline::write_lock().await;
     let current = match team_outline::load(&state.home_dir) {
         Ok(d) => d,
         Err(e) => return server_error(e),

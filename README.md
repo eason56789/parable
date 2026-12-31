@@ -27,7 +27,9 @@
 ## 架构
 
 ```
-┌─ 桌面壳 (crates/app)  或  浏览器
+┌─ 原生桌面端 (crates/desktop, egui/eframe)   ← 纯 Rust GUI，无 WebView，进程内起 harness
+│      └─ HTTP + SSE 直连 http://127.0.0.1:<random>（与下面同一套 /api/* 契约）
+├─ Tauri 壳 (crates/app)  或  浏览器  或  手机配对
 │   └─ webview 加载 http://127.0.0.1:<random>/?token=<secret>
 │
 ├─ 本地 HTTP 服务 (axum, 127.0.0.1 + 随机端口 + 会话 token)
@@ -42,7 +44,9 @@
 │   ├─ session.rs     会话/消息/工具卡片持久化
 │   └─ server.rs      路由、鉴权、SSE
 │
-└─ web/index.html     单文件前端（视觉层沿用原 UI，JS 层接真实后端）
+├─ crates/ui (parable-ui)  Rust/WASM 前端（11 个内核文件 + 35 个功能模块，共 46 个 .rs / 约 5.2 万行）
+├─ crates/desktop (parable-desktop)  原生 Rust 桌面端（egui 0.38 / eframe，21 个源码文件 + 12 个页面模块）
+└─ web/index.html     页面壳：CSS + 静态 DOM（由 scripts/gen_ui_shell.py 生成），只加载 /pkg/app.js
 ```
 
 ### 数据流
@@ -68,6 +72,10 @@
 # 构建
 cargo build --release
 
+# 前端（Rust/WASM）：改了 crates/ui 之后重编 web/pkg/（需 wasm32-unknown-unknown target + wasm-bindgen 0.2.130）
+# 产物 web/pkg/{app.js,app_bg.wasm} 同时被 harness 内嵌进二进制，改完前端要重编 harness
+scripts/build-ui.sh
+
 # 启动（打印带 token 的 URL）
 ./target/release/parable --workspace /path/to/project
 
@@ -75,7 +83,28 @@ cargo build --release
 ./target/release/parable -p "把这个仓库的测试补齐" --workspace .
 ```
 
-桌面壳（Tauri v2，进程内起本地服务，窗口加载固定桌面端口 7789 的 HTTP UI）：
+原生桌面端（`crates/desktop`，crate 名 `parable-desktop`；egui 0.38 / eframe 0.38，**纯 Rust GUI，无 WebView/HTML/CSS/JS**）：
+进程内用 tokio runtime 启动现有 `harness::server::serve(token, config, port)`（127.0.0.1 随机端口 + 随机 token），
+界面全部走现有 HTTP / SSE `/api/*` 契约复用后端（不重写 agent 循环 / 工具 / 会话存储）：
+
+```bash
+cargo run -p parable-desktop                               # 启动原生窗口（自动选随机端口）
+cargo run -p parable-desktop -- --workspace /path/to/proj  # 指定工作区
+cargo run -p parable-desktop -- --port 7799 --token secret # 固定端口 / token（便于调试）
+cargo run -p parable-desktop -- --smoke-frames 40          # 自动渲染 N 帧后关窗（xvfb 冒烟）
+cargo test -p parable-desktop                              # 内核单测 + 接口层冒烟（进程内真实 harness）
+```
+
+- 功能对齐 Web UI：侧栏（新对话 / 插件 / 自动化 / 团队 / 使用统计 / 设置 / 会话列表：项目分组、时间线、搜索、置顶 / 归档 / 重命名 / 分叉 / 删除）、
+  聊天流（Markdown、代码块、思考块、工具调用折叠单行卡片 + diff / shell / read / search / todo 展示、权限审批、提问、计划审阅、附件、流式输出、停止）、
+  输入框（多行、中文 IME 安全 Enter 发送、模型选择、权限模式、思考强度、计划模式）、状态栏与统计浮层、Ctrl+K 命令面板、
+  设置窗口 21 个 tab（含供应商 / 模型、MCP、提示词、工作区权限、手机配对二维码、记忆与 Skills、用量、数据、归档、关于）、
+  使用统计页、深浅主题、中英 i18n。
+- 原生细节：加载 CJK 字体（Windows `msyh.ttc` 等 / Linux Noto CJK / macOS PingFang，可用 `PARABLE_CJK_FONT` 覆盖）；
+  链接用系统浏览器打开；复制粘贴；经典标题栏 + 程序化窗口图标（无额外资源文件）；窗口关闭 / 退出时停掉进程内 harness。
+- 已知限制与模块契约见 `crates/desktop/README.md`。
+
+桌面壳（Tauri v2，进程内起本地服务，窗口加载固定桌面端口 7789 的 HTTP UI；保留给网页 / 手机配对使用）：
 
 ```bash
 cargo run -p app
@@ -121,7 +150,29 @@ UI 里：设置 → 模型设置 → 添加供应商 → 填 Base URL / API Key 
 | `todo_write` | 只读 | 计划面板,status 白名单校验 |
 | `ask_user` | 只读 | 向用户提问并等待;会话中断时立即唤醒 |
 
-此外还有:`schedule_*`(定时任务)、`spawn_agent`/`agent_list`/`agent_interrupt`(子代理)、`computer_*`(浏览器观察/操作)、`plugin_*`(插件管理)——全部经过同一个权限网关。
+此外还有:`schedule_*`(定时任务)、`spawn_agent`/`agent_list`/`agent_interrupt`(子代理)、`team_outline_get`/`team_outline_apply`(查看与管理团队页的全局「团队大纲」结构)、`computer_*`(浏览器观察/操作)、`plugin_*`(插件管理)——全部经过同一个权限网关。
+
+### 智能体团队结构工具（`team_outline_get` / `team_outline_apply`）
+
+团队页的「团队大纲」是一份跨会话的全局数据（`~/.parable/team-outline.json`）：可有多支顶级队伍，每支可继续分叉子队伍，并挂载引用智能体库的成员节点。
+
+- `team_outline_get`（只读）：返回当前 `revision`、队伍/成员统计、完整的多级队伍树（含节点 id），并把成员解析为智能体库里的名称/描述/启用状态；同时返回可用智能体库列表。
+- `team_outline_apply`（写，原子批处理）：按 `ops` 顺序修改，单批最多 200 条，任一条失败整批不生效；支持 `create_team`、`update_team`、`delete_team`、`move_team`、`duplicate_team`、`add_agent`、`remove_agent`、`update_agent_node`。支持 `expected_revision` 乐观锁（与网页端保存共用同一把进程锁，冲突返回 `stale revision`）；新增队伍/成员自动生成唯一 id 并在结果中返回。
+
+### 文档工具（`doc_read` / `doc_create` / `doc_edit` / `doc_convert`）
+
+支持 `.docx` / `.xlsx` / `.pptx` / `.pdf` 的结构化读写与原地编辑；`doc_edit`
+的 `ops` 按顺序执行，任一操作失败时主文件保持原样（统一原子落盘）。
+
+| 格式 | `doc_create` blocks / 主要字段 | `doc_edit` 操作的 `op` |
+|---|---|---|
+| `.docx` | `blocks`: `h1`~`h4` / `p` / `bullet` / `numbered` / `page_break` / `table` | `append_blocks`、`insert_blocks`（`at` / `before` / `after`）、`set_paragraph_text`、`delete_paragraphs`、`set_table_cell`、`add_table_row`、`replace_text` |
+| `.xlsx` | `sheets`: `name` + `rows`（字符串以 `=` 开头写成公式） | `set_cells`（`=` 开头自动公式）、`add_sheet`、`rename_sheet`、`delete_sheet`、`append_rows`、`insert_rows`、`delete_rows`、`merge_cells`、`unmerge_cells`、`set_column_width`、`set_row_height` |
+| `.pptx` | `slides`: `title` + `bullets` | `add_slide`、`replace_text`（支持跨 run、指定 `slide`）、`delete_slide`、`move_slide` |
+| `.pdf` | `blocks`（同 docx 的文本块子集） | `merge`、`extract_pages`、`delete_pages`、`rotate_pages`、`reorder_pages` |
+
+`doc_read` 读取 `.pptx` 时按 `presentation.xml` 的真实页序输出；`doc_edit` 移动/删除
+幻灯片后 `doc_read` 看到的顺序同步更新。
 
 交付文件不再由工具声明:助手直接在回复正文用 Markdown 链接写工作区文件(如 `[报告.pdf](out/报告.pdf "说明")`),前端自动把这些本地文件链接渲染成文件卡片(预览 / 用默认应用打开 / 在文件夹中显示,超过 4 个折叠),走 `/api/files/open` 与文件预览面板。
 
@@ -155,11 +206,16 @@ UI 里：设置 → 模型设置 → 添加供应商 → 填 Base URL / API Key 
    较早的历史交给模型做结构化摘要，保留最近 6 条原文；切分点对齐 tool_use/tool_result
    分组，不会把会话切成 provider 拒绝的孤儿 tool_result。压缩结果落盘，重载不回滚。
 
-3. **桌面壳已接 Tauri v2**：`crates/app` 进程内启动 harness 服务，WebviewWindow 加载
+3. **原生 Rust 桌面端（`crates/desktop`，egui/eframe 0.38）**：纯 Rust GUI，无 WebView；进程内起 harness，
+   走 HTTP/SSE 复用全部后端能力；功能对齐 Web UI（侧栏 / 聊天流 / 输入框 / 21 个设置 tab / 插件 / 自动化 / 团队 /
+   使用统计 / 命令面板 / 手机配对二维码 / 深浅主题 / 中英 i18n）。Linux 上通过 `cargo check/test`、
+   单测与接口层冒烟、xvfb 渲染冒烟；Windows 实机运行验证由发布流程负责。
+
+4. **桌面壳已接 Tauri v2**（保留，网页 / 手机配对仍用）：`crates/app` 进程内启动 harness 服务，WebviewWindow 加载
    `http://127.0.0.1:<port>/?token=…`，关闭最后一个窗口时中断运行中的 turn。NSIS 安装包
    已构建并实测可启动；安装后无需源码目录即可显示页面（HTML 编译期内置兜底）。
 
-4. **MCP / Skills / Hooks 未实现（P4）；子代理与计划模式已实现**（含权限模式继承与
+5. **MCP / Skills / Hooks 未实现（P4）；子代理与计划模式已实现**（含权限模式继承与
    完成判定修复），但子代理不能再嵌套 spawn 子代理。
 
 ---
@@ -189,8 +245,19 @@ tool_result），已在开发中验证「流式文本 → tool_use → tool_resu
 crates/harness/     核心库 + parable 二进制
   src/provider/     anthropic.rs · openai.rs
   src/tools/        fs.rs · shell.rs · search.rs · web.rs
-crates/app/         桌面壳
-web/index.html      单文件前端（视觉层保留自原 UI）
+crates/app/         桌面壳（Tauri v2 + WebView）
+crates/desktop/     原生 Rust 桌面端（crate parable-desktop，egui/eframe，bin `parable-desktop`）
+  src/              内核：backend(进程内 harness)·net(HTTP)·sse·events(状态机)·state·theme(字体/主题)·i18n·qr·util·main
+  src/ui/           egui 页面：mod·widgets·markdown·statusbar·sidebar·chat_flow·chat_msg·chat_tools·chat_perm·
+                    composer·cmdk·settings·plugins·automation·team·usage
+  README.md         桌面端模块契约 / egui 0.38 要点 / 验证记录
+  tests/            backend_smoke.rs（进程内真实 harness 的接口层冒烟）
+crates/ui/          Rust/WASM 前端（crate parable-ui，46 个 .rs + i18n.json / pg.json）
+web/index.html      页面壳（CSS + 静态 DOM，加载 /pkg/app.js）
+web/pkg/            wasm-bindgen 产物（app.js + app_bg.wasm）
+web/mm/             旧思维导图画布 JS（旧前端已不再挂载；/mm/{file} 路由保留，未移植到 Rust）
+scripts/            build-ui.sh（wasm 构建）、gen_ui_shell.py（由 web/index.orig.html 生成壳页）
+docs/rust-ui-porting.md  前端移植契约 + 模块行号表 + 完成状态
 web/index.orig.html 原始 UI 备份
 tests/mock-llm.mjs  集成测试用 mock LLM
 PROMPT.md           本项目最初的构建提示词

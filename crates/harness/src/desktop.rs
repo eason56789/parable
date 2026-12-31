@@ -509,6 +509,7 @@ fn b64_encode(data: &[u8]) -> String {
     out
 }
 
+#[cfg(windows)]
 fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<String, HarnessError> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -523,6 +524,13 @@ fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<String, HarnessError> {
             .map_err(|e| HarnessError::Tool(format!("PNG 写入失败: {e}")))?;
     }
     Ok(b64_encode(&buf.into_inner()))
+}
+
+/// Non-Windows stand-in: screen capture is Windows-only, so no PNG is ever encoded here.
+#[cfg(not(windows))]
+#[allow(dead_code)]
+fn encode_png(_rgba: &[u8], _w: u32, _h: u32) -> Result<String, HarnessError> {
+    Err(HarnessError::Tool("desktop 抓屏仅在 Windows 构建中可用".into()))
 }
 
 // ============================================================ Windows 胶水

@@ -131,7 +131,9 @@ pub(crate) fn resolve_requested_workspace(requested: &str, fallback: &str) -> St
         std::env::current_dir().unwrap_or_default().join(p)
     };
     match abs.canonicalize() {
-        Ok(real) if real.is_dir() => real.to_string_lossy().into_owned(),
+        Ok(real) if real.is_dir() => {
+            crate::config::strip_verbatim_prefix(&real.to_string_lossy())
+        }
         _ => {
             tracing::warn!("workspace `{raw}` 不存在或不可读，回退默认工作区");
             fallback.to_string()
@@ -442,3 +444,20 @@ pub(crate) async fn update_team_task(
 
 // ===== ported from main (restored during 2026-12-05 merge repair) =====
 // restore_masked_pairs 已上移到 crate::config（automation.rs 与 tools/mod.rs 共用）。
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requested_workspace_drops_windows_verbatim_prefix() {
+        let dir = std::env::temp_dir();
+        let got = resolve_requested_workspace(&dir.to_string_lossy(), "");
+        assert!(!got.starts_with(r"\\?\"), "verbatim prefix leaked: {got}");
+        let canon = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(
+            got,
+            crate::config::strip_verbatim_prefix(&canon.to_string_lossy())
+        );
+    }
+}

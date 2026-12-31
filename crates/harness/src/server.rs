@@ -73,8 +73,6 @@ pub struct AppState {
     /// 本服务器实例的数据根目录（`serve_in` 的 home）。全局团队大纲等
     /// 非会话数据落在这里，保证测试与真实用户目录隔离。
     pub home_dir: std::path::PathBuf,
-    /// 串行化全局团队大纲的读-改-写。
-    pub team_outline_lock: Arc<tokio::sync::Mutex<()>>,
     /// Actual bound port (0 until `serve` resolves it); used by the Origin
     /// whitelist. Requests cannot arrive before it is set.
     pub port: std::sync::atomic::AtomicU16,
@@ -662,6 +660,9 @@ pub fn build_router(state: SharedState) -> Router {
         // 白名单文件名 + 磁盘优先 + 编译期 include_str! 兜底，与 index 一致；
         // 不需要鉴权（不含敏感信息，token 由页面注入到 window）。
         .route("/mm/{file}", get(mm_asset))
+        // Rust/WASM 前端产物（crates/ui → web/pkg/app.js + app_bg.wasm）。
+        // 与 /mm 一样：白名单 + 磁盘优先 + 编译期嵌入兜底，不含敏感信息，不需鉴权。
+        .route("/pkg/{file}", get(pkg_asset))
         .fallback(get(index))
         .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
@@ -737,7 +738,9 @@ fn apply_html_security_headers(headers: &mut axum::http::HeaderMap) {
     // 用该本地 IPC 协议承接 invoke（browser_rect / glass_native 等）。页面由
     // 本服务下发，不经过 Tauri 自动注入的 CSP，必须在这里显式放行，否则桌面
     // 端启动即报 CSP 拦截，原生毛玻璃与内嵌浏览器定位失效。
-    const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+    // `'wasm-unsafe-eval'`：Rust/WASM 前端用 WebAssembly.instantiateStreaming 实例化
+    // /pkg/app_bg.wasm，Chrome/WebView2 的 CSP 要求 script-src 显式放行 wasm 编译。
+    const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
         style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
         font-src 'self' data:; connect-src 'self' blob: data: https://api.github.com ipc: http://ipc.localhost; \
         object-src 'none'; frame-src 'none'; \
@@ -773,6 +776,44 @@ fn load_index() -> std::io::Result<String> {
     }
     // 安装后的桌面壳没有源码目录，使用内置页面；这样 exe 是自包含的。
     Ok(EMBEDDED.to_string())
+}
+
+/// Rust/WASM 前端产物：`app.js`（wasm-bindgen 胶水）与 `app_bg.wasm`（模块本体）。
+/// 白名单 + 磁盘优先 + 编译期嵌入兜底；未知文件 404，绝不回落成 index HTML。
+async fn pkg_asset(Path(file): Path<String>) -> Response {
+    let (mime, rel, body): (&str, &str, Vec<u8>) = match file.as_str() {
+        "app.js" => (
+            "text/javascript; charset=utf-8",
+            "web/pkg/app.js",
+            include_str!("../../../web/pkg/app.js").as_bytes().to_vec(),
+        ),
+        "app_bg.wasm" => (
+            "application/wasm",
+            "web/pkg/app_bg.wasm",
+            include_bytes!("../../../web/pkg/app_bg.wasm").to_vec(),
+        ),
+        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    };
+    let candidates = [
+        std::path::PathBuf::from(rel),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel),
+    ];
+    let bytes = candidates
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+        .unwrap_or(body);
+    let mut resp = (
+        [(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(mime))],
+        bytes,
+    )
+        .into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, must-revalidate"),
+    );
+    resp
 }
 
 /// 思维导图前端静态模块：白名单 + 磁盘优先 + 编译期嵌入兜底。
@@ -967,6 +1008,11 @@ pub async fn serve_in(
     home: Option<std::path::PathBuf>,
 ) -> anyhow::Result<(u16, SharedState, tokio::task::JoinHandle<()>)> {
     let home = home.unwrap_or_else(Config::home_dir);
+    // 内置技能（如 pdf）：随二进制打包，启动时补齐到用户技能目录；
+    // 已存在同名技能（用户改过/禁用/删除过）不覆盖。
+    if let Err(e) = crate::skills::ensure_builtin_skills_in(&home.join("skills")) {
+        tracing::warn!("install built-in skills failed: {e}");
+    }
     let hub = EventHub::new();
     let broker = Arc::new(PermissionBroker::new(hub.clone()));
     let questions = Arc::new(QuestionBroker::new());
@@ -1337,7 +1383,6 @@ pub async fn serve_in(
         terms,
         started_at: crate::event::now_ms(),
         home_dir: home.clone(),
-        team_outline_lock: Arc::new(tokio::sync::Mutex::new(())),
         port: std::sync::atomic::AtomicU16::new(0),
         public_url: RwLock::new(None),
     });

@@ -360,6 +360,7 @@ pub async fn list_free_models() -> Result<Vec<UpstreamModel>, HarnessError> {
 
 /// 指纹伪装客户端(OnceLock 缓存,构建只跑一次)。构建失败不再 expect
 /// panic——首次调用就崩整个进程;改为记日志降级,调用方拿到明确的通道错误。
+#[cfg(feature = "opencode-free")]
 fn wreq_client() -> Option<&'static wreq::Client> {
     use wreq::tls::TlsOptions;
     use wreq::Emulation;
@@ -419,12 +420,28 @@ impl OpenCodeFree {
     }
 }
 
+/// Response type of the fingerprint-spoofing transport. Without the `opencode-free`
+/// feature `HttpResp` is an uninhabited stand-in so the rest of the module still compiles.
+#[cfg(feature = "opencode-free")]
+pub type HttpResp = wreq::Response;
+
+#[cfg(not(feature = "opencode-free"))]
+pub struct HttpResp;
+
+#[cfg(not(feature = "opencode-free"))]
+impl HttpResp {
+    pub fn bytes_stream(&self) -> futures::stream::Empty<Result<bytes::Bytes, std::io::Error>> {
+        futures::stream::empty()
+    }
+}
+
 /// 一次发送（带指纹头）。返回响应体或错误分类。
+#[cfg(feature = "opencode-free")]
 async fn send_once(
     url: &str,
     body: &str,
     session: &str,
-) -> Result<(u16, String, Option<wreq::Response>), HarnessError> {
+) -> Result<(u16, String, Option<HttpResp>), HarnessError> {
     let client = wreq_client().ok_or_else(|| {
         HarnessError::Provider("opencode free: TLS 指纹客户端不可用(构建失败)".into())
     })?;
@@ -451,6 +468,19 @@ async fn send_once(
         let text = resp.text().await.unwrap_or_default();
         Ok((status, text, None))
     }
+}
+
+/// Non-`opencode-free` build: the free channel needs wreq's BoringSSL TLS fingerprint
+/// spoofing, which is not compiled in — report a clear error instead.
+#[cfg(not(feature = "opencode-free"))]
+async fn send_once(
+    _url: &str,
+    _body: &str,
+    _session: &str,
+) -> Result<(u16, String, Option<HttpResp>), HarnessError> {
+    Err(HarnessError::Provider(
+        "opencode free: this build was compiled without the `opencode-free` feature (wreq/BoringSSL)".into(),
+    ))
 }
 
 /// 429/403 的退避：overloaded 最多 8 次（800ms*n 封顶 4s + 0~250ms 抖动，

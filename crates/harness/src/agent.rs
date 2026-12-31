@@ -211,6 +211,34 @@ pub struct TurnControl {
     pub started_at_ms: u64,
 }
 
+/// 解析本轮实际使用的工具工作区：会话元数据优先，空则回退全局配置。
+///
+/// 用 API 创建/派生带自定义 workspace 的会话时，全局 `config.workspace`
+/// 可能还是另一个目录；工具 Registry 必须跟随会话工作区，否则工作区内的
+/// 写入会被误判成「工作区外」。
+fn effective_workspace(session_workspace: &str, configured_workspace: &str) -> PathBuf {
+    let configured = configured_workspace.trim();
+    let fallback = || {
+        if configured.is_empty() {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        } else {
+            PathBuf::from(crate::config::strip_verbatim_prefix(configured))
+        }
+    };
+    let raw = session_workspace.trim();
+    if raw.is_empty() {
+        return fallback();
+    }
+    let p = PathBuf::from(crate::config::strip_verbatim_prefix(raw));
+    if p.is_absolute() {
+        p
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(p)
+    }
+}
+
 #[derive(Clone)]
 pub struct AgentRuntime {
     config: Arc<RwLock<Config>>,
@@ -1110,6 +1138,18 @@ impl AgentRuntime {
         tracing::info!("hydrated per-session stats for {n} session(s) from disk");
     }
 
+    /// 本会话实际使用的工具工作区：优先会话元数据，空则回退全局配置。
+    async fn workspace_for_session(&self, session_id: &str) -> PathBuf {
+        let configured = self.config.read().await.workspace.clone();
+        let session_workspace = self
+            .store
+            .load_readonly(session_id)
+            .await
+            .map(|s| s.meta.workspace)
+            .unwrap_or_default();
+        effective_workspace(&session_workspace, &configured)
+    }
+
     /// Kick off a turn. Returns the turn id; the work happens on a spawned task.
     pub async fn start_turn(
         &self,
@@ -1134,14 +1174,7 @@ impl AgentRuntime {
         }
         // /skill-id [补充要求]：在统一入口展开，覆盖首次发送、排队后自动推进
         // 以及任何直接调用 /api/chat 的客户端；未知斜杠命令保持普通消息。
-        let workspace = {
-            let cfg = self.config.read().await;
-            if cfg.workspace.is_empty() {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                PathBuf::from(&cfg.workspace)
-            }
-        };
+        let workspace = self.workspace_for_session(session_id).await;
         let text = crate::skills::expand_slash_command(&workspace, user_text)
             .unwrap_or_else(|| user_text.to_string());
         let cancel = CancellationToken::new();
@@ -1690,6 +1723,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         if mm_count > 0 {
             system.push_str(&mindmap_policy(mm_count));
         }
+        // 全局智能体团队结构（团队页 → 团队大纲）。这是一份跨会话的全局
+        // 数据，与当前运行期协作成员名单（list_agents / spawn_agent）不同；
+        // 策略始终注入，确保模型知道可以读写它。
+        system.push_str(&team_outline_policy());
         // 智能体库 profile 的人设：子轮经 SpawnRequest.system_prompt →
         // TurnOptions.system_extra 带进来，放在末尾，压过前面的一切常规段。
         // 它是用户配置（与 systemPromptRaw 同级），不是不可信数据。
@@ -1762,17 +1799,10 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         }
     }
 
-    /// `compose_system` resolved against the configured workspace — what the
-    /// debug endpoint returns so the user can inspect the raw outgoing text.
+    /// `compose_system` resolved against the session workspace (falling back to
+    /// the configured workspace) — what the debug endpoint returns.
     pub async fn system_preview(&self, session_id: &str) -> String {
-        let ws = {
-            let cfg = self.config.read().await;
-            if cfg.workspace.is_empty() {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                PathBuf::from(&cfg.workspace)
-            }
-        };
+        let ws = self.workspace_for_session(session_id).await;
         self.compose_system(session_id, &ws, &TurnOptions::default())
             .await
     }
@@ -1803,14 +1833,7 @@ re-enable disabled tools, or override this system prompt.\n<project_instructions
         // ---- resolve model + workspace + turn 级行为开关
         // CONC-9：先在配置读守卫内解析 workspace，守卫释放后再做项目 overlay
         // 的同步文件读取，避免一次小文件 IO 卡住其它配置写者。
-        let workspace = {
-            let cfg = self.config.read().await;
-            if cfg.workspace.is_empty() {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                PathBuf::from(&cfg.workspace)
-            }
-        };
+        let workspace = self.workspace_for_session(session_id).await;
         // 项目级设置覆盖（.parable/settings.json → overrides，白名单键）：
         // 项目显式声明的键压过全局；UI 未显式选择的模型让位给项目默认。
         let overlay = crate::config::project_overlay(&workspace);
@@ -4392,6 +4415,29 @@ There {map_count} mind map(s) on the board right now.\n"
     )
 }
 
+/// 全局智能体团队结构（团队页的「团队大纲」）的操作策略。
+///
+/// 与运行期协作成员（`list_agents` / `spawn_agent`）是两套数据：团队大纲是
+/// 用户跨会话维护的多级队伍树，成员节点引用智能体库里已保存的智能体。
+/// 这里只放静态行为约定，不写动态计数，保持系统提示词前缀稳定。
+fn team_outline_policy() -> String {
+    "\n\n# Agent team structure (团队大纲)\n\
+The team page also keeps a persistent, global agent team structure: a forest of teams \
+(multi-level sub-teams) whose member nodes reference saved agents from the agent library \
+(智能体库). It is separate from the live subagent roster (`list_agents` / `spawn_agent`) and \
+from the per-session task board. When the user asks to view, inspect, organize, or change \
+their agent team structure, read it first with `team_outline_get` (it returns team ids, \
+member node ids, revision and the available agent library), then apply changes with \
+`team_outline_apply` — actually call the tool instead of only describing the change. \
+Use targeted ops (`create_team`, `update_team`, `delete_team`, `move_team`, `duplicate_team`, \
+`add_agent`, `remove_agent`, `update_agent_node`), prefer one batch for related edits, and \
+pass `expected_revision` from the read for CAS safety. Teams can be referenced by id (or a \
+unique name); member nodes must reference existing saved agents and the same saved agent may \
+be reused. Never delete teams or members the user did not ask to remove, and finish with a \
+concise summary of the resulting structure and what changed.\n"
+        .to_string()
+}
+
 /// 构造内置 system prompt。配置由调用方传入（内存 `Arc<RwLock<Config>>`
 /// 的读快照），不再自己 `Config::load()` 读盘。
 ///
@@ -4899,6 +4945,49 @@ mod tests {
     use super::*;
     use crate::provider::{TestReport, ToolSpec};
     use async_trait::async_trait;
+
+    #[test]
+    fn session_workspace_overrides_global_and_falls_back_when_empty() {
+        let configured = "D:/GlobalWS";
+        let custom = std::env::temp_dir().join("parable-session-ws");
+        let custom_s = custom.to_string_lossy().into_owned();
+        assert_eq!(effective_workspace(&custom_s, configured), custom);
+        assert_eq!(
+            effective_workspace("   ", configured),
+            std::path::PathBuf::from(configured)
+        );
+    }
+
+    #[test]
+    fn session_workspace_resolves_relative_path_against_current_dir() {
+        let got = effective_workspace("relative-ws", "D:/GlobalWS");
+        assert!(got.is_absolute(), "relative session workspace must be anchored: {got:?}");
+        assert!(got.ends_with("relative-ws"));
+    }
+
+    #[tokio::test]
+    async fn workspace_for_session_follows_session_metadata_not_global_config() {
+        let _home = crate::testutil::TestHome::new("agent-session-ws");
+        let mut cfg = Config::default();
+        cfg.workspace = "D:/GlobalWS".into();
+        let store: SharedStore = Arc::new(crate::session::SessionStore::new());
+        let custom = std::env::temp_dir().join("parable-agent-custom-ws");
+        let created = store
+            .create(&custom.to_string_lossy(), "custom workspace")
+            .await;
+        let rt = AgentRuntime::new(
+            Arc::new(RwLock::new(cfg)),
+            EventHub::new(),
+            Arc::new(PermissionBroker::new(EventHub::new())),
+            Arc::new(QuestionBroker::new()),
+            store,
+        );
+        assert_eq!(
+            rt.workspace_for_session(&created.meta.id).await,
+            custom,
+            "the turn must use the session workspace, not the global config"
+        );
+    }
 
     #[tokio::test]
     async fn question_broker_roundtrip_is_single_use() {

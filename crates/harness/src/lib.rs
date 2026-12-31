@@ -5,7 +5,35 @@ pub mod agents;
 pub mod computer;
 pub mod checkpoint;
 pub mod desktop;
+#[cfg(windows)]
 pub mod docs;
+/// Non-Windows stub for the Office document tools (`docs` is only compiled on Windows,
+/// where its document-format dependencies are available). Every entry point reports a
+/// clear "Windows only" tool error instead of failing to build.
+#[cfg(not(windows))]
+pub mod docs {
+    use crate::error::HarnessError;
+    use serde_json::Value;
+
+    fn unavailable() -> Result<super::tools::ToolOutcome, HarnessError> {
+        Err(HarnessError::Tool(
+            "Office 文档工具（doc_read/doc_create/doc_edit/doc_convert）仅在 Windows 构建中可用".into(),
+        ))
+    }
+
+    pub async fn doc_read(_a: &Value, _ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
+        unavailable()
+    }
+    pub async fn doc_create(_a: &Value, _ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
+        unavailable()
+    }
+    pub async fn doc_edit(_a: &Value, _ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
+        unavailable()
+    }
+    pub async fn doc_convert(_a: &Value, _ctx: &super::tools::ToolCtx) -> Result<super::tools::ToolOutcome, HarnessError> {
+        unavailable()
+    }
+}
 pub mod hooks;
 pub mod injection;
 pub mod mcp;
