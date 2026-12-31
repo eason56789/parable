@@ -11,7 +11,7 @@ use crate::settings;
 use crate::ui_kit;
 use crate::util::{self, esc, vbool, vnum, varr, vstr};
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
@@ -22,6 +22,50 @@ crate::gcell!(mp_prov: Vec<Value> = Vec::new());
 crate::gcell!(mp_sel: Option<String> = None);
 // Model selector list from `/api/models` (legacy `MODELS`, shared with settings_core).
 crate::gcell!(mp_models: Vec<Value> = Vec::new());
+
+thread_local! {
+    /// 供应商字段输入防抖定时器（对应旧 JS `mpDetail.tm`）。
+    static MP_SAVE_TIMER: Cell<i32> = const { Cell::new(0) };
+}
+
+/// 就地修改当前选中的供应商，并同步 `mp_prov` 与聊天选择器的 `MPROV` 副本。
+fn update_local_provider<F: FnOnce(&mut Value)>(f: F) -> Option<Value> {
+    let cur = mp_cur()?;
+    let id = vstr(&cur, "id");
+    let mut all = mp_prov();
+    let mut updated = None;
+    for p in all.iter_mut() {
+        if vstr(p, "id") == id {
+            f(p);
+            updated = Some(p.clone());
+            break;
+        }
+    }
+    if updated.is_some() {
+        set_mp_prov(all.clone());
+        crate::settings_core::set_mprov(all);
+    }
+    updated
+}
+
+fn clear_save_timer() {
+    MP_SAVE_TIMER.with(|t| {
+        let old = t.get();
+        if old != 0 {
+            dom::clear_timeout(old);
+            t.set(0);
+        }
+    });
+}
+
+fn debounce_push_provider(body: Value) {
+    clear_save_timer();
+    let id = dom::set_timeout(600, move || {
+        MP_SAVE_TIMER.with(|t| t.set(0));
+        push_provider(body);
+    });
+    MP_SAVE_TIMER.with(|t| t.set(id));
+}
 
 const MP_API: &[(&str, &str)] = &[
     ("anthropic", "Anthropic Messages (/v1/messages)"),
@@ -63,7 +107,8 @@ fn encode_uri(s: &str) -> String {
 
 /// Legacy `openSet(t)` — open the settings modal on the given tab.
 pub fn open_set(t: &str) {
-    let _tab = if t.is_empty() { "g" } else { t };
+    let tab = if t.is_empty() { "g" } else { t };
+    crate::settings_core::set_tab(tab.to_string());
     // settings_core owns the shared `tab`; nav()/panel() re-render the shell + page.
     crate::settings_core::nav();
     crate::pages_misc::panel();
@@ -699,9 +744,9 @@ pub fn mp_open_editor(idx: i32) {
     let ov_i = ov.clone();
     dom::on_event(&ov, "input", move |ev| {
         let Some(el) = dom::target_el(&ev) else { return };
-        let f = dom::get_attr(&el, "f");
+        let f = dom::data(&el, "f");
         let val = dom::val(&el);
-        if let Some(f) = f {
+        if !f.is_empty() {
             let mut d = draft_i.borrow_mut();
             match f.as_str() {
                 "id" => d.id = val.clone(),
@@ -712,8 +757,8 @@ pub fn mp_open_editor(idx: i32) {
                 _ => {}
             }
         }
-        let lv = dom::get_attr(&el, "lv");
-        if let Some(lv) = lv {
+        let lv = dom::data(&el, "lv");
+        if !lv.is_empty() {
             if let Ok(i) = lv.parse::<usize>() {
                 let mut d = draft_i.borrow_mut();
                 if i < d.levels.len() {
@@ -995,6 +1040,488 @@ pub fn model_label() -> String {
     }
 }
 
+// ------------------------------------------------------------------ page events
+
+/// 旧 JS `[data-mpren]`：供应商标题就地编辑。
+fn start_rename() {
+    let Some(p) = mp_cur() else { return };
+    let Some(h) = dom::by_id("mpname") else { return };
+    let old_name = mp_name(&p);
+    let pid = vstr(&p, "id");
+    let inp = dom::create("input");
+    dom::attr(&inp, "class", "mp-in");
+    dom::set_val(&inp, &old_name);
+    dom::style(&inp, "max-width", "260px");
+    let _ = h.replace_with_with_node_1(&inp);
+    dom::focus(&inp);
+    dom::select_all(&inp);
+
+    let done = Rc::new(Cell::new(false));
+    let fin: Rc<dyn Fn(bool)> = {
+        let inp = inp.clone();
+        let pid = pid.clone();
+        let old_name = old_name.clone();
+        let done = done.clone();
+        Rc::new(move |ok: bool| {
+            if done.get() {
+                return;
+            }
+            done.set(true);
+            let nn = dom::val(&inp).trim().to_string();
+            if ok && !nn.is_empty() && nn != old_name {
+                let mut icon = String::new();
+                if let Some(cur) = mp_cur() {
+                    if vstr(&cur, "icon").is_empty() {
+                        icon = nn
+                            .chars()
+                            .take(1)
+                            .collect::<String>()
+                            .to_uppercase();
+                    }
+                }
+                let name_local = nn.clone();
+                let icon_local = icon.clone();
+                update_local_provider(move |p| {
+                    p["name"] = json!(name_local);
+                    if !icon_local.is_empty() {
+                        p["icon"] = json!(icon_local);
+                    }
+                });
+                let mut body = json!({ "id": pid, "name": nn });
+                if !icon.is_empty() {
+                    body["icon"] = json!(icon);
+                }
+                push_provider(body);
+            } else {
+                mp_detail();
+            }
+        })
+    };
+
+    let fin_k = fin.clone();
+    dom::on_keydown(&inp, move |e: web_sys::KeyboardEvent| {
+        if e.key() == "Enter" {
+            e.prevent_default();
+            fin_k(true);
+        } else if e.key() == "Escape" {
+            e.prevent_default();
+            fin_k(false);
+        }
+    });
+    let fin_b = fin.clone();
+    dom::on_event(&inp, "blur", move |_| fin_b(true));
+}
+
+/// 单个模型连通性测试。
+fn test_one_model(btn: El, pid: String, mid: String) {
+    dom::add_cls(&btn, "busy");
+    api::spawn(async move {
+        match api::post("/providers/test", json!({ "provider_id": pid, "model": mid })).await {
+            Ok(r) => {
+                dom::rm_cls(&btn, "busy");
+                let ok = r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                dom::cls(&btn, "ok", ok);
+                dom::cls(&btn, "bad", !ok);
+                let base = i18n::t(if ok { "mp_test_ok" } else { "mp_test_fail" });
+                let msg = vstr(&r, "message");
+                let text = if msg.is_empty() {
+                    base
+                } else {
+                    format!("{base} · {msg}")
+                };
+                ui_kit::toast(&text);
+            }
+            Err(e) => {
+                dom::rm_cls(&btn, "busy");
+                dom::add_cls(&btn, "bad");
+                ui_kit::toast(&e);
+            }
+        }
+    });
+}
+
+/// 供应商整体测试连接。
+fn test_provider(btn: El) {
+    let Some(p) = mp_cur() else { return };
+    let pid = vstr(&p, "id");
+    dom::set_disabled(&btn, true);
+    let old = dom::get_text(&btn);
+    dom::text(&btn, "…");
+    api::spawn(async move {
+        match api::post("/providers/test", json!({ "provider_id": pid })).await {
+            Ok(r) => {
+                let ok = r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let msg = vstr(&r, "message");
+                let latency = r.get("latency_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let mut text = format!("{} {}", if ok { "✓" } else { "✗" }, msg);
+                if latency > 0.0 {
+                    text.push_str(&format!(" · {}ms", latency as i64));
+                }
+                ui_kit::toast(&text);
+                let ids: Vec<String> = r
+                    .get("models")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                if !ids.is_empty() {
+                    if let Some(p2) = mp_cur() {
+                        if varr(&p2, "models").is_empty() {
+                            let list: Vec<Value> = ids
+                                .iter()
+                                .map(|id| {
+                                    json!({
+                                        "id": id,
+                                        "name": id,
+                                        "context": 128000,
+                                        "vision": false,
+                                        "thinking": false,
+                                        "enabled": true
+                                    })
+                                })
+                                .collect();
+                            push_provider(json!({ "id": pid, "models": list }));
+                        }
+                    }
+                }
+            }
+            Err(e) => ui_kit::toast(&format!("✗ {e}")),
+        }
+        dom::set_disabled(&btn, false);
+        dom::text(&btn, &old);
+    });
+}
+
+/// 刷新当前供应商的模型目录。
+fn refresh_current() {
+    let Some(p) = mp_cur() else { return };
+    if vstr(&p, "api") == "opencode-free" {
+        ui_kit::toast(&i18n::t("mp_upstreaming"));
+        let pid = vstr(&p, "id");
+        let have: HashSet<String> = varr(&p, "models").iter().map(|m| vstr(m, "id")).collect();
+        let path = format!("/providers/{}/models", encode_uri(&pid));
+        api::spawn(async move {
+            match api::get(&path).await {
+                Ok(r) => {
+                    let list = r
+                        .get("models")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    if list.is_empty() {
+                        ui_kit::toast(&i18n::t("mp_upstream_none"));
+                        return;
+                    }
+                    let add: Vec<Value> = list
+                        .iter()
+                        .filter(|m| !have.contains(&vstr(m, "id")))
+                        .map(|m| {
+                            let id = vstr(m, "id");
+                            let name = {
+                                let n = vstr(m, "name");
+                                if n.is_empty() { id.clone() } else { n }
+                            };
+                            let ctx = {
+                                let c = vnum(m, "context", 0.0);
+                                if c > 0.0 { c } else { 128000.0 }
+                            };
+                            let raw_levels = varr(m, "levels");
+                            let levels: Vec<Value> =
+                                raw_levels.iter().map(|x| json!(util::to_str(x))).collect();
+                            json!({
+                                "id": id,
+                                "name": name,
+                                "context": ctx,
+                                "vision": vbool(m, "vision", false),
+                                "tools": true,
+                                "thinking": vbool(m, "thinking", false),
+                                "enabled": true,
+                                "max_output": 0,
+                                "levels": levels,
+                                "mapping": vstr(m, "mapping"),
+                                "structured": false,
+                                "native_search": false,
+                            })
+                        })
+                        .collect();
+                    if add.is_empty() {
+                        ui_kit::toast(&i18n::t("mp_refreshed"));
+                        return;
+                    }
+                    push_provider(json!({ "id": pid, "models": add }));
+                    ui_kit::toast(&i18n::t("mp_refreshed"));
+                }
+                Err(e) => ui_kit::toast(&e),
+            }
+        });
+    } else {
+        api::spawn(async {
+            refresh_model_catalog().await;
+            ui_kit::toast(&i18n::t("mp_refreshed"));
+        });
+    }
+}
+
+/// 设置页点击事件委托（旧 JS `$('#sp').addEventListener('click', ...)`，仅模型页生效）。
+fn on_sp_click(ev: web_sys::Event) {
+    if crate::settings_core::tab() != "m" {
+        return;
+    }
+    let Some(target) = dom::target_el(&ev) else { return };
+    let g = |sel: &str| dom::closest(&target, sel);
+
+    if let Some(sel) = g("[data-mpsel]") {
+        set_mp_sel(Some(dom::data(&sel, "mpsel")));
+        mp_list();
+        mp_detail();
+        return;
+    }
+
+    if let Some(eye) = g("[data-mpeye]") {
+        if let Some(inp) = eye.parent_element().and_then(|par| dom::qs_in(&par, "input")) {
+            let show = dom::get_attr(&inp, "type").as_deref() == Some("password");
+            dom::attr(&inp, "type", if show { "text" } else { "password" });
+            dom::html(&eye, &icons::ic(if show { "eyeoff" } else { "eye" }));
+        }
+        return;
+    }
+
+    if let Some(mt) = g("[data-mpm]") {
+        let idx = dom::data(&mt, "mpm").parse::<usize>().unwrap_or(usize::MAX);
+        let Some(p) = mp_cur() else { return };
+        let models = varr(&p, "models");
+        let Some(m) = models.get(idx) else { return };
+        let mid = vstr(m, "id");
+        let cur = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let next = !cur;
+        update_local_provider(move |p| {
+            if let Some(arr) = p.get_mut("models").and_then(|v| v.as_array_mut()) {
+                if let Some(mm) = arr.get_mut(idx) {
+                    mm["enabled"] = json!(next);
+                }
+            }
+        });
+        push_provider(json!({
+            "id": vstr(&p, "id"),
+            "models": [{ "id": mid, "enabled": next }]
+        }));
+        return;
+    }
+
+    if let Some(me) = g("[data-mpmedit]") {
+        let idx = dom::data(&me, "mpmedit").parse::<i32>().unwrap_or(-1);
+        mp_open_editor(idx);
+        return;
+    }
+
+    if let Some(md) = g("[data-mpmdel]") {
+        let idx = dom::data(&md, "mpmdel").parse::<usize>().unwrap_or(usize::MAX);
+        let Some(p) = mp_cur() else { return };
+        let models = varr(&p, "models");
+        let Some(m) = models.get(idx) else { return };
+        let name = {
+            let n = vstr(m, "name");
+            if n.is_empty() { vstr(m, "id") } else { n }
+        };
+        let msg = i18n::tf("mp_del_model", &[("n", &name)]);
+        let pid = vstr(&p, "id");
+        let mid = vstr(m, "id");
+        ui_kit::confirm_box(&msg, move |ok| {
+            if ok {
+                push_provider(json!({
+                    "id": pid,
+                    "models": [{ "id": mid, "deleted": true }]
+                }));
+            }
+        });
+        return;
+    }
+
+    if g("[data-mppdel]").is_some() {
+        let Some(p) = mp_cur() else { return };
+        let msg = i18n::tf("mp_del_confirm", &[("n", &mp_name(&p))]);
+        let pid = vstr(&p, "id");
+        ui_kit::confirm_box(&msg, move |ok| {
+            if !ok {
+                return;
+            }
+            let pid = pid.clone();
+            api::spawn(async move {
+                match api::patch(
+                    "/config",
+                    json!({ "providers": [{ "id": pid, "deleted": true }] }),
+                )
+                .await
+                {
+                    Ok(_) => {
+                        set_mp_sel(None);
+                        ui_kit::toast(&i18n::t("mp_deleted"));
+                        load_providers().await;
+                        load_models().await;
+                        mp_list();
+                        mp_detail();
+                    }
+                    Err(e) => ui_kit::toast(&e),
+                }
+            });
+        });
+        return;
+    }
+
+    if g("[data-mpgetkey]").is_some() {
+        dom::prevent(&ev);
+        let Some(p) = mp_cur() else { return };
+        let api_fmt = {
+            let a = vstr(&p, "api");
+            if a.is_empty() { "anthropic".to_string() } else { a }
+        };
+        let host = web_sys::Url::new(&vstr(&p, "base_url"))
+            .ok()
+            .map(|u| u.hostname().to_lowercase())
+            .unwrap_or_default();
+        let is_deepseek = vstr(&p, "id") == "deepseek"
+            || host == "deepseek.com"
+            || host.ends_with(".deepseek.com");
+        let url = if is_deepseek {
+            "https://platform.deepseek.com/api_keys"
+        } else if api_fmt == "anthropic" {
+            "https://console.anthropic.com/settings/keys"
+        } else if api_fmt == "opencode-free" {
+            "https://opencode.ai/docs"
+        } else {
+            "https://platform.openai.com/api-keys"
+        };
+        crate::sp_core::open_external(url);
+        return;
+    }
+
+    if g("[data-mpp]").is_some() {
+        let Some(p) = mp_cur() else { return };
+        let cur = p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let next = !cur;
+        update_local_provider(move |p| p["enabled"] = json!(next));
+        push_provider(json!({ "id": vstr(&p, "id"), "enabled": next }));
+        return;
+    }
+
+    if g("[data-mpren]").is_some() {
+        start_rename();
+        return;
+    }
+
+    if let Some(mt) = g("[data-mpmtest]") {
+        let idx = dom::data(&mt, "mpmtest").parse::<usize>().unwrap_or(usize::MAX);
+        let Some(p) = mp_cur() else { return };
+        let models = varr(&p, "models");
+        let Some(m) = models.get(idx) else { return };
+        test_one_model(mt, vstr(&p, "id"), vstr(m, "id"));
+        return;
+    }
+
+    if g("[data-mpaddm]").is_some() {
+        mp_open_editor(-1);
+        return;
+    }
+
+    if g("[data-mpup]").is_some() {
+        mp_fetch_upstream();
+        return;
+    }
+
+    if g("[data-mpaddp]").is_some() {
+        let id = format!("p{}", dom::now_ms() as i64);
+        let id2 = id.clone();
+        let body = json!({
+            "providers": [{
+                "id": id,
+                "name": i18n::t("mp_newp"),
+                "color": "#64748b",
+                "icon": "+",
+                "enabled": true,
+                "base_url": "",
+                "api": "anthropic",
+                "key": "",
+                "models": []
+            }]
+        });
+        api::spawn(async move {
+            match api::patch("/config", body).await {
+                Ok(_) => {
+                    set_mp_sel(Some(id2));
+                    refresh_model_catalog().await;
+                }
+                Err(e) => ui_kit::toast(&e),
+            }
+        });
+        return;
+    }
+
+    if let Some(test) = g("[data-mptest]") {
+        test_provider(test);
+        return;
+    }
+
+    if g("[data-mprefresh]").is_some() {
+        refresh_current();
+        return;
+    }
+}
+
+/// 设置页输入事件委托（旧 JS `$('#sp').addEventListener('input', ...)`）。
+fn on_sp_input(ev: web_sys::Event) {
+    if crate::settings_core::tab() != "m" {
+        return;
+    }
+    let Some(target) = dom::target_el(&ev) else { return };
+    let Some(f) = dom::closest(&target, "[data-mpf]") else { return };
+    let k = dom::data(&f, "mpf");
+    if k.is_empty() {
+        return;
+    }
+    let val = dom::val(&f);
+    let Some(p) = mp_cur() else { return };
+    let pid = vstr(&p, "id");
+    let val_local = val.clone();
+    let k_local = k.clone();
+    update_local_provider(move |p| {
+        p[k_local.as_str()] = Value::String(val_local);
+    });
+    if k == "name" {
+        if let Some(h) = dom::by_id("mpname") {
+            let shown = if val.is_empty() { i18n::t("mp_newp") } else { val.clone() };
+            dom::text(&h, &shown);
+        }
+        mp_list();
+    }
+    let mut body = json!({ "id": pid });
+    body[k.as_str()] = Value::String(val);
+    debounce_push_provider(body);
+}
+
+/// 设置页 change 事件委托（旧 JS `$('#sp').addEventListener('change', ...)`）。
+fn on_sp_change(ev: web_sys::Event) {
+    if crate::settings_core::tab() != "m" {
+        return;
+    }
+    let Some(target) = dom::target_el(&ev) else { return };
+    let Some(f) = dom::closest(&target, "[data-mpf]") else { return };
+    let k = dom::data(&f, "mpf");
+    if k.is_empty() {
+        return;
+    }
+    let val = dom::val(&f);
+    let Some(p) = mp_cur() else { return };
+    let pid = vstr(&p, "id");
+    let val_local = val.clone();
+    let k_local = k.clone();
+    update_local_provider(move |p| {
+        p[k_local.as_str()] = Value::String(val_local);
+    });
+    clear_save_timer();
+    let mut body = json!({ "id": pid });
+    body[k.as_str()] = Value::String(val);
+    push_provider(body);
+}
+
 // ------------------------------------------------------------------ init
 
 pub fn init() {
@@ -1008,5 +1535,11 @@ pub fn init() {
                 close_set();
             }
         });
+    }
+    // 模型设置页：整个设置内容区做事件委托，页面每次重绘都无需重新绑定。
+    if let Some(sp) = dom::by_id("sp") {
+        dom::on_event(&sp, "click", on_sp_click);
+        dom::on_event(&sp, "input", on_sp_input);
+        dom::on_event(&sp, "change", on_sp_change);
     }
 }
