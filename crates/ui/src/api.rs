@@ -235,3 +235,45 @@ pub fn close_sse(es: EventSource) {
 pub fn parse_event(data: &str) -> Value {
     parse_json(data)
 }
+
+/// Join two 'static Value-returning futures concurrently via JS Promise.all.
+/// Both futures start together; failures become Value::Null.
+pub async fn join2_value<A, B>(a: A, b: B) -> (Value, Value)
+where
+    A: std::future::Future<Output = Value> + 'static,
+    B: std::future::Future<Output = Value> + 'static,
+{
+    let pa = wasm_bindgen_futures::future_to_promise(async move {
+        Ok(wasm_bindgen::JsValue::from_str(&a.await.to_string()))
+    });
+    let pb = wasm_bindgen_futures::future_to_promise(async move {
+        Ok(wasm_bindgen::JsValue::from_str(&b.await.to_string()))
+    });
+    let arr = js_sys::Array::new();
+    arr.push(&pa);
+    arr.push(&pb);
+    let both = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::all(&arr)).await;
+    let decode = |idx: u32| -> Value {
+        both.as_ref()
+            .ok()
+            .and_then(|v| js_sys::Array::from(v).get(idx).as_string())
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or(Value::Null)
+    };
+    (decode(0), decode(1))
+}
+
+/// Join two unit-returning async actions concurrently (best-effort; errors ignored).
+pub async fn join_unit<A, B>(a: A, b: B)
+where
+    A: std::future::Future<Output = ()> + 'static,
+    B: std::future::Future<Output = ()> + 'static,
+{
+    let pa = wasm_bindgen_futures::future_to_promise(async move { a.await; Ok(wasm_bindgen::JsValue::NULL) });
+    let pb = wasm_bindgen_futures::future_to_promise(async move { b.await; Ok(wasm_bindgen::JsValue::NULL) });
+    let arr = js_sys::Array::new();
+    arr.push(&pa);
+    arr.push(&pb);
+    let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::all(&arr)).await;
+}
+

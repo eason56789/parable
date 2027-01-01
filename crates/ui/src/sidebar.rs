@@ -741,7 +741,7 @@ pub fn is_compact_summary_parts(parts: &Value) -> bool {
 
 /// 预取会话的全部压缩归档正文（GET /sessions/{id}/compactions/{cid}）。
 /// 返回 { [archiveId]: StoredMessage[] | null }（失败记 null，分隔条仍显示）。
-pub async fn fetch_compaction_archives(sid: &str, compactions: &Value) -> Value {
+pub async fn fetch_compaction_archives(sid: String, compactions: &Value) -> Value {
     let mut out = serde_json::Map::new();
     let list: Vec<Value> = varr(compactions, "")
         .into_iter()
@@ -750,22 +750,46 @@ pub async fn fetch_compaction_archives(sid: &str, compactions: &Value) -> Value 
     if sid.is_empty() || list.is_empty() {
         return Value::Object(out);
     }
-    // 无 futures crate：顺序 await（旧实现 Promise.all，语义等价，仅并行度不同）。
-    for c in list {
-        let cid = vstr(&c, "id");
+    let sid = sid.as_str();
+    // 并行发起所有归档请求（切换对话时若有多个压缩点，串行 await 会逐个 RTT 累加）。
+    // 用 JS Promise.allSettled 并发执行、单条失败不影响其它条目。
+    let js_arr = js_sys::Array::new();
+    let mut cids: Vec<String> = Vec::with_capacity(list.len());
+    for c in &list {
+        let cid = vstr(c, "id");
         let path = format!(
             "/sessions/{}/compactions/{}",
             js_sys::encode_uri_component(sid),
             js_sys::encode_uri_component(&cid)
         );
-        let msgs = match api::get(&path).await {
-            Ok(v) => v
-                .get("archive")
-                .and_then(|a| a.get("messages"))
-                .cloned()
-                .unwrap_or(Value::Null),
-            Err(_) => Value::Null,
-        };
+        cids.push(cid);
+        // 把 Rust async 转成 JS Promise，交给浏览器并发调度。
+        // 结果统一编码成 JSON 字符串，避免 JsValue <-> serde_json::Value 来回转换。
+        let p = wasm_bindgen_futures::future_to_promise(async move {
+            let fut = api::get(&path);
+            let msgs = match fut.await {
+                Ok(v) => v
+                    .get("archive")
+                    .and_then(|a| a.get("messages"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                Err(_) => Value::Null,
+            };
+            Ok(wasm_bindgen::JsValue::from_str(&msgs.to_string()))
+        });
+        js_arr.push(&p);
+    }
+    let settled = js_sys::Promise::all_settled(&js_arr);
+    let results = wasm_bindgen_futures::JsFuture::from(settled).await;
+    for (i, cid) in cids.into_iter().enumerate() {
+        let msgs = results
+            .as_ref()
+            .ok()
+            .map(|r| js_sys::Array::from(r).get(i as u32))
+            .and_then(|s| js_sys::Reflect::get(&s, &"value".into()).ok())
+            .and_then(|v| v.as_string())
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or(Value::Null);
         out.insert(cid, msgs);
     }
     Value::Object(out)

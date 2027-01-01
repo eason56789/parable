@@ -182,11 +182,11 @@ pub async fn open_session(id: &str, focus_msg: Option<String>) -> Result<(), Str
     crate::chat_run::set_pending_interrupt(false);
     crate::chat_run::sync();
 
+    // 切换对话不再等 300ms 淡出动画：历史消息 DOM 由下面直接重建，
+    // 等待只是把整个加载链路平白拖慢 300ms（在频繁切会话时尤其明显）。
     if dom::body_has_cls("chat") {
         if let Some(f) = feed() { dom::add_cls(&f, "fo"); }
         if let Some(t) = dom::by_id("ttl") { dom::add_cls(&t, "fo"); }
-        crate::util::sleep(crate::settings::a_ms(300.0) as i32).await;
-        if my != open_tok() { return Ok(()); }
     }
 
     let cv = state::convs().into_iter().find(|c| vstr(c, "id") == id).unwrap_or(Value::Null);
@@ -199,7 +199,8 @@ pub async fn open_session(id: &str, focus_msg: Option<String>) -> Result<(), Str
 
     let minimal = vbool(&res, "minimalMode", vbool(&cv, "mn", false));
     crate::settings::set_s(|s| s.minimal = minimal);
-    crate::settings::apply(true);
+    // 本会话的 minimalMode 只是视图状态，不要触发 300ms 防抖后的 PATCH /api/config
+    crate::settings::apply(false);
 
     // 计划模式草稿/版本刷新（plan.rs 仍是 stub，缺口见汇报）；侧边栏绑定到对话、
     // 状态栏回填（sp_core.rs / workspace.rs 仍是 stub，缺口见汇报）。
@@ -226,10 +227,18 @@ pub async fn open_session(id: &str, focus_msg: Option<String>) -> Result<(), Str
     let turn_stats = vget(&res, "turnStats");
     let compactions = varr(&res, "compactions");
 
+    // 检查点与压缩归档互不依赖：并行发起，避免 2 个 RTT 串行叠加。
+    let id_owned = id.to_string();
+    let id_ar = id.to_string();
+    let cv_owned = Value::Array(compactions.clone());
+    let ck_fut = async move { api::get(&format!("/sessions/{}/checkpoints", id_owned)).await.unwrap_or(Value::Null) };
+    let ar_fut = async move { crate::sidebar::fetch_compaction_archives(id_ar, &cv_owned).await };
+    let (ckr, archives) = crate::api::join2_value(ck_fut, ar_fut).await;
+
     // 检查点（只留有实际改动的回合），按 turn 精确挂载 + 时间范围兜底。
     let mut ck_by_turn: HashMap<String, Value> = HashMap::new();
     let mut ck_fallback: Vec<Value> = Vec::new();
-    if let Ok(ckr) = api::get(&format!("/sessions/{}/checkpoints", id)).await {
+    if !ckr.is_null() {
         for c in varr(&ckr, "checkpoints") {
             let files: Vec<Value> = varr(&c, "files").into_iter()
                 .filter(|f| { let st = vstr(f, "status"); st != "unchanged" && st != "gone" })
@@ -242,10 +251,6 @@ pub async fn open_session(id: &str, focus_msg: Option<String>) -> Result<(), Str
             ck_fallback.push(c2);
         }
     }
-
-    // 压缩归档正文一并取回（默认展开铺在时间线里）。
-    let compactions_val = Value::Array(compactions.clone());
-    let archives = crate::sidebar::fetch_compaction_archives(id, &compactions_val).await;
     if my != open_tok() || state::gen_now() != gen + 1 { return Ok(()); }
     if state::conv_id() != id { return Ok(()); }
 
@@ -725,8 +730,11 @@ pub async fn open_session(id: &str, focus_msg: Option<String>) -> Result<(), Str
         }
     }
 
-    crate::chat_queue::q_load().await;
-    crate::events::restore_pending().await;
+    // 队列与全局待办互不依赖，并行拉取。
+    crate::api::join_unit(
+        crate::chat_queue::q_load(),
+        crate::events::restore_pending(),
+    ).await;
     Ok(())
 }
 
