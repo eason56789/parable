@@ -1609,10 +1609,7 @@ type KeyClose = Rc<RefCell<Option<Closure<dyn Fn(KeyboardEvent)>>>>;
 
 fn modal_close(ov: &El, cb: &KeyClose) {
     if let Some(c) = cb.borrow().as_ref() {
-        let _ = dom::doc().remove_event_listener_with_callback(
-            "keydown",
-            c.as_ref().unchecked_ref(),
-        );
+        let _ = dom::doc_off("keydown", c.as_ref());
     }
     dom::remove(ov);
 }
@@ -1629,10 +1626,7 @@ pub fn sp_cookie_import() {
         if ev.key() == "Escape" {
             ev.stop_propagation();
             if let Some(c) = on_key_c.borrow().as_ref() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    c.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", c.as_ref());
             }
             dom::remove(&ov_c);
         }
@@ -1885,10 +1879,7 @@ pub fn sp_cookie_paste() {
         if ev.key() == "Escape" {
             ev.stop_propagation();
             if let Some(c) = on_key_c.borrow().as_ref() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    c.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", c.as_ref());
             }
             dom::remove(&ov_c);
         }

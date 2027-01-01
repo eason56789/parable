@@ -31,6 +31,9 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 reqwest = { workspace = true }
 bytes = { workspace = true }
+# 静态资源 gzip 压缩（仅 /、/pkg/*、/mm/* 三个 handler 内使用，不挂全局压缩中间件，
+# 避免缓冲/压缩 /api/*/events 的 SSE 流）。
+flate2 = "1"
 eventsource-stream = { workspace = true }
 async-stream = { workspace = true }
 similar = { workspace = true }

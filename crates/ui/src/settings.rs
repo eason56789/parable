@@ -231,6 +231,16 @@ thread_local! {
 pub fn s() -> Settings {
     SETTINGS.with(|c| c.borrow().clone())
 }
+
+/// Cheap read-only accessor: clone only the `lang` string instead of the whole Settings.
+pub fn lang() -> String {
+    SETTINGS.with(|c| c.borrow().lang.clone())
+}
+
+/// Run a closure against an immutable borrow of the settings without cloning the struct.
+pub fn with<R>(f: impl FnOnce(&Settings) -> R) -> R {
+    SETTINGS.with(|c| f(&c.borrow()))
+}
 pub fn set_s<F: FnOnce(&mut Settings)>(f: F) {
     SETTINGS.with(|c| f(&mut c.borrow_mut()));
 }

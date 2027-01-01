@@ -907,11 +907,20 @@ pub async fn branch_chat(sid: &str, at: Option<f64>, title: Option<String>) {
     }
     let zh = settings::s().lang == "zh";
     let suffix = if zh { " · 分支" } else { " · Branch" };
-    let conv_title = vstr(&state::conv_field("title"), "title");
-    let title = title.unwrap_or_else(|| format!("{conv_title}{suffix}"));
+    let conv_title = state::conv_field("title").as_str().unwrap_or("").to_string();
+    let title = title.unwrap_or_else(|| {
+        let base = conv_title.trim();
+        let base = if base.is_empty() {
+            if zh { "未命名对话" } else { "Untitled chat" }
+        } else {
+            base
+        };
+        format!("{base}{suffix}")
+    });
     let mut body = json!({"session_id": sid, "title": title});
     if let Some(a) = at {
-        body["at"] = json!(a);
+        // /session/fork 的 at 为整数消息下标；f64 序列化成 1.0 会被服务端 serde 拒绝（422）。
+        body["at"] = json!(a.round() as u64);
     }
 
     match api::post("/session/fork", body).await {
@@ -1203,4 +1212,17 @@ pub fn init() {
     });
 
     listen_win("resize", move |_ev| close_chat_menu());
+
+    // Esc closes the session context menu (outside click already does).
+    listen_doc("keydown", move |ev| {
+        if let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() {
+            if ke.key() == "Escape" {
+                if let Some(cm) = dom::by_id("cm") {
+                    if dom::has_cls(&cm, "open") && !dom::has_cls(&cm, "ivmenu") {
+                        close_chat_menu();
+                    }
+                }
+            }
+        }
+    });
 }

@@ -799,7 +799,10 @@ pub(crate) async fn delete_session(
     Path(id): Path<String>,
 ) -> Response {
     match state.store.delete(&id).await {
-        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Ok(()) => {
+            state.agent.forget_stats(&id).await;
+            Json(json!({"ok": true})).into_response()
+        }
         Err(e) => server_error(e),
     }
 }
@@ -955,6 +958,7 @@ pub(crate) async fn clear_all_sessions(State(state): State<SharedState>) -> Resp
     let mut n = 0usize;
     for s in &list {
         if state.store.delete(&s.id).await.is_ok() {
+            state.agent.forget_stats(&s.id).await;
             n += 1;
         }
     }

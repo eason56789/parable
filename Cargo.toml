@@ -37,3 +37,22 @@ toml = "0.8"
 sha2 = "0.10"
 hex = "0.4"
 clap = { version = "4", features = ["derive"] }
+
+# WASM 前端（crates/ui）专用发布画像：体积优先。
+# 独立 profile 名是因为 [profile.release.package.*] override 不支持 lto，
+# 构建脚本通过 `--profile ui-release` 选用本画像。
+[profile.ui-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+# 原生桌面二进制（crates/desktop / crates/harness）发布画像：
+# 不降 opt-level、不 panic=abort；thin LTO + 单 codegen-unit + strip 符号。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

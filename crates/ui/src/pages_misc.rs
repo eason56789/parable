@@ -24,6 +24,7 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement, HtmlImag
 crate::gcell!(cur_tab: String = "g".into());
 crate::gcell!(pvs: Option<Rc<stream::Sig>> = None);
 crate::gcell!(v_poll: Option<i32> = None);
+crate::gcell!(srv_poll: Option<i32> = None);
 crate::gcell!(srp_pick: bool = false);
 
 // --------------------------------------------------------------------------
@@ -1227,7 +1228,13 @@ fn paint_ct(ct: &El, c: &Row) {
                     } else {
                         util::to_str(o.get(1).unwrap_or(&a))
                     };
-                    let on = if a == v { "on" } else { "" };
+                    // 数值选项（如 lvl: 0/1/2/3 整数）与 settings 中的 f64 值需按数值比较，
+                    // 否则 serde_json 的 Number 整数/浮点不相等，选中态永远不显示。
+                    let same = match (a.as_f64(), v.as_f64()) {
+                        (Some(x), Some(y)) => (x - y).abs() < 1e-9,
+                        _ => a == v,
+                    };
+                    let on = if same { "on" } else { "" };
                     format!("<button data-v=\"{}\" class=\"{}\">{}</button>", util::esc(&util::to_str(&a)), on, util::esc(&n))
                 })
                 .collect::<String>();
@@ -2192,11 +2199,20 @@ fn paint_server(ct: &El) {
         if let Ok(st) = api::get("/status").await { paint_meta_c(st); }
     });
 
+    // 重绘服务端页时先清掉上一轮的 1s 轮询，避免多个定时器叠加（原先句柄被丢弃，
+    // 反复进出该子页会累积 N 个 1s 定时器，并拖住旧面板 DOM）。
+    if let Some(old) = srv_poll() {
+        dom::clear_interval(old);
+    }
     let ct_c = ct.clone();
     let meta_c2 = meta.clone();
     let paint_meta_c2 = paint_meta.clone();
     let timer = dom::set_interval(1000, move || {
         if !dom::contains(&ct_c, &meta_c2) {
+            if let Some(id) = srv_poll() {
+                dom::clear_interval(id);
+            }
+            set_srv_poll(None);
             return;
         }
         let pm = paint_meta_c2.clone();
@@ -2204,7 +2220,7 @@ fn paint_server(ct: &El) {
             if let Ok(st) = api::get("/status").await { pm(st); }
         });
     });
-    let _ = timer;
+    set_srv_poll(Some(timer));
 
     dom::on_click0(&opweb, move || {
         let origin = dom::win().location().origin().unwrap_or_default();

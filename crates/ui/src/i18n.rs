@@ -10,52 +10,59 @@ thread_local! {
     static PG: RefCell<Option<Value>> = const { RefCell::new(None) };
 }
 
-fn table() -> Value {
+/// Run `f` against a shared borrow of the i18n table without deep-cloning it.
+/// The table is parsed lazily on first use; a parse failure leaves `Value::Null`,
+/// matching the original fallback behaviour.
+fn with_l<R>(f: impl FnOnce(&Value) -> R) -> R {
     L.with(|c| {
         let mut g = c.borrow_mut();
         if g.is_none() {
             *g = Some(serde_json::from_str(include_str!("i18n.json")).unwrap_or(Value::Null));
         }
-        g.clone().unwrap_or(Value::Null)
+        let null = Value::Null;
+        f(g.as_ref().unwrap_or(&null))
     })
 }
 
-fn pg_table() -> Value {
+/// Same as [`with_l`], for the page-blurb table.
+fn with_pg<R>(f: impl FnOnce(&Value) -> R) -> R {
     PG.with(|c| {
         let mut g = c.borrow_mut();
         if g.is_none() {
             *g = Some(serde_json::from_str(include_str!("pg.json")).unwrap_or(Value::Null));
         }
-        g.clone().unwrap_or(Value::Null)
+        let null = Value::Null;
+        f(g.as_ref().unwrap_or(&null))
     })
 }
 
 /// `t(key)` — current language, falling back to zh, then to the key itself.
 pub fn t(key: &str) -> String {
-    let lang = crate::settings::s().lang;
-    t_in(&lang, key)
+    t_in(&crate::settings::lang(), key)
 }
 
 pub fn t_in(lang: &str, key: &str) -> String {
-    let tbl = table();
-    for l in [lang, "zh"] {
-        if let Some(Value::String(s)) = tbl.get(l).and_then(|m| m.get(key)) {
-            return s.clone();
+    with_l(|tbl| {
+        for l in [lang, "zh"] {
+            if let Some(Value::String(s)) = tbl.get(l).and_then(|m| m.get(key)) {
+                return s.clone();
+            }
         }
-    }
-    key.to_string()
+        key.to_string()
+    })
 }
 
 /// `t(key)` for array-valued keys (`g` greetings, `chips`, `cp`, `md`).
 pub fn t_arr(key: &str) -> Vec<String> {
-    let lang = crate::settings::s().lang;
-    let tbl = table();
-    for l in [lang.as_str(), "zh"] {
-        if let Some(Value::Array(a)) = tbl.get(l).and_then(|m| m.get(key)) {
-            return a.iter().map(crate::util::to_str).collect();
+    let lang = crate::settings::lang();
+    with_l(|tbl| {
+        for l in [lang.as_str(), "zh"] {
+            if let Some(Value::Array(a)) = tbl.get(l).and_then(|m| m.get(key)) {
+                return a.iter().map(crate::util::to_str).collect();
+            }
         }
-    }
-    Vec::new()
+        Vec::new()
+    })
 }
 
 /// `t(key).replace('{a}', av).replace('{b}', bv)...`
@@ -69,14 +76,15 @@ pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
 
 /// `PG[lang][name]` page blurb -> (title, description); falls back to zh.
 pub fn pg(name: &str) -> (String, String) {
-    let lang = crate::settings::s().lang;
-    let tbl = pg_table();
-    for l in [lang.as_str(), "zh"] {
-        if let Some(Value::Array(a)) = tbl.get(l).and_then(|m| m.get(name)) {
-            let title = a.first().map(crate::util::to_str).unwrap_or_default();
-            let desc = a.get(1).map(crate::util::to_str).unwrap_or_default();
-            return (title, desc);
+    let lang = crate::settings::lang();
+    with_pg(|tbl| {
+        for l in [lang.as_str(), "zh"] {
+            if let Some(Value::Array(a)) = tbl.get(l).and_then(|m| m.get(name)) {
+                let title = a.first().map(crate::util::to_str).unwrap_or_default();
+                let desc = a.get(1).map(crate::util::to_str).unwrap_or_default();
+                return (title, desc);
+            }
         }
-    }
-    (name.to_string(), String::new())
+        (name.to_string(), String::new())
+    })
 }

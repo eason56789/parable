@@ -39,6 +39,9 @@ crate::gcell!(pub pending_sid_v: String = String::new());
 crate::gcell!(pub sig: Option<Rc<stream::Sig>> = None);
 crate::gcell!(pub sig_mute: bool = false);
 crate::gcell!(pub pending_interrupt: bool = false);
+/// Bumped by every `sig_arm()` (i.e. every new turn); lets a `/interrupt`
+/// retry loop notice that a *different* turn has started in the meantime.
+crate::gcell!(pub interrupt_epoch: u32 = 0);
 crate::gcell!(pub run_starting: bool = false);
 crate::gcell!(pub plugin_cmds: Vec<Value> = Vec::new());
 crate::gcell!(pub skill_cmds: Vec<Value> = Vec::new());
@@ -167,6 +170,7 @@ pub fn wk_start_del(sid: &str) {
 // --- cancellation token ---
 
 pub fn sig_arm() {
+    with_interrupt_epoch(|e| *e = e.wrapping_add(1));
     if sig().is_none() {
         set_sig(Some(stream::Sig::new()));
     }
@@ -176,6 +180,31 @@ pub fn sig_arm() {
         }
     });
     set_sig_mute(false);
+}
+
+/// Ask the backend to cancel the running turn for `sid`.
+///
+/// The click can land before the harness has registered the turn in its
+/// `running` table (e.g. while `POST /api/chat` is still validating the model),
+/// in which case `/interrupt` answers `{interrupted:false}` and the turn would
+/// keep generating behind a frozen "正在停止…" button. So retry a few times
+/// (250 ms apart, ≤2 s) until the backend acknowledges, the turn is no longer
+/// busy on our side, or a new turn has been armed.
+pub async fn interrupt_retry(sid: &str) {
+    let ep = interrupt_epoch();
+    for attempt in 0..8u32 {
+        if !state::busy() || interrupt_epoch() != ep {
+            return;
+        }
+        if let Ok(r) = api::post("/interrupt", json!({ "session_id": sid })).await {
+            if vget(&r, "interrupted").as_bool() == Some(true) {
+                return;
+            }
+        }
+        if attempt < 7 {
+            crate::util::sleep(250).await;
+        }
+    }
 }
 pub fn sig_disarm_stop() {
     with_sig(|s| {
@@ -765,7 +794,7 @@ pub async fn run(q: Option<&str>) {
                 if pending_interrupt() {
                     set_pending_interrupt(false);
                     let sid = my_sid.unwrap_or(new_sid);
-                    let _ = api::post("/interrupt", json!({ "session_id": sid })).await;
+                    interrupt_retry(&sid).await;
                 }
                 crate::events::start_turn_probe();
             }
@@ -1209,7 +1238,7 @@ pub fn stop_turn() {
     let cid = state::conv_id();
     if !cid.is_empty() {
         api::spawn(async move {
-            let _ = api::post("/interrupt", json!({ "session_id": cid })).await;
+            interrupt_retry(&cid).await;
         });
     } else {
         set_pending_interrupt(true);
@@ -1312,14 +1341,31 @@ pub async fn send(force: &str) {
         }
     }
 
-    // Built-in slash commands do not reach the model.
-    let Some(after) = q.strip_prefix('/') else { return };
-    let mut it = after.splitn(2, char::is_whitespace);
-    let k = it.next().unwrap_or_default().to_lowercase();
-    let arg = it.next().unwrap_or_default().trim().to_string();
-    if !["compact", "goal", "status"].contains(&k.as_str()) {
+    // Built-in slash commands do not reach the model. Anything else (an
+    // ordinary message, an attachments-only send, or unrecognised `/…` text)
+    // falls through to the normal turn below.
+    let builtin: Option<(String, String)> = q.strip_prefix('/').and_then(|after| {
+        let mut it = after.splitn(2, char::is_whitespace);
+        let k = it.next().unwrap_or_default().to_lowercase();
+        let arg = it.next().unwrap_or_default().trim().to_string();
+        if ["compact", "goal", "status"].contains(&k.as_str()) {
+            Some((k, arg))
+        } else {
+            None
+        }
+    });
+
+    // 普通消息 / 仅附件：清空输入框与浮层后直接开一轮。
+    let Some((k, arg)) = builtin else {
+        if let Some(t) = dom::by_id("ta") {
+            dom::set_val(&t, "");
+        }
+        fit();
+        crate::cmdk::sl_close();
+        let qq = if q.is_empty() { None } else { Some(q.as_str()) };
+        run(qq).await;
         return;
-    }
+    };
     if !state::atts().is_empty() {
         return;
     }

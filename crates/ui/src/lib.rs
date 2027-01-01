@@ -16,6 +16,8 @@
 pub mod dom;
 pub mod util;
 pub mod icons;
+pub mod ai_icons;
+pub mod ai_icons_data;
 pub mod i18n;
 pub mod settings;
 pub mod api;
@@ -64,6 +66,27 @@ use wasm_bindgen::prelude::*;
 /// WASM entry point (loaded by the `web/index.html` shell via `init()`).
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
+    // Surface Rust panics in the devtools console / `window.__parablePanics`
+    // instead of dying silently as `RuntimeError: unreachable`.
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("[parable panic] {info}");
+        web_sys::console::error_1(&JsValue::from_str(&msg));
+        if let Some(w) = web_sys::window() {
+            let arr = js_sys::Reflect::get(&w, &JsValue::from_str("__parablePanics"))
+                .ok()
+                .and_then(|v| v.dyn_into::<js_sys::Array>().ok());
+            match arr {
+                Some(a) => {
+                    a.push(&JsValue::from_str(&msg));
+                }
+                None => {
+                    let a = js_sys::Array::new();
+                    a.push(&JsValue::from_str(&msg));
+                    let _ = js_sys::Reflect::set(&w, &JsValue::from_str("__parablePanics"), &a);
+                }
+            }
+        }
+    }));
     crate::boot::boot();
     Ok(())
 }

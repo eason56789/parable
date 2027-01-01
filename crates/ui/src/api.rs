@@ -96,20 +96,18 @@ pub async fn req(method: &str, path: &str, body: Option<Value>, timeout_ms: u32)
     // timeout via AbortController
     let ac = AbortController::new().ok();
     let aborted = Rc::new(Cell::new(false));
+    // 只保存「本请求自己」的定时器 id：并发请求各自清理自己的，互不影响
+    // （原先 KEEP_TIMERS 用 drain(..) 排空全局列表，会把其它在途请求的超时兜底一并清掉）。
     let timer_id = Rc::new(Cell::new(0i32));
     if let Some(ac) = &ac {
         init.set_signal(Some(&ac.signal()));
         let ab = aborted.clone();
         let ac2 = ac.clone();
-        let tid = Rc::new(Cell::new(0i32));
-        timer_id.set(0);
-        let tid_holder = tid.clone();
         let id = dom::set_timeout(timeout_ms.max(1000) as i32, move || {
             ab.set(true);
             let _ = ac2.abort();
         });
-        // stash the timeout id: clearing after completion is best-effort; keep it alive in a thread-local
-        KEEP_TIMERS.with(|v| v.borrow_mut().push((tid_holder, id)));
+        timer_id.set(id);
     }
     let win = dom::win();
     let res: Result<Response, JsValue> = {
@@ -119,12 +117,12 @@ pub async fn req(method: &str, path: &str, body: Option<Value>, timeout_ms: u32)
             Err(e) => Err(e),
         }
     };
-    // clear our timeout
-    KEEP_TIMERS.with(|v| {
-        for (_, id) in v.borrow_mut().drain(..) {
-            dom::clear_timeout(id);
-        }
-    });
+    // clear only this request's timeout
+    let my_timer = timer_id.get();
+    if my_timer != 0 {
+        dom::clear_timeout(my_timer);
+        timer_id.set(0);
+    }
     let resp = match res {
         Ok(r) => r,
         Err(e) => {
@@ -157,10 +155,6 @@ pub async fn req(method: &str, path: &str, body: Option<Value>, timeout_ms: u32)
         return Err(msg);
     }
     Ok(data)
-}
-
-thread_local! {
-    static KEEP_TIMERS: RefCell<Vec<(Rc<Cell<i32>>, i32)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn js_err_text(e: &JsValue) -> String {

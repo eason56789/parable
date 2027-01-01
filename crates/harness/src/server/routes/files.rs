@@ -29,14 +29,21 @@ pub(crate) async fn upload_attachment(
             .into_response();
     }
     let dir = crate::config::Config::uploads_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return server_error(e);
-    }
     // 时间戳前缀防同名覆盖;原名只取文件名部分并清洗非法字符,防路径穿越
     let fname = format!("{}-{}", crate::event::now_ms(), sanitize_filename(&name));
     let path = dir.join(&fname);
-    if let Err(e) = std::fs::write(&path, &body) {
-        return server_error(e);
+    // 大附件（上限 20MB）落盘放到阻塞线程池，不占 axum 的 tokio worker。
+    let pw = path.clone();
+    let body_w = body.clone();
+    match tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&pw, &body_w)
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return server_error(e),
+        Err(e) => return server_error(e),
     }
     let kind = if is_image_name(&name) { "image" } else { "file" };
     Json(json!({
@@ -317,9 +324,10 @@ pub(crate) async fn fs_tree(
 ) -> Response {
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
-    match crate::wsfs::tree(&ws, &path) {
-        Ok(entries) => Json(json!({"entries": entries})).into_response(),
-        Err(e) => ws_error(&e),
+    match tokio::task::spawn_blocking(move || crate::wsfs::tree(&ws, &path)).await {
+        Ok(Ok(entries)) => Json(json!({"entries": entries})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
@@ -335,9 +343,10 @@ pub(crate) async fn fs_file(
     let path = q.get("path").cloned().unwrap_or_default();
     let offset = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(1);
     let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(500);
-    match crate::wsfs::read(&ws, &path, offset, limit) {
-        Ok(f) => Json(json!({"file": f})).into_response(),
-        Err(e) => ws_error(&e),
+    match tokio::task::spawn_blocking(move || crate::wsfs::read(&ws, &path, offset, limit)).await {
+        Ok(Ok(f)) => Json(json!({"file": f})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
@@ -390,9 +399,10 @@ pub(crate) async fn fs_browse(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let path = q.get("path").cloned().unwrap_or_default();
-    match crate::wsfs::browse(&path) {
-        Ok((current, entries)) => Json(json!({"current": current, "entries": entries})).into_response(),
-        Err(e) => ws_error(&e),
+    match tokio::task::spawn_blocking(move || crate::wsfs::browse(&path)).await {
+        Ok(Ok((current, entries))) => Json(json!({"current": current, "entries": entries})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
@@ -403,18 +413,21 @@ pub(crate) async fn fs_search(
 ) -> Response {
     let ws = workspace_root(&state).await;
     let query = q.get("q").cloned().unwrap_or_default();
-    match crate::wsfs::search(&ws, &query) {
-        Ok(matches) => Json(json!({"matches": matches})).into_response(),
-        Err(e) => ws_error(&e),
+    match tokio::task::spawn_blocking(move || crate::wsfs::search(&ws, &query)).await {
+        Ok(Ok(matches)) => Json(json!({"matches": matches})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
 /// GET /api/git/status — working-tree status of the workspace.
 pub(crate) async fn git_status(State(state): State<SharedState>) -> Response {
     let ws = workspace_root(&state).await;
-    match crate::git::status(&ws) {
-        Ok(s) => Json(json!({"status": s})).into_response(),
-        Err(e) => ws_error(&e),
+    // git 子进程 + wait_with_output 是阻塞调用，挪到阻塞线程池，避免压住 tokio worker。
+    match tokio::task::spawn_blocking(move || crate::git::status(&ws)).await {
+        Ok(Ok(s)) => Json(json!({"status": s})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
@@ -426,9 +439,10 @@ pub(crate) async fn git_diff(
     let ws = workspace_root(&state).await;
     let path = q.get("path").cloned().unwrap_or_default();
     let scope = q.get("scope").cloned().unwrap_or_default();
-    match crate::git::diff_scope(&ws, &path, &scope) {
-        Ok(d) => Json(json!({"diff": d})).into_response(),
-        Err(e) => ws_error(&e),
+    match tokio::task::spawn_blocking(move || crate::git::diff_scope(&ws, &path, &scope)).await {
+        Ok(Ok(d)) => Json(json!({"diff": d})).into_response(),
+        Ok(Err(e)) => ws_error(&e),
+        Err(e) => server_error(e),
     }
 }
 
@@ -617,9 +631,6 @@ pub(crate) async fn save_image_upload(
         return bad_request("body is not a recognised image");
     };
     let dir = crate::config::Config::uploads_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return server_error(e);
-    }
     let base = if name_in.trim().is_empty() {
         "image".to_string()
     } else {
@@ -638,8 +649,18 @@ pub(crate) async fn save_image_upload(
     };
     let fname = format!("{}-{}", crate::event::now_ms(), named);
     let path = dir.join(&fname);
-    if let Err(e) = std::fs::write(&path, &body) {
-        return server_error(e);
+    // 图片上传（上限 20MB）落盘放到阻塞线程池，不占 axum 的 tokio worker。
+    let pw = path.clone();
+    let body_w = body.clone();
+    match tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&pw, &body_w)
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return server_error(e),
+        Err(e) => return server_error(e),
     }
     Json(json!({
         "path": path.to_string_lossy(),

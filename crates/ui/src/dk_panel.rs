@@ -674,9 +674,9 @@ pub fn dk_init() {
     let _ = dom::doc().add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
     cb.forget();
 
-    // 后台数据 5 秒一刷（页面不可见时省电不刷）。事件路径是实时的，这里只兜底。
+    // 后台数据 5 秒一刷（页面不可见 / 停靠面板没展开时不刷）。事件路径是实时的，这里只兜底。
     dom::set_interval(5000, || {
-        if !dom::doc().hidden() {
+        if !dom::doc().hidden() && dk_tab().is_some() {
             api::spawn(async { dk_load().await });
         }
     });

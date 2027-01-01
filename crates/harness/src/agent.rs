@@ -1085,6 +1085,11 @@ impl AgentRuntime {
             .unwrap_or_default()
     }
 
+    /// 会话被删除后回收它的内存统计，避免 `stats` 表随历史会话数只增不减。
+    pub async fn forget_stats(&self, session_id: &str) {
+        self.stats.lock().await.remove(session_id);
+    }
+
     /// 从会话文件重建内存统计（进程启动后调用一次）。
     ///
     /// 统计原本只活在 `self.stats` 这张内存表里，重启即归零——用户看到的

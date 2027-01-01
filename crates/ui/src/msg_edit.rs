@@ -100,7 +100,7 @@ fn fresh_text(v: &str) -> El {
 fn finish_edit(box_el: &El, bar: &El, el: &El, text_div: &El) {
     let _ = box_el.replace_with_with_node_1(text_div);
     dom::remove(bar);
-    dom::rm_attr(el, "editing");
+    dom::rm_attr(el, "data-editing");
 }
 
 fn insert_before_feed(child: &El, anchor: Option<&El>, ref_node: Option<&El>) {
@@ -736,10 +736,7 @@ fn close_editor(box_el: &El) {
     dom::rm_cls(box_el, "open");
     ESC_HANDLER.with(|h| {
         if let Some(cb) = h.borrow_mut().take() {
-            let _ = dom::doc().remove_event_listener_with_callback(
-                "keydown",
-                cb.as_ref().unchecked_ref(),
-            );
+            let _ = dom::doc_off("keydown", cb.as_ref());
         }
     });
 }
@@ -1054,10 +1051,7 @@ pub async fn open_agent_editor(el: &El) {
     // Escape 关闭（capture）
     ESC_HANDLER.with(|h| {
         if let Some(cb) = h.borrow_mut().take() {
-            let _ = dom::doc().remove_event_listener_with_callback(
-                "keydown",
-                cb.as_ref().unchecked_ref(),
-            );
+            let _ = dom::doc_off("keydown", cb.as_ref());
         }
     });
     let box_k = box_el.clone();
@@ -1065,7 +1059,10 @@ pub async fn open_agent_editor(el: &El) {
         if ev.key() == "Escape" {
             dom::prevent(&ev);
             dom::stop(&ev);
-            close_editor(&box_k);
+            // close_editor 会 take/drop 当前正在执行的 esc 闭包：延后一拍执行，避免
+            // "closure invoked recursively or after being dropped"。
+            let b = box_k.clone();
+            dom::set_timeout(0, move || close_editor(&b));
         }
     });
     let _ = dom::doc().add_event_listener_with_callback("keydown", esc.as_ref().unchecked_ref());
@@ -1085,4 +1082,100 @@ pub fn clear_pending_edit() {
     crate::chat_run::clear_pending_edit();
 }
 
-pub fn init() {}
+/// 消息操作按钮委托：用户消息 `.macts`（重试/编辑/复制/删除）与
+/// 助手消息 `.acts [data-a]`（复制/创建分支/重新生成/编辑/删除）。
+fn on_feed_click(ev: web_sys::Event) {
+    let Some(t) = dom::target_el(&ev) else { return };
+
+    // ---- 用户消息操作条 ----
+    if let Some(btn) = dom::closest(&t, ".u.msg .macts button") {
+        let Some(msg) = dom::closest(&btn, ".u.msg") else { return };
+        if dom::has_cls(&btn, "off") {
+            return;
+        }
+        if dom::get_attr(&btn, "data-ur").is_some() {
+            api::spawn(async move { regen_user(&msg).await });
+        } else if dom::get_attr(&btn, "data-ue").is_some() {
+            edit_user(&msg);
+        } else if dom::get_attr(&btn, "data-uc").is_some() {
+            let raw = dom::data(&msg, "raw");
+            let text = if mi_absent(&raw) {
+                dom::qs_in(&msg, ".ub")
+                    .map(|b| dom::get_text(&b))
+                    .unwrap_or_default()
+            } else {
+                raw
+            };
+            api::spawn(async move {
+                crate::chat_run::copy_text(&text, false).await;
+            });
+        } else if dom::get_attr(&btn, "data-ud").is_some() {
+            api::spawn(async move { delete_msg(&msg).await });
+        }
+        return;
+    }
+
+    // ---- 助手消息操作条 ----
+    if let Some(btn) = dom::closest(&t, ".a.msg .acts [data-a]") {
+        let Some(msg) = dom::closest(&btn, ".a.msg") else { return };
+        let a = dom::get_attr(&btn, "data-a").unwrap_or_default();
+        match a.as_str() {
+            "copy" => {
+                let text = agent_plain_text(&msg);
+                api::spawn(async move {
+                    crate::chat_run::copy_text(&text, false).await;
+                });
+            }
+            "branch" => {
+                let sid = state::conv_id();
+                let idx = dom::data(&msg, "mi");
+                let at = if mi_absent(&idx) { None } else { Some(parse_f64(&idx)) };
+                api::spawn(async move {
+                    crate::session_ops::branch_chat(&sid, at, None).await;
+                });
+            }
+            "re" => {
+                api::spawn(async move { regen_from(&msg, None, false).await });
+            }
+            "edit" => {
+                if dom::qs_in(&msg, ".tgrp").is_some() {
+                    api::spawn(async move { open_agent_editor(&msg).await });
+                } else {
+                    edit_agent(&msg);
+                }
+            }
+            "del" => {
+                api::spawn(async move { delete_msg(&msg).await });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 助手消息纯文本：优先 data-raw，否则拼接 `.ab` 中非思考/工具节点。
+fn agent_plain_text(el: &El) -> String {
+    let raw = dom::data(el, "raw");
+    if !mi_absent(&raw) {
+        return raw;
+    }
+    dom::qs_in(el, ".ab")
+        .map(|body| {
+            dom::children(&body)
+                .iter()
+                .filter(|k| {
+                    !dom::has_cls(k, "ec") && !dom::has_cls(k, "th") && !dom::has_cls(k, "tgrp")
+                })
+                .map(|k| dom::get_text(k))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+pub fn init() {
+    if let Some(feed) = dom::by_id("feed") {
+        dom::on_event(&feed, "click", on_feed_click);
+    }
+}

@@ -180,10 +180,12 @@ pub fn iwrite(st: &mut InlineWriter, text: &str, sig: Option<&Sig>) {
     let s = format!("{}{}", st.pend, text);
     st.pend = String::new();
 
-    let s0 = settings::s();
-    let an = s0.stream && !s0.anim_off && !st.noanim && !perf_slow();
-    let char_style = if s0.char_anim == "blur" { "blur" } else { "rise" };
-    let tr_step = ((s0.tr_stagger / (if s0.anim == 0.0 { 1.0 } else { s0.anim })).round() as i32).max(0);
+    let (an, char_style, tr_step) = crate::settings::with(|s0| {
+        let an = s0.stream && !s0.anim_off && !st.noanim && !perf_slow();
+        let char_style = if s0.char_anim == "blur" { "blur" } else { "rise" };
+        let tr_step = ((s0.tr_stagger / (if s0.anim == 0.0 { 1.0 } else { s0.anim })).round() as i32).max(0);
+        (an, char_style, tr_step)
+    });
 
     let units = s.encode_utf16().collect::<Vec<u16>>();
     let mut i = 0usize;
@@ -685,9 +687,10 @@ pub fn swrite(st: &StreamRc, text: &str, sig: Option<&Sig>) {
         k == "p" && s.el.is_some() && s.kind == "p" && s.inline.is_some()
     };
     if prose_delta {
-        if crate::tools_ui::pf_has_local_md_link(&st.borrow().buf) {
-            let mut s = st.borrow_mut();
-            s.dirty = true;
+        let has_link = crate::tools_ui::pf_has_local_md_link(&st.borrow().buf);
+        if has_link {
+            st.borrow_mut().dirty = true;
+            // release the guard before schedule_rebuild() borrows `st` again
             schedule_rebuild(st);
             return;
         }
@@ -862,14 +865,20 @@ fn lang_of(buf: &str) -> String {
 
 /// `commitBlock(st, text)` — render a completed block and drop the live element.
 pub fn commit_block(st: &StreamRc, text: &str) {
-    if let Some(el) = st.borrow_mut().el.take() {
+    // NOTE: never hold a `Ref`/`RefMut` guard across another `st.borrow*()` or
+    // across DOM rendering — `if let Some(el) = st.borrow_mut().el.take() { …
+    // st.borrow_mut() … }` keeps the first guard alive for the whole block and
+    // panics with "RefCell already borrowed" (wasm trap -> UI freezes mid-turn).
+    let took = st.borrow_mut().el.take();
+    if let Some(el) = took {
         dom::remove(&el);
         st.borrow_mut().inline = None;
     }
     if text.trim().is_empty() {
         return;
     }
-    crate::md::render_block(&st.borrow().host, text, Some(Ink::new()), true);
+    let host = st.borrow().host.clone();
+    crate::md::render_block(&host, text, Some(Ink::new()), true);
 }
 
 /// `rebuildBlock(st)` — rebuild the whole current block off-screen, swap in atomically.
@@ -879,15 +888,18 @@ pub fn rebuild_block(st: &StreamRc) {
         s.pre = None;
         s.code_lines = -1;
     }
-    if st.borrow().buf.trim().is_empty() {
-        if let Some(el) = st.borrow_mut().el.take() {
+    let empty = st.borrow().buf.trim().is_empty();
+    if empty {
+        let took = st.borrow_mut().el.take();
+        if let Some(el) = took {
             dom::remove(&el);
         }
         return;
     }
     let wrapper = dom::create("div");
     dom::add_cls(&wrapper, "mblk");
-    crate::md::render_block(&wrapper, &st.borrow().buf, None, true);
+    let buf = st.borrow().buf.clone();
+    crate::md::render_block(&wrapper, &buf, None, true);
     let host = st.borrow().host.clone();
     let swap = {
         let s = st.borrow();
@@ -900,11 +912,13 @@ pub fn rebuild_block(st: &StreamRc) {
         }
     };
     if swap {
-        if let Some(el) = st.borrow().el.as_ref() {
+        let cur_el = st.borrow().el.clone();
+        if let Some(el) = cur_el {
             let _ = el.replace_with_with_node_1(&wrapper);
         }
     } else {
-        append_child(&st.borrow().host, &wrapper);
+        let host = st.borrow().host.clone();
+        append_child(&host, &wrapper);
     }
     let mut s = st.borrow_mut();
     s.el = Some(wrapper.clone());
@@ -936,8 +950,9 @@ pub fn sflush(st: &StreamRc) {
         }
         s.dirty = false;
     }
-    if !st.borrow().buf.trim().is_empty() {
-        commit_block(st, &st.borrow().buf);
+    let pending = st.borrow().buf.clone();
+    if !pending.trim().is_empty() {
+        commit_block(st, &pending);
     }
     let mut s = st.borrow_mut();
     s.buf = String::new();
@@ -985,9 +1000,11 @@ pub async fn paint(host: &El, text: &str, _sig: Option<&Sig>, _inst: bool) {
 
 /// `inline(cur, text, sig, inst, sp0)` — async per-char inline writer (greeting / previews).
 pub async fn inline(cur: &El, text: &str, sig: Option<&Sig>, inst: bool, sp0: Option<i32>) {
-    let s0 = settings::s();
-    let an = s0.stream && !inst;
-    let wait_ms = if inst { 0 } else { sp0.unwrap_or(s0.speed as i32) };
+    let (an, wait_ms) = crate::settings::with(|s0| {
+        let an = s0.stream && !inst;
+        let wait_ms = if inst { 0 } else { sp0.unwrap_or(s0.speed as i32) };
+        (an, wait_ms)
+    });
 
     let mut word: Option<El> = None;
     let mut inl: Option<El> = None;

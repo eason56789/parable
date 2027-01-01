@@ -136,7 +136,7 @@ use crate::dom;
 async fn async_main() {
     // Server holds the authoritative config; merge it over the local cache.
     let mut cfg = match api::get("/config").await {
-        Ok(Value::Object(_)) => api::get("/config").await.unwrap_or(Value::Null),
+        Ok(v @ Value::Object(_)) => v,
         _ => Value::Null,
     };
     if !cfg.is_object() {
@@ -167,7 +167,8 @@ async fn async_main() {
     crate::events::connect_events();
     crate::workspace::r2_init();
     crate::stream::greet_anim();
-    dom::set_interval(60_000, || crate::sidebar::refresh_times());
+    // 60s 会话时间刷新定时器已由 boot() 里的 dom_interval() 注册一次；这里原先重复注册
+    // 了第二个同周期定时器（永不清理），删掉重复项。
 
     // await Promise.all([loadSessions(true), loadModels(), loadServerStatus()])
     let (_, _, _) = futures_join3(
@@ -302,6 +303,23 @@ fn wire_shell_ids() {
     // #spadd 侧栏面板新标签页（旧 spAddTab）
     if let Some(b) = dom::by_id("spadd") {
         dom::on_click0(&b, crate::sp_core::sp_add_tab);
+    }
+    // #spbtn 顶栏右侧「侧边栏」开关（打开/折叠 #sdp；此前没绑点击，按钮点了没反应）
+    if let Some(b) = dom::by_id("spbtn") {
+        dom::on_click0(&b, || {
+            if dom::body_has_cls("sp0") {
+                crate::sp_core::sp_show();
+            } else {
+                crate::sp_core::sp_hide();
+            }
+        });
+    }
+    // #r2-ws-btn / #r2-env-btn 顶栏工作区面板 / Environment 面板开关（之前缺点击绑定）
+    if let Some(b) = dom::by_id("r2-ws-btn") {
+        dom::on_click0(&b, || crate::workspace::r2_toggle("ws"));
+    }
+    if let Some(b) = dom::by_id("r2-env-btn") {
+        dom::on_click0(&b, || crate::workspace::r2_toggle("env"));
     }
     // #r2-scr 点右栏遮罩关闭工作区/环境栏（旧 r2CloseAll）
     if let Some(s) = dom::by_id("r2-scr") {

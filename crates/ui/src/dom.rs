@@ -434,6 +434,14 @@ pub fn ss_set(key: &str, val: &str) {
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
+/// Remove a `document` listener regardless of the capture flag it was registered with.
+/// `removeEventListener` only matches the same `capture` value used on add, so capture-phase
+/// document listeners (modal Esc handlers) otherwise stay attached after their Closure is dropped.
+pub fn doc_off(ev: &str, f: &JsValue) {
+    let fun: &js_sys::Function = f.unchecked_ref();
+    let _ = doc().remove_event_listener_with_callback(ev, fun);
+    let _ = doc().remove_event_listener_with_callback_and_bool(ev, fun, true);
+}
 pub fn set_timeout<F: FnOnce() + 'static>(ms: i32, f: F) -> i32 {
     let cb = Closure::once_into_js(f);
     win()

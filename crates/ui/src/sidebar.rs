@@ -189,7 +189,7 @@ fn sb_node(c: &Value) -> El {
         let pin_at = if pin_at.is_empty() { vstr(c, "ts") } else { pin_at };
         dom::set_data(&d, "pinAt", &pin_at);
     } else {
-        dom::rm_attr(&d, "pinAt");
+        dom::rm_attr(&d, "data-pinAt");
     }
     dom::cls(&d, "on", state::conv_id() == id);
     d
@@ -652,7 +652,7 @@ pub fn ensure_work_bar(a: &El) {
     if let Some(b) = dom::qs_in(a, ":scope > .wkbrief") {
         dom::remove(&b);
     }
-    dom::rm_attr(&el, "wkbase");
+    dom::rm_attr(&el, "data-wkbase");
     dom::rm_cls(&el, "done");
     dom::add_cls(&el, "on");
     dom::rm_cls(a, "folded");

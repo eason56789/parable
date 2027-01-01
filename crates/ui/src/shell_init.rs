@@ -440,7 +440,7 @@ fn hide_close_ask() {
     }
     dom::rm_cls(&dlg, "open");
     if let Some(k) = close_dlg_key() {
-        let _ = dom::doc().remove_event_listener_with_callback("keydown", &k);
+        let _ = dom::doc_off("keydown", &k);
         set_close_dlg_key(None);
     }
 }

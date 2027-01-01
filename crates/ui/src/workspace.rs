@@ -696,10 +696,7 @@ async fn ws_gate_dialog() -> String {
             dom::rm_cls(&wrap_c, "open");
             dom::body_cls("modal-open", false);
             if let Some(k) = key_cb.borrow().as_ref() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             if let Some(p) = &prev {
                 dom::focus(p);
@@ -844,10 +841,7 @@ pub async fn ws_pick_builtin() -> Option<String> {
             dom::rm_cls(&wrap_c, "open");
             dom::body_cls("modal-open", false);
             if let Some(k) = key_cb.borrow().as_ref() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             if let Some(f) = resolve_h.take() {
                 if let Ok(f) = f.dyn_into::<js_sys::Function>() {

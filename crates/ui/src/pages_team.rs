@@ -1499,7 +1499,7 @@ pub fn ag_edit(id: Option<&str>) {
         let holder = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = holder.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback("keydown", k.as_ref().unchecked_ref());
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov_c);
         })
@@ -1806,7 +1806,7 @@ pub fn ag_run(id: &str) {
         let holder = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = holder.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback("keydown", k.as_ref().unchecked_ref());
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov_c);
         })

@@ -897,10 +897,7 @@ pub fn inj_open(idx: i32) {
             dom::rm_cls(&wrap, "open");
             dom::body_cls("modal-open", false);
             if let Some(k) = on_key.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             if let Some(pf) = &prev_focus {
                 if pf.is_connected() {
@@ -915,7 +912,9 @@ pub fn inj_open(idx: i32) {
         Closure::new(move |e: web_sys::KeyboardEvent| {
             if e.key() == "Escape" {
                 e.stop_propagation();
-                do_finish();
+                // do_finish 会 take/drop 当前正在执行的 key 闭包，延后一拍再关闭。
+                let df = do_finish.clone();
+                dom::set_timeout(0, move || df());
             }
         })
     };

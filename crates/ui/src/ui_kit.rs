@@ -118,7 +118,7 @@ pub fn confirm_box_opts<F: Fn(bool) + 'static>(
             dom::clear_click(&wrap);
             dom::body_cls("modal-open", false);
             if let Some(k) = on_key_holder.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback("keydown", k.as_ref().unchecked_ref());
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             if let Some(pf) = &prev_focus {
                 dom::focus(pf);
@@ -139,15 +139,20 @@ pub fn confirm_box_opts<F: Fn(bool) + 'static>(
             if key == "Escape" {
                 e.prevent_default();
                 e.stop_propagation();
-                finish(false);
+                // finish 会 take/drop 当前 key 闭包，延后一拍执行避免 dropped-closure 异常。
+                let f = finish.clone();
+                dom::set_timeout(0, move || f(false));
             } else if key == "Enter" {
                 e.prevent_default();
                 e.stop_propagation();
                 let ae = dom::active_element();
                 if ae.is_some() && ae == ok_btn {
-                    finish(armed.get());
+                    let f = finish.clone();
+                    let v = armed.get();
+                    dom::set_timeout(0, move || f(v));
                 } else if ae.is_some() && ae == cancel_btn {
-                    finish(false);
+                    let f = finish.clone();
+                    dom::set_timeout(0, move || f(false));
                 }
             } else if key == "Tab" {
                 e.prevent_default();
@@ -265,7 +270,7 @@ pub fn prompt_box<F: Fn(Option<String>) + 'static>(
             dom::rm_cls(&wrap, "open");
             dom::body_cls("modal-open", false);
             if let Some(k) = on_key_holder.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback("keydown", k.as_ref().unchecked_ref());
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             if let Some(pf) = &prev_focus {
                 dom::focus(pf);
@@ -364,7 +369,7 @@ pub fn tk_close() {
     dom::clear_interval(id);
     TK_KEY.with(|k| {
         if let Some(cb) = k.borrow_mut().take() {
-            let _ = dom::doc().remove_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
+            let _ = dom::doc_off("keydown", cb.as_ref());
         }
     });
     TK_CALL_ID.with(|c| *c.borrow_mut() = None);

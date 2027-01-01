@@ -2903,6 +2903,7 @@ dependencies = [
  "docx-rs",
  "encoding_rs",
  "eventsource-stream",
+ "flate2",
  "futures",
  "genpdf",
  "globset",

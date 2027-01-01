@@ -1286,7 +1286,7 @@ pub fn au_open_task(task_id: &str) {
             dom::rm_cls(&wrap, "open");
             dom::body_cls("modal-open", false);
             if let Some(k) = on_key_holder.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback("keydown", k.as_ref().unchecked_ref());
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::clear_click(&wrap);
             if let Some(pf) = &prev_focus {

@@ -555,10 +555,22 @@ pub fn dispatch(ev: Value) {
             }
             if state::conv_id() == sid {
                 crate::chat_run::set_turn_saw_tool(false);
+                // Stop pressed while this turn was still being created (before
+                // `turn.start` reached us)? `run()` already set busy + mute;
+                // do not re-arm/clear the token here — nudge the backend again
+                // now that the turn is registered so the stop is not lost.
+                let stop_pending = crate::chat_run::sig_mute() && state::busy();
                 state::set_busy(true);
                 crate::tools_ui::hide_retry_line();
-                crate::chat_run::sig_arm();
-                crate::chat_run::sig_disarm_stop();
+                if stop_pending {
+                    let sid_c = sid.clone();
+                    api::spawn(async move {
+                        crate::chat_run::interrupt_retry(&sid_c).await;
+                    });
+                } else {
+                    crate::chat_run::sig_arm();
+                    crate::chat_run::sig_disarm_stop();
+                }
                 crate::chat_run::sync();
                 crate::chat_queue::q_load();
             } else if state::conv_id().is_empty() {
@@ -578,8 +590,19 @@ pub fn dispatch(ev: Value) {
                     state::set_ignore_sid("");
                     crate::chat_run::set_awaiting_session(false);
                     crate::chat_run::set_pending_sid("");
+                    let stop_pending = crate::chat_run::sig_mute()
+                        && crate::chat_run::pending_interrupt();
                     state::set_busy(true);
-                    crate::chat_run::sig_arm();
+                    if stop_pending {
+                        // Stop was pressed before the session id was known:
+                        // keep the token armed and interrupt once registered.
+                        let sid_c = sid.clone();
+                        api::spawn(async move {
+                            crate::chat_run::interrupt_retry(&sid_c).await;
+                        });
+                    } else {
+                        crate::chat_run::sig_arm();
+                    }
                     crate::sidebar::add_rc(&serde_json::json!({
                         "id": sid,
                         "t": to_str(&state::conv_field("title")),
@@ -1837,6 +1860,10 @@ pub fn init() {
             }
             if crate::voice::sl_open() {
                 crate::voice::sl_close();
+                return;
+            }
+            // 下拉框（selx）展开时，Esc 只收起下拉，不连带关闭整个设置页。
+            if dom::qs(".selx-pop.open").is_some() {
                 return;
             }
             if dom::by_id("modal").map(|e| dom::has_cls(&e, "open")).unwrap_or(false) {

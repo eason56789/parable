@@ -580,8 +580,14 @@ pub fn init() {
             let Some(w) = all.iter().find(|w| JsValue::from(&w.pop) == JsValue::from(&open)) else { return };
             close_panel(w, true);
             ev.stop_propagation();
+            ev.stop_immediate_propagation();
         });
-        let _ = dom::doc().add_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
+        // 捕获阶段注册：确保先于 document 冒泡阶段的全局 Esc（如 events.rs 关闭设置页）执行。
+        let _ = dom::doc().add_event_listener_with_callback_and_bool(
+            "keydown",
+            cb.as_ref().unchecked_ref(),
+            true,
+        );
         cb.forget();
     }
 

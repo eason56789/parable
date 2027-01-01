@@ -52,7 +52,7 @@ html,body{height:100%;margin:0}
    通配与「保留名单」在 CSS 层叠里不可共存。所以这里改为**定向暂停**：
    星尘粒子是唯一一个时长写在内联变量里、不受 --animd 控制的装饰动画，
    单独停掉它。其余动效全部走 --animd（含将来新增的），依然漏不掉。 */
-body.noanim .pkstar{animation-play-state:paused!important}
+body.noanim .mcp-slider__particle{animation:none!important;opacity:var(--o)}
 /* 「关闭模糊动画」：一键关闭全部模糊效果——流式逐字模糊、消息/弹层入场模糊、
    数字翻转模糊、卡片/窗口毛玻璃与底图模糊；其它位移、淡入、缩放动画照常。
    底图 #bg-img 单独保留亮度，只去掉它的 blur（由 applyBg 写入 --bg-bright）。 */
@@ -687,119 +687,65 @@ textarea::placeholder{color:var(--fg2)}
 .ms:hover{background:var(--hov);color:var(--fg)}.ms svg{width:14px;height:14px}
 .ms>span{min-width:0;max-width:9.5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms.todo{color:var(--fg2)}.ms.todo svg{opacity:.7}
-/* ZCode 风格模型选择器：左供应商 / 右模型清单 / 底部思考强度滑杆 */
-/* --pkmax 由 placeMM() 按胶囊上方实际可用高度写入：窗口再矮也不会顶出屏幕。 */
-.pk{display:flex;align-items:stretch;width:min(480px,calc(100vw - 24px));max-height:var(--pkmax,min(440px,70vh))}
-.pkl{width:176px;flex:none;display:flex;flex-direction:column;border-right:.5px solid var(--line);min-height:0}
-.pklst{flex:1;min-height:0;overflow:auto;padding:2px}
-.pkp{display:flex;align-items:center;gap:8px;width:100%;padding:9px 9px;border:0;background:none;color:var(--fg);border-radius:9px;cursor:pointer;text-align:left}
-.pkp:hover{background:var(--hov)}.pkp.on{background:var(--hov)}
-.pkp .mp-ic{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font:600 11px var(--sans);color:#fff;flex:none}
-.pkp b{font:13px var(--sans);font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pkp svg{width:14px;height:14px;flex:none}
-.pkapi{font:9.5px var(--mono);color:var(--fg2);background:var(--hov);padding:2px 4px;border-radius:4px;flex:none}
-.pkmanage{border:0;border-top:.5px solid var(--line);background:none;color:var(--fg2);padding:11px 12px;font:12.5px var(--sans);cursor:pointer;text-align:left;border-radius:0 0 0 12px}
-.pkmanage:hover{color:var(--fg);background:var(--hov)}
-.pkr{flex:1;min-width:0;display:flex;flex-direction:column;padding:6px 8px 10px}
-.pkml{flex:1;min-height:0;overflow:auto}
-.pkm{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;background:none;color:var(--fg);border-radius:8px;cursor:pointer;text-align:left}
-.pkm:hover{background:var(--hov)}.pkm.on{background:var(--hov)}
-.pkm .pknm{font:14px var(--sans);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pkm svg{width:15px;height:15px;flex:none;color:var(--accent)}
-.pkbd{font:10px var(--sans);color:var(--fg2);border:.5px solid var(--line);background:var(--hov);padding:2px 5px;border-radius:5px;flex:none}
-.pklv{border-top:.5px solid var(--line);margin-top:6px;padding-top:10px;
-  /* 卡片化：与 Codex 风格推理等级卡一致，深色下靠 1px 描边分层 */
-  background:var(--hov);border-radius:12px;border:.5px solid var(--line);padding:11px 13px 13px}
-.pklt{display:flex;align-items:center;gap:8px;font:12.5px var(--sans);color:var(--fg);margin-bottom:11px}
-.pklt b{font-size:14px;font-weight:600;transition:color calc(.18s * var(--animd))}
-/* 档位名右侧的小箭头：视觉上像「可展开」，与参考实现一致（滑条本身就是展开态） */
-.pklt .pkchev{margin-left:auto;display:grid;place-items:center;color:var(--fg2);opacity:.75}
-.pklt .pkchev svg{width:14px;height:14px}
-
-/* ---- 连续推理强度滑条（星云雾化轨道） ------------------------------------
-   不是离散的 <input type=range>：轨道要同时承载「渐变填充 + 星云 + 星尘 + 刻度」
-   四层，原生控件做不了。用 pointer 事件自己算位置，支持拖动与点击跳档。
-   几何统一：轨道高 10px、旋钮直径 26px，旋钮圆心严格落在「轨道内缩一个半径」
-   的可用区间上——所以旋钮外沿永远与轨道端头齐平，不会探出头也不会留缝。 */
-.pksl{position:relative;height:28px;cursor:pointer;touch-action:none;
-  user-select:none;-webkit-user-select:none;--pkr:14px}
-/* 只给键盘用户画焦点环：点击/拖动后 `sl.focus()` 也会让 :focus-visible 命中，
-   结果滑条外面套一个橙圈，看着像「被选中了」。用键盘操作时才显示。 */
-.pksl:focus{outline:none}
-.pksl:focus-visible:not(.drag){outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);
-  outline-offset:3px;border-radius:99px}
-.pktrack{position:absolute;left:14px;right:14px;top:50%;height:14px;transform:translateY(-50%);
-  background:color-mix(in srgb,var(--fg) 15%,transparent);border-radius:99px;overflow:hidden}
-/* 轨道左右各内缩一个旋钮半径：轨道端点与「旋钮到达两端时的圆心」重合，
-   所以旋钮停在端点时，轨道不会从它旁边探出一个灰色圆头。 */
-/* 填充层：从轨道左端铺到旋钮圆心，内含星云底色 + 横向流动的星尘。
-   left 与 width 都由 JS 写成 calc(R + …)，与轨道和旋钮共用同一套几何。 */
-.pkfill{position:absolute;top:50%;height:14px;transform:translateY(-50%);
-  border-radius:99px;overflow:hidden;
-  transition:left calc(.28s * var(--animd)) cubic-bezier(.2,.8,.3,1),
-             width calc(.28s * var(--animd)) cubic-bezier(.2,.8,.3,1)}
-.pkfill.off{opacity:0}
-.pkneb{position:absolute;inset:0;border-radius:inherit;
-  background:linear-gradient(90deg,#3f8cff 0%,#6d7cf7 52%,#a855f7 100%)}
-/* 星尘：颗粒从左向右漂，越靠档位右侧越密越快（数量与速度由 JS 算） */
-.pkstars{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
-.pkstar{position:absolute;left:0;border-radius:50%;background:#f4f8ff;
-  box-shadow:0 0 3px rgba(234,240,255,.95),0 0 6px rgba(168,120,255,.5);opacity:0;
-  animation:pkdrift var(--d,calc(7s * var(--animd))) linear infinite;animation-delay:var(--del,calc(0s * var(--animd)))}
-/* 星尘显隐由滑条根节点的一个 data-stars 属性控制：拖动时 JS 只写这一个
-   属性（O(1)），而不是逐颗设 display（O(22) × 每个 pointermove）。
-   1..22 各写一条 `:nth-child(-n+N)` 规则，命中前 N 颗，其余保持隐藏。 */
-.pkstars>.pkstar{display:none}
-.pksl[data-stars='1'] .pkstar:nth-child(-n+1){display:block}
-.pksl[data-stars='2'] .pkstar:nth-child(-n+2){display:block}
-.pksl[data-stars='3'] .pkstar:nth-child(-n+3){display:block}
-.pksl[data-stars='4'] .pkstar:nth-child(-n+4){display:block}
-.pksl[data-stars='5'] .pkstar:nth-child(-n+5){display:block}
-.pksl[data-stars='6'] .pkstar:nth-child(-n+6){display:block}
-.pksl[data-stars='7'] .pkstar:nth-child(-n+7){display:block}
-.pksl[data-stars='8'] .pkstar:nth-child(-n+8){display:block}
-.pksl[data-stars='9'] .pkstar:nth-child(-n+9){display:block}
-.pksl[data-stars='10'] .pkstar:nth-child(-n+10){display:block}
-.pksl[data-stars='11'] .pkstar:nth-child(-n+11){display:block}
-.pksl[data-stars='12'] .pkstar:nth-child(-n+12){display:block}
-.pksl[data-stars='13'] .pkstar:nth-child(-n+13){display:block}
-.pksl[data-stars='14'] .pkstar:nth-child(-n+14){display:block}
-.pksl[data-stars='15'] .pkstar:nth-child(-n+15){display:block}
-.pksl[data-stars='16'] .pkstar:nth-child(-n+16){display:block}
-.pksl[data-stars='17'] .pkstar:nth-child(-n+17){display:block}
-.pksl[data-stars='18'] .pkstar:nth-child(-n+18){display:block}
-.pksl[data-stars='19'] .pkstar:nth-child(-n+19){display:block}
-.pksl[data-stars='20'] .pkstar:nth-child(-n+20){display:block}
-.pksl[data-stars='21'] .pkstar:nth-child(-n+21){display:block}
-.pksl[data-stars='22'] .pkstar:nth-child(-n+22){display:block}
-@keyframes pkdrift{
-  0%{transform:translateX(-4px);opacity:0}
-  14%{opacity:var(--o,.8)}
-  80%{opacity:var(--o,.8)}
-  100%{transform:translateX(var(--travel,180px));opacity:0}
+/* 模型选择器（移植自 MeowCode ModelPopover，Codex 风格） */
+#mm{position:fixed;left:auto;right:auto;top:auto;bottom:auto;width:280px;max-width:calc(100vw - 16px);padding:8px 12px;border-radius:16px;transform-origin:bottom center;z-index:70}
+.mcp{display:flex;flex-direction:column;min-width:0}
+.mcp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
+.mcp-head--slider{display:grid;grid-template-columns:20px 1fr 20px;align-items:center;gap:0}
+.mcp-levelbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-width:0;padding:0 2px;border:0;background:none;color:inherit;cursor:pointer;text-align:center}
+.mcp-level{font:500 13px/1.2 var(--sans);color:#3f8cff;transition:color calc(.18s * var(--animd))}
+.mcp-level[data-max="true"]{color:#a855f7}
+.mcp-model{display:flex;align-items:center;justify-content:center;gap:2px;max-width:100%;min-width:0;color:var(--fg2);font:400 11.5px/1.2 var(--sans);transition:color calc(.18s * var(--animd))}
+.mcp-levelbtn:hover .mcp-model{color:var(--fg)}
+.mcp-truncate{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-modelchev{display:grid;place-items:center;flex:none;color:var(--fg2)}
+.mcp-modelchev svg{width:11px;height:11px}
+.mcp-slider{position:relative;height:30px;margin-top:8px;user-select:none;-webkit-user-select:none}
+.mcp-slider__track{position:absolute;left:0;right:0;top:50%;height:24px;transform:translateY(-50%);border-radius:999px;background:color-mix(in srgb,var(--fg) 9%,transparent);overflow:hidden}
+.mcp-slider__fill{position:absolute;top:50%;height:24px;transform:translateY(-50%);border-radius:999px;background:#3b82f6;overflow:hidden;transition:width calc(.22s * var(--animd)),background-color calc(.22s * var(--animd))}
+.mcp-slider__fill[data-max="true"]{background:linear-gradient(90deg,#4f7dff,#8b5cf6)}
+.mcp-slider__fill::before{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,#4f7dff,#8b5cf6);opacity:0;transition:opacity calc(.22s * var(--animd))}
+.mcp-slider__fill[data-max="true"]::before{opacity:1}
+.mcp-slider__particles{position:absolute;inset:0;border-radius:inherit;overflow:hidden;opacity:0;pointer-events:none;transition:opacity calc(.25s * var(--animd))}
+.mcp-slider__particles[data-active="true"]{opacity:1}
+.mcp-slider__particle{position:absolute;border-radius:50%;background:#fff;opacity:var(--o);animation:mcp-drift linear infinite}
+@keyframes mcp-drift{
+  0%{transform:translate3d(46px,0,0) scale(.45);opacity:0}
+  12%{opacity:var(--o)}
+  55%{transform:translate3d(-26px,0,0) scale(1);opacity:var(--o)}
+  88%{opacity:var(--o)}
+  100%{transform:translate3d(-104px,0,0) scale(.4);opacity:0}
 }
-/* 刻度：每档一个小点，已到达的档位更亮 */
-.pktick{position:absolute;top:50%;width:4px;height:4px;border-radius:50%;
-  transform:translate(-50%,-50%);background:color-mix(in srgb,var(--fg) 26%,transparent);
-  transition:background calc(.2s * var(--animd)),opacity calc(.2s * var(--animd))}
-.pktick.hit{background:rgba(255,255,255,.78)}
-/* 旋钮：永远是白球（深色主题下也能从轨道上跳出来）。位置由 JS 写成
-   `calc(13px + p * (100% - 26px))`，与填充的右端同一条线。 */
-.pkknob{position:absolute;top:50%;width:28px;height:28px;border-radius:50%;background:#fff;
-  box-shadow:0 2px 8px rgba(0,0,0,.32);transform:translate(-50%,-50%);pointer-events:none;
-  transition:left calc(.28s * var(--animd)) cubic-bezier(.2,.8,.3,1),box-shadow calc(.18s * var(--animd))}
-/* 拖动中把**所有**跟手属性（旋钮 left、填充 width/left）的过渡都关掉。
-   上一版只关了旋钮的 left，pkfill 的 width 仍在 0.28s 插值——表现就是
-   「鼠标已经拖过去了，蓝条在后面慢慢追」。 */
-.pksl.drag .pkknob{transition:none;box-shadow:0 3px 14px rgba(0,0,0,.42)}
-.pksl.drag .pkfill{transition:none}
-.pksl:hover .pkknob{box-shadow:0 3px 14px rgba(0,0,0,.42)}
-/* 减少动效：星尘放慢，填充宽度瞬间到位 */
+.mcp-slider__dot{position:absolute;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:color-mix(in srgb,var(--fg) 22%,transparent);transition:background-color calc(.18s * var(--animd)),opacity calc(.18s * var(--animd))}
+.mcp-slider__dot[data-in="true"]{background:rgba(255,255,255,.62)}
+.mcp-slider[data-max="true"] .mcp-slider__dot{opacity:0}
+.mcp-slider__thumb{position:absolute;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#fff;box-shadow:0 3px 10px rgba(0,0,0,.55);pointer-events:none;transition:left calc(.22s * var(--animd)) cubic-bezier(.16,.84,.3,1)}
+.mcp-slider__input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;-webkit-appearance:none;appearance:none;background:transparent;border:0;touch-action:none}
+.mcp-slider__input::-webkit-slider-runnable-track{height:30px;background:transparent}
+.mcp-slider__input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:30px;height:30px;border-radius:50%;background:transparent;border:0}
+.mcp-slider__input::-moz-range-track{height:30px;background:transparent}
+.mcp-slider__input::-moz-range-thumb{width:30px;height:30px;border-radius:50%;background:transparent;border:0}
+.mcp-slider__input:focus{outline:none}
+.mcp-slider:has(.mcp-slider__input:focus-visible){outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:2px;border-radius:999px}
+.mcp-list{max-height:264px;overflow-y:auto;overscroll-behavior:contain}
+.mcp-group+.mcp-group{margin-top:4px}
+.mcp-groupname{padding:6px 8px 4px;font:500 11px/1.3 var(--sans);color:var(--fg2);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-item{display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;border:0;border-radius:8px;background:none;color:var(--fg);font:400 13px/1.35 var(--sans);text-align:left;cursor:pointer;transition:background-color calc(.16s * var(--animd))}
+.mcp-item:hover,.mcp-item[data-active="true"]{background:var(--hov)}
+.mcp-item .mp-ic{width:20px;height:20px;border-radius:6px;font-size:10px}
+.mcp-itemname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-check{display:grid;place-items:center;flex:none;color:#3f8cff}
+.mcp-check svg{width:14px;height:14px}
+.mcp-empty{margin:8px 0;padding:10px 8px;font:400 12px/1.5 var(--sans);color:var(--fg2)}
+.mcp-manage{margin-top:6px;padding-top:6px;border-top:.5px solid var(--line)}
+.mcp-managebtn{display:flex;align-items:center;gap:12px;width:100%;padding:4px 8px;border:0;border-radius:8px;background:none;color:var(--fg);font:400 12px/1.35 var(--sans);text-align:left;cursor:pointer;transition:background-color calc(.16s * var(--animd))}
+.mcp-managebtn:hover{background:var(--hov)}
+.mcp-manageic{display:grid;place-items:center;flex:none;color:var(--fg2)}
+.mcp-manageic svg{width:13px;height:13px}
 @media (prefers-reduced-motion:reduce){
-  .pkstar{animation-duration:calc(var(--d,7s) * 2.6)}
-  .pkfill,.pkknob{transition-duration:.01s}
+  .mcp-slider__particle{animation:none;opacity:var(--o)}
+  .mcp-slider__thumb,.mcp-slider__fill,.mcp-level,.mcp-slider__dot{transition-duration:.01s}
 }
-.pkempty{padding:22px 16px;font:13px var(--sans);color:var(--fg2)}
 .tools{min-width:0}
 /* 计划模式开启时的可见标识 */
 #planflag{display:none;align-items:center;gap:4px;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font:12px var(--sans);white-space:nowrap}
@@ -893,6 +839,9 @@ body.chat #sbar{margin-top:10px;opacity:1;transform:none;pointer-events:auto}
    这样既恢复拖窗，又不遮挡「返回」与设置搜索框。 */
 #setdrag{position:absolute;top:0;left:230px;right:138px;height:46px;z-index:2;
   pointer-events:auto;cursor:default}
+/* 设置页关着时 #modal 是 pointer-events:none，但 #setdrag 自己写了 auto 会把它重新打开，
+   于是这条透明拖拽带在普通界面里继续盖住顶栏按钮（#r2-env-btn / #plan-btn 点不动）。只在设置页打开时启用。 */
+#modal:not(.open) #setdrag{pointer-events:none}
 body:not(.desktop) #setdrag{right:0}
 /* 窄屏导航栏折叠，拖拽带铺满整条。 */
 @media(max-width:760px){#setdrag{left:0}}
@@ -1716,12 +1665,36 @@ button.tk-prompt{width:100%;text-align:left;border:0;cursor:pointer}
 .mp-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:none;color:var(--fg);font:13px var(--sans);text-align:left;cursor:pointer;transition:background-color calc(.2s * var(--animd))}
 .mp-item:hover,.mp-item.on{background:var(--hov)}
 .mp-item b{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mp-ic{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:5px;color:#fff;font:600 10px/1 var(--sans)}
+.mp-ic{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:5px;color:#fff;font:600 10px/1 var(--sans);overflow:hidden}
+/* RikkaHub 图标徽章：彩色图标原色显示，单色 currentColor 图标走蒙版跟随主题 */
+.mp-ic.mp-ic-lib{color:var(--fg);background:color-mix(in srgb,var(--ic-bg,#64748b) 13%,transparent);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--fg) 11%,transparent)}
+.mp-ic-lib>img,.mp-ic-lib>svg{width:74%;height:74%;display:block;object-fit:contain}
+.mp-ic-lib>.ai-mask{width:72%;height:72%;display:block;background:currentColor;-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain}
+.mp-ic.mp-icbtn{cursor:pointer;transition:transform calc(.18s * var(--animd)) cubic-bezier(.34,1.56,.64,1),box-shadow calc(.18s * var(--animd))}
+.mp-ic.mp-icbtn:hover{transform:translateY(-1px);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--fg) 16%,transparent),0 0 0 2px color-mix(in srgb,var(--accent) 30%,transparent)}
+.mp-ic.mp-icbtn.on{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
 .mp-dot{width:6px;height:6px;flex:none;margin-left:auto;border-radius:50%;background:var(--fg2)}
 .mp-dot.on{background:#34c759}.mp-dot.off{background:#f5a623}
 .mp-detail{flex:1;min-width:0;padding:18px 20px 20px;overflow-y:auto}
 .mp-ph{display:flex;align-items:center;gap:10px;margin-bottom:18px}
 .mp-ph .mp-ic{width:24px;height:24px;border-radius:6px;font-size:11px}
+.mp-ph .mp-ic.mp-icbtn{width:28px;height:28px;border-radius:8px;flex:none}
+/* 供应商图标选择面板 */
+.icpk{margin:0 0 16px;padding:12px;border:.5px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--side) 45%,var(--bg))}
+.icpk-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.icpk-h b{font:600 12.5px var(--sans);color:var(--fg)}
+.icpk-n{flex:1;color:var(--fg2);font-size:11px}
+.icpk-x{width:24px;height:24px;border:0;border-radius:6px;background:none;color:var(--fg2);font:16px/1 var(--sans);cursor:pointer;display:grid;place-items:center}
+.icpk-x:hover{background:var(--hov);color:var(--fg)}
+.icpk-q{margin-bottom:10px;padding:7px 10px;font-size:12.5px}
+.icpk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:4px;max-height:236px;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.icpk-it{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;padding:7px 4px 6px;border:0;border-radius:9px;background:none;color:var(--fg2);font:10px/1.2 var(--sans);cursor:pointer;transition:background-color calc(.15s * var(--animd)),color calc(.15s * var(--animd))}
+.icpk-it:hover{background:var(--hov);color:var(--fg)}
+.icpk-it.on{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 38%,transparent)}
+.icpk-it[hidden]{display:none}
+.icpk-ic{display:grid;place-items:center}
+.icpk-ic .mp-ic{width:28px;height:28px;border-radius:8px;font-size:12px}
+.icpk-l{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
 .mp-ph h3{flex:1;min-width:0;margin:0;font:600 17px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mp-ph .ib{width:26px;height:26px}
 .mp-field{margin-bottom:14px}

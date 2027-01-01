@@ -35,6 +35,7 @@ pub mod docs {
     }
 }
 pub mod hooks;
+pub mod ai_icons_data;
 pub mod injection;
 pub mod mcp;
 pub mod config;

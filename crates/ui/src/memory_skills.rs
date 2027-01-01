@@ -862,10 +862,7 @@ pub fn sk_edit(id: Option<String>) {
         let kh = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = kh.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov);
         })
@@ -1012,10 +1009,7 @@ pub fn sk_import() {
         let kh = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = kh.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov);
         })

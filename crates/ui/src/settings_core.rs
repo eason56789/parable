@@ -28,8 +28,6 @@ use wasm_bindgen::JsCast;
 crate::gcell!(pub models: Vec<Value> = Vec::new());
 /// 旧 JS 全局 `MPROV`（/api/providers 供应商清单，由 models_page 回填）。
 crate::gcell!(pub mprov: Vec<Value> = Vec::new());
-/// 旧 JS `PKP.sel`：当前选中的供应商分组 id。
-crate::gcell!(pkp_sel: Option<String> = None);
 /// 旧 JS `tab`：设置页当前分类。
 crate::gcell!(pub tab: String = "g".into());
 /// 旧 JS `navQ`：导航搜索词。
@@ -46,9 +44,6 @@ crate::gcell!(comp_was_chat: bool = false);
 
 const PK: [&str; 3] = ["ask", "ws", "full"];
 const FALLBACK_THINKING_LEVELS: [&str; 3] = ["low", "medium", "high"];
-const PK_STARS: i32 = 22;
-const PK_ENERGY_START: f64 = 1.0 / 4.0;
-const PK_R: i32 = 14;
 
 /// 旧 JS `RULE_TOOLS`。
 const RULE_TOOLS: [&str; 10] = [
@@ -77,6 +72,13 @@ fn prop_str(el: &El, prop: &str) -> String {
     js_sys::Reflect::get(el, &JsValue::from_str(prop))
         .ok()
         .and_then(|v| v.as_string())
+        .unwrap_or_default()
+}
+
+/// 元素的可见性（HTML 元素没有 `display` 属性，必须读 `el.style.display`）。
+fn style_display(el: &El) -> String {
+    el.dyn_ref::<web_sys::HtmlElement>()
+        .map(|h| h.style().get_property_value("display").unwrap_or_default())
         .unwrap_or_default()
 }
 
@@ -234,428 +236,295 @@ pub fn set_model_list(v: Vec<Value>) {
     set_models(v);
 }
 
-// ============================================================== 供应商分组（pk*）
+// ============================================================== 模型选择器（移植自 MeowCode ModelPopover）
 
-/** 按供应商分组（模型清单里 value 形如 provider/model）。 */
-fn pk_groups() -> Vec<Value> {
-    let mut map: Vec<(String, String, Vec<Value>)> = Vec::new();
-    for m in models() {
-        let id = vstr(&m, "value").split('/').next().unwrap_or("").to_string();
-        if id.is_empty() {
-            continue;
-        }
-        match map.iter_mut().find(|(k, _, _)| k == &id) {
-            Some(g) => g.2.push(m),
-            None => {
-                let name = vstr(&m, "provider");
-                map.push((id.clone(), name, vec![m]));
-            }
-        }
+/// 列表视图 / 强度滑杆视图。打开弹层时：有模型则默认强度滑杆（Codex 风格），否则先显示列表。
+crate::gcell!(pk_list_view: bool = false);
+/// 防止模型/供应商为空时反复请求 /api/models、/api/providers。
+crate::gcell!(pk_loading: bool = false);
+
+const MCP_THUMB: f64 = 30.0;
+const MCP_TRACK_INSET: f64 = 3.0;
+const MCP_PARTICLES: usize = 20;
+
+fn pk_provider_value(pid: &str, fallback_name: &str) -> Value {
+    let providers = mprov();
+    if let Some(p) = providers.iter().find(|p| {
+        let id = vstr(p, "id");
+        id == pid || (!fallback_name.is_empty() && vstr(p, "name") == fallback_name)
+    }) {
+        return p.clone();
     }
-    map.into_iter()
-        .map(|(id, name, ms)| json!({ "id": id, "name": name, "models": ms }))
+    json!({
+        "id": pid,
+        "name": fallback_name,
+        "color": "#4d6bfe",
+        "icon": ""
+    })
+}
+
+/// 当前选中模型的图标徽章（滑杆标题左侧）。
+fn pk_current_model_badge() -> String {
+    let cur = settings::s().model;
+    if cur.trim().is_empty() {
+        return String::new();
+    }
+    let Some(m) = models().into_iter().find(|m| vstr(m, "value") == cur) else {
+        return String::new();
+    };
+    let val = vstr(&m, "value");
+    let pid = val.split('/').next().unwrap_or("");
+    let pname = vstr(&m, "provider");
+    let p = pk_provider_value(pid, &pname);
+    let mut label = vstr(&m, "label");
+    if label.trim().is_empty() {
+        label = val.split('/').skip(1).collect::<Vec<_>>().join("/");
+    }
+    let mid = val.splitn(2, '/').nth(1).unwrap_or("");
+    crate::ai_icons::model_badge(&p, &label, mid, "", "")
+}
+
+fn mcp_thumb_left(fraction: f64) -> String {
+    format!(
+        "calc({:.1}px + {:.4} * (100% - {:.0}px))",
+        MCP_THUMB / 2.0,
+        fraction.clamp(0.0, 1.0),
+        MCP_THUMB
+    )
+}
+
+fn mcp_fill_width(fraction: f64) -> String {
+    format!(
+        "calc({:.1}px + {:.4} * (100% - {:.0}px))",
+        MCP_THUMB / 2.0 - MCP_TRACK_INSET,
+        fraction.clamp(0.0, 1.0),
+        MCP_THUMB
+    )
+}
+
+fn mcp_particles_html() -> String {
+    (0..MCP_PARTICLES)
+        .map(|i| {
+            let seed = (i + 1) as f64;
+            let rand = |salt: f64| -> f64 {
+                let v = (seed * 12.9898 + salt * 78.233).sin() * 43758.5453;
+                v - v.floor()
+            };
+            let duration = 2.8 + rand(6.0) * 1.8;
+            let left = 4.0 + rand(1.0) * 92.0;
+            let top = 16.0 + rand(2.0) * 68.0;
+            let size = 1.4 + rand(3.0) * 1.5;
+            let opacity = 0.35 + rand(4.0) * 0.55;
+            let delay = -rand(5.0) * duration;
+            format!(
+                "<span class=\"mcp-slider__particle\" style=\"left:{left:.2}%;top:{top:.2}%;width:{size:.2}px;height:{size:.2}px;--o:{opacity:.2};animation-duration:{duration:.2}s;animation-delay:{delay:.2}s\"></span>"
+            )
+        })
         .collect()
 }
 
-fn pk_html() -> String {
-    let gs = pk_groups();
-    if gs.is_empty() {
-        return format!(
-            "<div class=\"pkempty\">{}</div><button class=\"pkmanage\" data-pkmanage=\"1\">{}</button>",
-            esc(&i18n::t("mp_empty")),
-            esc(&i18n::t("pk_manage"))
-        );
-    }
-    let cur_sel = pkp_sel();
-    let has_sel = cur_sel
-        .as_deref()
-        .map(|s| gs.iter().any(|g| vstr(g, "id") == s))
-        .unwrap_or(false);
+fn pk_list_html() -> String {
     let cur_model = settings::s().model;
-    let sel = if !has_sel {
-        gs.iter()
-            .find(|g| {
-                g["models"]
-                    .as_array()
-                    .unwrap_or(&vec![])
-                    .iter()
-                    .any(|m| vstr(m, "value") == cur_model)
-            })
-            .map(|g| vstr(g, "id"))
-            .unwrap_or_else(|| vstr(&gs[0], "id"))
-    } else {
-        cur_sel.unwrap_or_default()
-    };
-    let g = gs
-        .iter()
-        .find(|x| vstr(x, "id") == sel)
-        .cloned()
-        .unwrap_or_else(|| gs[0].clone());
-
-    let providers = mprov();
-    let left: String = gs
-        .iter()
-        .map(|x| {
-            let p = providers
-                .iter()
-                .find(|q| vstr(q, "id") == vstr(x, "id"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let color = vstr(&p, "color");
-            let color = if color.is_empty() { "#4d6bfe".to_string() } else { color };
-            let icon = vstr(&p, "icon");
-            let icon = if icon.is_empty() {
-                vstr(x, "name")
-                    .chars()
-                    .next()
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or("S".into())
-            } else {
-                icon
-            };
-            let active = vstr(x, "id") == vstr(&g, "id");
-            let checked = g["models"]
-                .as_array()
-                .unwrap_or(&vec![])
-                .iter()
-                .any(|m| vstr(m, "value") == cur_model);
-            format!(
-                "<button class=\"pkp{on}\" data-pkp=\"{id}\"><span class=\"mp-ic\" style=\"background:{color}\">{icon}</span><b>{name}</b><span class=\"pkapi\">{api}</span>{ck}</button>",
-                on = if active { " on" } else { "" },
-                id = esc(&vstr(x, "id")),
-                color = esc(&color),
-                icon = esc(&icon),
-                name = esc(&vstr(x, "name")),
-                api = esc(&i18n::t("pk_api")),
-                ck = if checked { icons::ic("check") } else { String::new() }
-            )
-        })
-        .collect();
-
-    let right: String = g["models"]
-        .as_array()
-        .unwrap_or(&vec![])
-        .iter()
-        .map(|m| {
-            let val = vstr(m, "value");
-            let active = val == cur_model;
-            let vision = vbool(m, "vision", false);
-            let thinking = vbool(m, "thinking", false);
-            format!(
-                "<button class=\"pkm{on}\" data-m=\"{val}\"><span class=\"pknm\">{label}</span>{v}{t}{ck}</button>",
-                on = if active { " on" } else { "" },
-                val = esc(&val),
-                label = esc(&vstr(m, "label")),
-                v = if vision {
-                    format!("<span class=\"pkbd\">{}</span>", esc(&i18n::t("pk_vision")))
-                } else {
-                    String::new()
-                },
-                t = if thinking {
-                    format!("<span class=\"pkbd\">{}</span>", esc(&i18n::t("pk_think")))
-                } else {
-                    String::new()
-                },
-                ck = if active { icons::ic("check") } else { String::new() }
-            )
-        })
-        .collect();
-
-    format!(
-        "<div class=\"pk\"><div class=\"pkl\"><div class=\"pklst\">{left}</div><button class=\"pkmanage\" data-pkmanage=\"1\">{manage}</button></div><div class=\"pkr\"><div class=\"gl\">{modelT}</div><div class=\"pkml\">{right}</div><div class=\"pklv\"><div class=\"pklt\"><span>{lvlT}</span><b data-pklvtx>{name}</b><span class=\"pkchev\">{chev}</span></div>{sl}</div></div></div>",
-        left = left,
-        manage = esc(&i18n::t("pk_manage")),
-        modelT = esc(&i18n::t("modelT")),
-        right = right,
-        lvlT = esc(&i18n::t("lvlT")),
-        name = esc(&lvl_name(clamp_lvl())),
-        chev = icons::ic("chev"),
-        sl = pksl_html()
-    )
-}
-
-// ============================================================== 推理强度滑条
-
-/** 位置 → 能量（0..1）。起点前移到 1/4：只要不是关闭档就有星光。 */
-fn pksl_energy(p: f64) -> f64 {
-    let e = p.clamp(0.0, 1.0);
-    if e <= PK_ENERGY_START {
-        0.0
-    } else {
-        (e - PK_ENERGY_START) / (1.0 - PK_ENERGY_START)
-    }
-}
-
-/** 确定性伪随机：同一颗粒子每次渲染位置一致，不能用 Math.random。 */
-fn pk_hash(i: i32, salt: i32) -> f64 {
-    let mut x: u32 = (i as u32).wrapping_mul(salt as u32) ^ (salt as u32).wrapping_mul(2654435761);
-    x = x.wrapping_mul(x ^ (x >> 16)).wrapping_mul(2246822507);
-    x = x.wrapping_mul(x ^ (x >> 13)).wrapping_mul(3266489909);
-    ((x ^ (x >> 16)) as f64) / 4294967296.0
-}
-
-/** 档位名颜色：关闭档交还主题色，其余在蓝 → 紫之间按位置插值。 */
-fn pksl_level_color(level: i32) -> String {
-    if level == 0 {
-        return String::new();
-    }
-    let p = (level as f64 / lvl_top().max(1) as f64).clamp(0.0, 1.0);
-    let blue = [63, 140, 255];
-    let violet = [168, 85, 247];
-    let indigo = [109, 124, 247];
-    let a: [u32; 3];
-    let b: [u32; 3];
-    let seg: f64;
-    if p <= 0.5 {
-        a = blue;
-        b = indigo;
-        seg = p / 0.5;
-    } else {
-        a = indigo;
-        b = violet;
-        seg = (p - 0.5) / 0.5;
-    }
-    let c: Vec<u32> = a
-        .iter()
-        .enumerate()
-        .map(|(i, v)| (*v as f64 + (b[i] as f64 - *v as f64) * seg).round() as u32)
-        .collect();
-    format!("rgb({},{},{})", c[0], c[1], c[2])
-}
-
-/** 第 i 颗星尘：固定泳道、大小、亮度、时长、相位。 */
-fn pk_star_style(i: i32) -> String {
-    let top = 15 + ((pk_hash(i, 0x51ab) * 8.0).floor() as i32 % 8) * 10;
-    let size = 1.1 + pk_hash(i, 0x99) * 1.1;
-    let op = 0.42 + pk_hash(i, 0xaa) * 0.4;
-    let dur = 1.2 + pk_hash(i, 0x77) * 0.9;
-    let delay = -(pk_hash(i, 53) * dur);
-    format!(
-        "top:{}%;width:{:.2}px;height:{:.2}px;--o:{:.2};--d:{:.2}s;--del:{:.2}s",
-        top, size, size, op, dur, delay
-    )
-}
-
-fn pksl_left(p: f64) -> String {
-    let t = p.clamp(0.0, 1.0);
-    format!(
-        "calc({r}px + {t:.4} * (100% - {r2}px))",
-        r = PK_R,
-        r2 = PK_R * 2,
-        t = t
-    )
-}
-
-fn pksl_fill_frac(p: f64) -> f64 {
-    p.clamp(0.0, 1.0)
-}
-
-fn pksl_html() -> String {
-    let top = lvl_top().max(1);
-    let cur = clamp_lvl();
-    let pct = (cur as f64 / top as f64).clamp(0.0, 1.0);
-    let stars: String = (0..PK_STARS)
-        .map(|i| format!("<span class=\"pkstar\" style=\"{}\"></span>", pk_star_style(i)))
-        .collect();
-    let ticks: String = level_options()
-        .iter()
-        .enumerate()
-        .map(|(i, _)| {
-            let p = i as f64 / top as f64;
-            format!(
-                "<span class=\"pktick{hit}\" style=\"left:{left}\"></span>",
-                hit = if i <= cur as usize { " hit" } else { "" },
-                left = pksl_left(p)
-            )
-        })
-        .collect();
-    let init_stars = (pksl_energy(pct) * PK_STARS as f64).round() as i32;
-    format!(
-        "<div class=\"pksl{off}\" role=\"slider\" tabindex=\"0\" aria-label=\"{lvlT}\" aria-valuemin=\"0\" aria-valuemax=\"{top}\" aria-valuenow=\"{cur}\" aria-valuetext=\"{txt}\" data-stars=\"{stars}\"><div class=\"pktrack\"></div><div class=\"pkfill{off}\" style=\"left:0;width:calc({r}px + (100% - {r2}px) * {frac:.4})\"><div class=\"pkneb\"></div><div class=\"pkstars\">{star}</div></div>{ticks}<span class=\"pkknob\" style=\"left:{left}\"></span></div>",
-        off = if cur == 0 { " off" } else { "" },
-        lvlT = esc(&i18n::t("lvlT")),
-        top = top,
-        cur = cur,
-        txt = esc(&lvl_name(cur)),
-        stars = init_stars,
-        r = PK_R,
-        r2 = PK_R * 2,
-        frac = pksl_fill_frac(pct),
-        star = stars,
-        ticks = ticks,
-        left = pksl_left(pct)
-    )
-}
-
-/** 把当前档位画到 DOM 上（拖动过程中 pct 传入临时值，松手后吸附）。 */
-fn pksl_paint(root: &El, pct: f64) {
-    let Some(sl) = dom::qs_in(root, ".pksl") else { return };
-    let p = pct.clamp(0.0, 1.0);
-    let top = lvl_top().max(1);
-    let lv = (p * top as f64).round() as i32;
-    let fill = dom::qs_in(&sl, ".pkfill");
-    let knob = dom::qs_in(&sl, ".pkknob");
-
-    let want = (pksl_energy(p) * PK_STARS as f64).round() as i32;
-    let stars_now: f64 = js_sys::Reflect::get(&sl, &JsValue::from_str("__stars"))
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(-1.0);
-    if stars_now as i32 != want {
-        let _ = js_sys::Reflect::set(&sl, &JsValue::from_str("__stars"), &JsValue::from_f64(want as f64));
-        dom::set_data(&sl, "stars", &want.to_string());
-    }
-    if let Some(fill) = &fill {
-        let span = pksl_fill_frac(p);
-        let width = if lv == 0 {
-            "0px".to_string()
+    let mut groups: Vec<(String, String, Vec<Value>)> = Vec::new();
+    for m in models() {
+        let val = vstr(&m, "value");
+        if val.trim().is_empty() {
+            continue;
+        }
+        let pid = val.split('/').next().unwrap_or("").to_string();
+        let pname = vstr(&m, "provider");
+        let key = if pid.is_empty() { pname.clone() } else { pid };
+        if let Some(g) = groups.iter_mut().find(|(k, _, _)| k == &key) {
+            g.2.push(m);
         } else {
+            let name = if pname.trim().is_empty() {
+                mprov()
+                    .iter()
+                    .find(|p| vstr(p, "id") == key)
+                    .map(|p| vstr(p, "name"))
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| key.clone())
+            } else {
+                pname
+            };
+            groups.push((key, name, vec![m]));
+        }
+    }
+    let mut rows = String::new();
+    for (pid, pname, ms) in groups {
+        let provider = pk_provider_value(&pid, &pname);
+        rows.push_str(&format!(
+            "<div class=\"mcp-group\"><div class=\"mcp-groupname\">{}</div>",
+            esc(&pname)
+        ));
+        for m in ms {
+            let val = vstr(&m, "value");
+            let active = val == cur_model;
+            let mut label = vstr(&m, "label");
+            if label.trim().is_empty() {
+                label = val.split('/').skip(1).collect::<Vec<_>>().join("/");
+            }
+            if label.trim().is_empty() {
+                label = val.clone();
+            }
+            let mid = val.splitn(2, '/').nth(1).unwrap_or("");
+            let badge = crate::ai_icons::model_badge(&provider, &label, mid, "", "");
+            let check = if active {
+                format!("<span class=\"mcp-check\">{}</span>", icons::ic("check"))
+            } else {
+                String::new()
+            };
+            rows.push_str(&format!(
+                "<button type=\"button\" class=\"mcp-item\" data-m=\"{}\" data-active=\"{}\">{badge}<span class=\"mcp-itemname\">{}</span>{}</button>",
+                esc(&val),
+                if active { "true" } else { "false" },
+                esc(&label),
+                check,
+            ));
+        }
+        rows.push_str("</div>");
+    }
+    if rows.is_empty() {
+        rows.push_str(&format!(
+            "<p class=\"mcp-empty\">{}</p>",
+            esc(&i18n::t("mp_empty"))
+        ));
+    }
+    format!(
+        "<div class=\"mcp-list\">{rows}</div><div class=\"mcp-manage\"><button type=\"button\" class=\"mcp-managebtn\" data-pkmanage=\"1\"><span class=\"mcp-manageic\">{}</span><span>{}</span></button></div>",
+        icons::ic("tune"),
+        esc(&i18n::t("pk_manage")),
+    )
+}
+
+fn pk_slider_html() -> String {
+    let max = lvl_top().max(1);
+    let cur = clamp_lvl().clamp(0, max);
+    let fraction = if max > 0 { cur as f64 / max as f64 } else { 0.0 };
+    let at_max = max > 0 && cur == max;
+    let at = if at_max { "true" } else { "false" };
+    let level = lvl_name(cur);
+    let mut label = crate::models_page::model_label();
+    if label.trim().is_empty() {
+        label = i18n::t("select_model");
+    }
+    let dots: String = (0..=max)
+        .map(|i| {
+            let f = if max > 0 { i as f64 / max as f64 } else { 0.0 };
             format!(
-                "calc({r}px + (100% - {r2}px) * {span:.4})",
-                r = PK_R,
-                r2 = PK_R * 2,
-                span = span
+                "<span class=\"mcp-slider__dot\" data-in=\"{}\" style=\"left:{}\"></span>",
+                if i <= cur { "true" } else { "false" },
+                mcp_thumb_left(f)
             )
-        };
-        dom::style(&fill, "left", "0px");
-        dom::style(&fill, "width", &width);
+        })
+        .collect();
+    let fill = mcp_fill_width(fraction);
+    let thumb = mcp_thumb_left(fraction);
+    let particles = mcp_particles_html();
+    let back = esc(&i18n::t("modelT"));
+    let cur_badge = pk_current_model_badge();
+    let head_left = if cur_badge.is_empty() {
+        "<span aria-hidden=\"true\"></span>".to_string()
+    } else {
+        cur_badge
+    };
+    format!(
+        "<div class=\"mcp-head mcp-head--slider\">{head_left}<button type=\"button\" class=\"mcp-levelbtn\" data-pklist=\"1\" aria-label=\"{back}\" title=\"{back}\"><span class=\"mcp-level\" data-max=\"{at}\">{level}</span><span class=\"mcp-model\"><span class=\"mcp-truncate\">{label}</span><span class=\"mcp-modelchev\">{fwd}</span></span></button><span aria-hidden=\"true\"></span></div><div class=\"mcp-slider\" data-max=\"{at}\"><div class=\"mcp-slider__track\"></div><div class=\"mcp-slider__fill\" data-max=\"{at}\" style=\"left:3px;width:{fill}\"><span class=\"mcp-slider__particles\" data-active=\"{at}\">{particles}</span></div>{dots}<div class=\"mcp-slider__thumb\" style=\"left:{thumb}\"></div><input class=\"mcp-slider__input\" type=\"range\" min=\"0\" max=\"{max}\" step=\"1\" value=\"{cur}\" aria-label=\"{lvlT}\" aria-valuetext=\"{level}\"></div>",
+        back = back,
+        at = at,
+        level = esc(&level),
+        label = esc(&label),
+        fwd = icons::ic("fwd"),
+        fill = fill,
+        dots = dots,
+        thumb = thumb,
+        particles = particles,
+        max = max,
+        cur = cur,
+        lvlT = esc(&i18n::t("lvlT")),
+    )
+}
+
+fn pk_html() -> String {
+    let inner = if pk_list_view() || models().is_empty() {
+        pk_list_html()
+    } else {
+        pk_slider_html()
+    };
+    format!("<div class=\"mcp\">{inner}</div>")
+}
+
+/// 拖动原生 range 时只更新滑杆本身的几何，不重建 DOM（避免拖拽中断）。
+fn mcp_paint(root: &El, lv: i32) {
+    let max = lvl_top().max(1);
+    let cur = lv.clamp(0, max);
+    let frac = if max > 0 { cur as f64 / max as f64 } else { 0.0 };
+    let at_max = max > 0 && cur == max;
+    let at = if at_max { "true" } else { "false" };
+    let Some(sl) = dom::qs_in(root, ".mcp-slider") else { return };
+    dom::set_data(&sl, "max", at);
+    if let Some(fill) = dom::qs_in(&sl, ".mcp-slider__fill") {
+        dom::set_data(&fill, "max", at);
+        dom::style(&fill, "width", &mcp_fill_width(frac));
     }
-    if let Some(knob) = knob {
-        dom::style(&knob, "left", &pksl_left(p));
+    if let Some(particles) = dom::qs_in(&sl, ".mcp-slider__particles") {
+        dom::set_data(&particles, "active", at);
     }
-    let lv_now: f64 = js_sys::Reflect::get(&sl, &JsValue::from_str("__lv"))
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(-1.0);
-    if lv_now as i32 != lv {
-        let _ = js_sys::Reflect::set(&sl, &JsValue::from_str("__lv"), &JsValue::from_f64(lv as f64));
-        dom::cls(&sl, "off", lv == 0);
-        if let Some(fill) = &fill {
-            dom::cls(&fill, "off", lv == 0);
-        }
-        for (i, tk) in dom::qsa_in(&sl, ".pktick").iter().enumerate() {
-            dom::cls(tk, "hit", i <= lv as usize);
-        }
-        dom::attr(&sl, "aria-valuenow", &lv.to_string());
-        dom::attr(&sl, "aria-valuetext", &lvl_name(lv));
-        let tx = dom::qs_in(root, "[data-pklvtx]");
-        if let Some(tx) = tx {
-            dom::text(&tx, &lvl_name(lv));
-            let col = pksl_level_color(lv);
-            dom::style(&tx, "color", if col.is_empty() { "" } else { &col });
-        }
+    if let Some(thumb) = dom::qs_in(&sl, ".mcp-slider__thumb") {
+        dom::style(&thumb, "left", &mcp_thumb_left(frac));
+    }
+    for (i, dot) in dom::qsa_in(&sl, ".mcp-slider__dot").iter().enumerate() {
+        dom::set_data(dot, "in", if i <= cur as usize { "true" } else { "false" });
+    }
+    if let Some(level_el) = dom::qs_in(root, ".mcp-level") {
+        dom::text(&level_el, &lvl_name(cur));
+        dom::set_data(&level_el, "max", at);
+    }
+    if let Some(inp) = dom::qs_in(&sl, ".mcp-slider__input") {
+        dom::set_val(&inp, &cur.to_string());
+        dom::attr(&inp, "aria-valuetext", &lvl_name(cur));
     }
 }
 
-/** 把滑条接上指针事件：点击跳档、拖动跟手、松手吸附最近档位、键盘可调。 */
-fn pksl_wire(root: &El, on_change: Rc<dyn Fn()>) {
-    let Some(sl) = dom::qs_in(root, ".pksl") else { return };
-    let dragging = Rc::new(Cell::new(false));
-
-    let pct_of = |sl: &El, ev: &web_sys::PointerEvent| -> f64 {
-        let r = sl.get_bounding_client_rect();
-        let x = (ev.client_x() as f64 - r.left() - PK_R as f64) / (r.width() - PK_R as f64 * 2.0).max(1.0);
-        x.clamp(0.0, 1.0)
-    };
-
-    let commit = |lv: i32, oc: &Rc<dyn Fn()>| {
-        if lv == settings::s().lvl as i32 {
-            return;
-        }
-        settings::set_s(|s| s.lvl = lv as f64);
-        settings::apply(true);
-        oc();
-    };
-
-    let sl_d = sl.clone();
-    let root_d = root.clone();
-    let dragging_d = dragging.clone();
-    dom::on_event(&sl, "pointerdown", move |ev: web_sys::Event| {
-        let Some(p) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        if p.button() != 0 {
-            return;
-        }
-        ev.prevent_default();
-        dragging_d.set(true);
-        dom::add_cls(&sl_d, "drag");
-        let _ = sl_d.set_pointer_capture(p.pointer_id());
-        pksl_paint(&root_d, pct_of(&sl_d, p));
-    });
-
-    let sl_m = sl.clone();
-    let root_m = root.clone();
-    let dragging_m = dragging.clone();
-    dom::on_event(&sl, "pointermove", move |ev: web_sys::Event| {
-        if !dragging_m.get() {
-            return;
-        }
-        let Some(p) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        ev.prevent_default();
-        pksl_paint(&root_m, pct_of(&sl_m, p));
-    });
-
-    let end = {
-        let sl_e = sl.clone();
-        let root_e = root.clone();
-        let dragging_e = dragging.clone();
-        let oc_e = on_change.clone();
-        move |ev: web_sys::Event| {
-            if !dragging_e.get() {
-                return;
-            }
-            dragging_e.set(false);
-            dom::rm_cls(&sl_e, "drag");
-            let Some(p) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-            let _ = sl_e.release_pointer_capture(p.pointer_id());
-            let top = lvl_top().max(1);
-            let lv = (pct_of(&sl_e, p) * top as f64).round() as i32;
+fn pk_wire_slider(root: &El) {
+    let Some(inp) = dom::qs_in(root, ".mcp-slider__input") else { return };
+    let root_i = root.clone();
+    dom::on_input(&inp, move |raw| {
+        let n = raw.trim().parse::<f64>().unwrap_or(0.0).round() as i32;
+        let lv = n.clamp(0, lvl_top().max(1));
+        if lv != settings::s().lvl as i32 {
             settings::set_s(|s| s.lvl = lv as f64);
-            pksl_paint(&root_e, lv as f64 / top as f64);
-            commit(lv, &oc_e);
-            dom::focus(&sl_e);
-            let focus_visible: bool = js_sys::Reflect::get(&sl_e, &JsValue::from_str("matches"))
-                .ok()
-                .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-                .and_then(|f| f.call1(&sl_e, &JsValue::from_str(":focus-visible")).ok())
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if focus_visible {
-                dom::blur(&sl_e);
+            settings::apply(true);
+            refresh_model_chip();
+            crate::sp_core::sp_chrome_all();
+        }
+        mcp_paint(&root_i, lv);
+    });
+}
+
+fn ensure_pk_data() {
+    if !models().is_empty() && !mprov().is_empty() {
+        return;
+    }
+    if pk_loading() {
+        return;
+    }
+    set_pk_loading(true);
+    api::spawn(async move {
+        let _ = crate::models_page::load_providers().await;
+        let _ = crate::models_page::load_models().await;
+        set_pk_loading(false);
+        if let Some(mm) = dom::by_id("mm") {
+            if dom::has_cls(&mm, "open") {
+                render_mm();
             }
         }
-    };
-    dom::on_event(&sl, "pointerup", end.clone());
-    dom::on_event(&sl, "pointercancel", end);
-
-    let root_k = root.clone();
-    let oc_k = on_change.clone();
-    dom::on_keydown(&sl, move |e: web_sys::KeyboardEvent| {
-        let mut lv = settings::s().lvl as i32;
-        let top = lvl_top().max(1);
-        match e.key().as_str() {
-            "ArrowLeft" | "ArrowDown" => lv = (lv - 1).max(0),
-            "ArrowRight" | "ArrowUp" => lv = (lv + 1).min(top),
-            "Home" => lv = 0,
-            "End" => lv = top,
-            _ => return,
-        }
-        e.prevent_default();
-        pksl_paint(&root_k, lv as f64 / top as f64);
-        commit(lv, &oc_k);
     });
-
-    pksl_paint(root, clamp_lvl() as f64 / lvl_top().max(1) as f64);
 }
 
 /** 渲染并绑定一个模型选择器（主输入框弹层 / 侧聊浮动菜单共用）。 */
 pub fn pk_render_into(root: &El) {
-    if mprov().is_empty() {
-        let root_p = root.clone();
-        api::spawn(async move {
-            let _ = crate::models_page::load_providers().await;
-            let _ = root_p;
-        });
-    }
+    ensure_pk_data();
     dom::html(root, &pk_html());
     dom::raf(place_mm);
 
@@ -674,37 +543,32 @@ pub fn pk_render_into(root: &El) {
             crate::pages_misc::panel();
             return;
         }
-        if let Some(p) = dom::closest(&ev_target(&ev), "[data-pkp]") {
-            set_pkp_sel(Some(dom::data(&p, "pkp")));
+        if dom::closest(&ev_target(&ev), "[data-pklist]").is_some() {
+            set_pk_list_view(true);
             pk_render_into(&root_c);
             return;
         }
         let Some(b) = dom::closest(&ev_target(&ev), "[data-m]") else { return };
-        settings::set_s(|s| s.model = dom::data(&b, "m"));
+        let val = dom::data(&b, "m");
+        if val.is_empty() {
+            return;
+        }
+        settings::set_s(|s| s.model = val);
         settings::apply(true);
         refresh_model_chip();
         crate::sp_core::sp_chrome_all();
+        set_pk_list_view(false);
         if prop_str(&root_c, "id") == "mm" {
-            dom::rm_cls(&root_c, "open");
+            pk_render_into(&root_c);
         } else {
             dom::remove(&root_c);
         }
     });
 
-    let root_w = root.clone();
-    pksl_wire(
-        root,
-        Rc::new(move || {
-            crate::sp_core::sp_chrome_all();
-            if let Some(cmd) = dom::by_id("mb") {
-                dom::rm_cls(&cmd, "lvlbump");
-            }
-            let _ = &root_w;
-        }),
-    );
+    pk_wire_slider(root);
 }
 
-/** 模型弹层摆位：贴在模型胶囊上方，但四边都夹进视口。 */
+/** 模型弹层摆位：以模型胶囊为锚点，水平居中夹进视口 8px，底部紧贴胶囊上方 10px。 */
 pub fn place_mm() {
     let Some(m) = dom::by_id("mm") else { return };
     let Some(btn) = dom::by_id("mb") else { return };
@@ -714,22 +578,19 @@ pub fn place_mm() {
         dom::append(&dom::body(), &m);
     }
     let r = btn.get_bounding_client_rect();
-    let box_el = dom::closest(&btn, ".box").unwrap_or_else(|| btn.clone());
-    let top0 = box_el.get_bounding_client_rect().top();
     let pad = 8.0;
-    let gap = 6.0;
-    // 弹层自身还有 padding+边框（约 12px）：下限只保 96px。
-    let avail = (top0 - gap - pad - 12.0).max(96.0);
-    dom::style(&m, "--pkmax", &format!("{avail}px"));
-    let w = prop_f64(&m, "offsetWidth").max(480.0);
-    let h = prop_f64(&m, "offsetHeight").max(320.0);
+    let gap = 10.0;
+    let w = prop_f64(&m, "offsetWidth");
+    let w = if w > 0.0 { w } else { 280.0 };
     let iw = dom::win().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let mut left = r.right() - w;
-    left = left.max(pad).min(iw - w - pad);
-    let mut top = top0 - gap - h;
-    top = top.max(pad);
-    dom::style(&m, "left", &format!("{left}px"));
-    dom::style(&m, "top", &format!("{top}px"));
+    let ih = dom::win().inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let mut left = r.left() + r.width() / 2.0 - w / 2.0;
+    left = left.max(pad).min((iw - w - pad).max(pad));
+    let bottom = ih - r.top() + gap;
+    dom::style(&m, "left", &format!("{:.0}px", left));
+    dom::style(&m, "right", "auto");
+    dom::style(&m, "bottom", &format!("{:.0}px", bottom));
+    dom::style(&m, "top", "auto");
 }
 
 /// 旧 JS `renderMM()`。
@@ -1026,6 +887,11 @@ pub fn nav() {
     let Some(f) = dom::by_id("snav") else { return };
     dom::html(&f, &html);
     if let Some(f) = dom::by_id("sfind") {
+        // 重建后恢复搜索词（点击结果项时输入框会随 #snav 重建，不留空壳）。
+        let q0 = nav_q();
+        if !q0.is_empty() {
+            dom::set_val(&f, &q0);
+        }
         // 搜索框不随输入重建：重建会打断中文输入法（IME）的 composition。
         let comp = Rc::new(Cell::new(false));
         let comp_i = comp.clone();
@@ -1072,7 +938,7 @@ pub fn nav_filter() {
             if prop_str(&sib, "tagName") != "BUTTON" {
                 break;
             }
-            if prop_str(&sib, "display") != "none" {
+            if style_display(&sib) != "none" {
                 any += 1;
             }
             n = dom::next_sibling(&sib);
@@ -1081,7 +947,7 @@ pub fn nav_filter() {
     }
     // 命中的分类自动切过去，免得还要再点一次。
     if !q.is_empty() && shown > 0 {
-        let first = buttons.iter().find(|b| prop_str(b, "display") != "none");
+        let first = buttons.iter().find(|b| style_display(b) != "none");
         if let Some(first) = first {
             let t = dom::data(first, "t");
             if t != tab() {
@@ -1470,6 +1336,7 @@ pub fn init() {
                 dom::remove(&p);
             }
             if !open {
+                set_pk_list_view(models().is_empty());
                 render_mm();
                 if let Some(mm) = dom::by_id("mm") {
                     dom::add_cls(&mm, "open");
@@ -1498,10 +1365,14 @@ pub fn init() {
             }
             let Some(b) = dom::closest(&target, "[data-t]") else { return };
             let t = dom::data(&b, "t");
-            if t == tab() {
+            let had_q = !nav_q().trim().is_empty();
+            if t == tab() && !had_q {
                 return;
             }
             set_tab(t);
+            if had_q {
+                set_nav_q(String::new());
+            }
             nav();
             if let Some(sp) = dom::by_id("sp") {
                 dom::add_cls(&sp, "fo");

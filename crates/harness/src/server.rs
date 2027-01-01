@@ -6,6 +6,7 @@ use crate::config::{mask_key, Config, ProviderConfig};
 use crate::event::EventHub;
 use crate::permission::{Decision, PermissionBroker};
 use crate::session::{SessionStore, SharedStore};
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -13,10 +14,17 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 use tokio::sync::RwLock;
 
 // ------------------------------------------------------------------ routes
@@ -663,6 +671,8 @@ pub fn build_router(state: SharedState) -> Router {
         // Rust/WASM 前端产物（crates/ui → web/pkg/app.js + app_bg.wasm）。
         // 与 /mm 一样：白名单 + 磁盘优先 + 编译期嵌入兜底，不含敏感信息，不需鉴权。
         .route("/pkg/{file}", get(pkg_asset))
+        // RikkaHub 模型图标库（63 个 SVG/PNG，白名单 + 编译期嵌入）。
+        .route("/ai-icons/{file}", get(ai_icon_asset))
         .fallback(get(index))
         .layer(axum::middleware::from_fn(security_headers_guard))
         .layer(axum::middleware::from_fn_with_state(
@@ -689,7 +699,7 @@ async fn index(
     headers: HeaderMap,
     Query(q): Query<IndexQuery>,
 ) -> Response {
-    let html = match load_index() {
+    let base = match load_index_cached().await {
         Ok(h) => h,
         Err(e) => return server_error(format!("cannot load web/index.html: {e}")),
     };
@@ -697,26 +707,63 @@ async fn index(
     // 已带凭证的请求通过 check_auth 后才把 token 注入页面；未鉴权请求只拿到
     // 无凭据外壳，避免本机任意进程靠裸页 harvest 明文 token。
     let authed = check_auth(&headers, q.token.as_deref(), &state);
-    let html = if authed {
-        html.replace(
-            "<head>",
-            &format!("<head><script>window.__PARABLE_TOKEN={:?};</script>", state.token),
-        )
+    // 带 token 的 HTML 在本进程内是常量（state.token 一次启动不变），注入结果随
+    // 索引缓存一起留存，避免每请求 replace 整份 300KB HTML。
+    let final_html: String = if authed {
+        let mut lock = INDEX_CACHE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let c: &mut IndexCache = match &mut *lock {
+            Some(c) => c,
+            None => unreachable!("index cache loaded"),
+        };
+        if c.html_auth.is_none() {
+            c.html_auth = Some(base.replace(
+                "<head>",
+                &format!("<head><script>window.__PARABLE_TOKEN={:?};</script>", state.token),
+            ));
+        }
+        c.html_auth.clone().expect("auth html")
     } else {
-        html
+        base
     };
-    // 页面每次请求都是现读盘，绝不能被浏览器启发式缓存：
-    // 一旦拿到旧 JS，刷新也还是旧行为（侧聊逐段叠行就是这么来的）。
-    let mut resp = Html(html).into_response();
-    resp.headers_mut().insert(
+
+    let wants_gzip = accepts_gzip(&headers);
+    let (body, content_encoding): (Bytes, Option<&'static str>) = if wants_gzip {
+        (index_gz(authed, &state.token, &final_html), Some("gzip"))
+    } else {
+        (Bytes::from(final_html.into_bytes()), None)
+    };
+
+    // 页面每次请求都要拿最新 HTML，且响应体里带会话 token：保守保持
+    // `no-store, must-revalidate` + Pragma，不做 ETag/304（允许缓存反而可能把
+    // 带 token 的旧 HTML 留在浏览器磁盘缓存里）；这里只加 gzip 压缩减小传输体积。
+    let mut resp = (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        )],
+        body,
+    )
+        .into_response();
+    let h = resp.headers_mut();
+    if let Some(enc) = content_encoding {
+        h.insert(axum::http::header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    }
+    h.insert(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store, must-revalidate"),
     );
-    resp.headers_mut().insert(
+    h.insert(
         axum::http::header::PRAGMA,
         axum::http::HeaderValue::from_static("no-cache"),
     );
-    apply_html_security_headers(resp.headers_mut());
+    h.insert(
+        axum::http::header::VARY,
+        HeaderValue::from_static("Accept-Encoding"),
+    );
+    apply_html_security_headers(h);
     resp
 }
 
@@ -759,120 +806,354 @@ fn apply_html_security_headers(headers: &mut axum::http::HeaderMap) {
     );
 }
 
-fn load_index() -> std::io::Result<String> {
+/// index.html 的进程内缓存：磁盘优先、按 (mtime, len) 失效；未鉴权 HTML 与
+/// 注入 token 后的 HTML 各自缓存一份 gzip，避免每请求重压缩 300KB。
+struct IndexCache {
+    mtime: Option<SystemTime>,
+    len: u64,
+    base: String,
+    html_auth: Option<String>,
+    gz_anon: Option<Bytes>,
+    gz_auth: Option<Bytes>,
+    gz_auth_token: Option<String>,
+}
+
+static INDEX_CACHE: OnceLock<Mutex<Option<IndexCache>>> = OnceLock::new();
+
+async fn load_index_cached() -> std::io::Result<String> {
     // 桌面安装包不能依赖项目和 web/ 目录一定还在磁盘上；编译期嵌入一份
     // 兜底页面，开发时仍然优先读磁盘，改 HTML 刷新即可生效。
     const EMBEDDED: &str = include_str!("../../../web/index.html");
     let candidates = [
-        std::path::PathBuf::from("web/index.html"),
-        std::path::PathBuf::from("index.html"),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../web/index.html"),
+        PathBuf::from("web/index.html"),
+        PathBuf::from("index.html"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/index.html"),
     ];
-    for c in candidates {
-        if c.exists() {
-            return std::fs::read_to_string(c);
+    let disk_path = candidates.iter().find(|p| p.exists()).cloned();
+    let meta = disk_path.as_ref().and_then(|p| std::fs::metadata(p).ok());
+    let (mtime, len) = meta
+        .map(|m| (m.modified().ok(), m.len()))
+        .unwrap_or((None, 0));
+
+    let cache = INDEX_CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = guard.as_ref() {
+            if c.mtime == mtime && c.len == len {
+                return Ok(c.base.clone());
+            }
         }
     }
-    // 安装后的桌面壳没有源码目录，使用内置页面；这样 exe 是自包含的。
-    Ok(EMBEDDED.to_string())
+
+    let base: String = match disk_path {
+        Some(path) => {
+            // 冷读放在 spawn_blocking 上，避免把同步文件 IO 压在 async worker 线程；
+            // 命中缓存后不再碰磁盘。
+            let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path)).await;
+            match read {
+                Ok(Ok(s)) => s,
+                _ => EMBEDDED.to_string(),
+            }
+        }
+        None => EMBEDDED.to_string(),
+    };
+    *cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(IndexCache {
+        mtime,
+        len,
+        base: base.clone(),
+        html_auth: None,
+        gz_anon: None,
+        gz_auth: None,
+        gz_auth_token: None,
+    });
+    Ok(base)
+}
+
+/// 取 index 的 gzip 体：未鉴权版本全局共享；已鉴权版本按 token 缓存（本进程内
+/// token 是常量，不会跨会话串 token）。
+fn index_gz(authed: bool, token: &str, final_html: &str) -> Bytes {
+    let cache = INDEX_CACHE.get_or_init(|| Mutex::new(None));
+    let mut lock = cache.lock().unwrap_or_else(|p| p.into_inner());
+    let c: &mut IndexCache = match &mut *lock {
+        Some(c) => c,
+        None => unreachable!("index cache loaded"),
+    };
+    if authed {
+        if c.gz_auth.is_none() || c.gz_auth_token.as_deref() != Some(token) {
+            c.gz_auth = Some(gzip_bytes(final_html.as_bytes()));
+            c.gz_auth_token = Some(token.to_string());
+        }
+        c.gz_auth.clone().expect("auth gz")
+    } else {
+        if c.gz_anon.is_none() {
+            c.gz_anon = Some(gzip_bytes(final_html.as_bytes()));
+        }
+        c.gz_anon.clone().expect("anon gz")
+    }
+}
+
+// ------------------------------------------------------------- static assets
+
+/// 单个静态资源：MIME、磁盘相对路径、编译期嵌入兜底字节（零拷贝静态引用）。
+struct StaticAsset {
+    mime: &'static str,
+    rel: &'static str,
+    embedded: &'static [u8],
+}
+
+/// 进程内缓存的静态资源：磁盘优先，按 (mtime, len) 失效；ETag 与 gzip 体算一次后留存。
+#[derive(Clone)]
+struct CachedStatic {
+    mtime: Option<SystemTime>,
+    len: u64,
+    bytes: Bytes,
+    etag: String,
+    gz: Option<Bytes>,
+}
+
+static STATIC_CACHE: OnceLock<Mutex<HashMap<&'static str, CachedStatic>>> = OnceLock::new();
+
+fn pkg_asset_entry(file: &str) -> Option<&'static StaticAsset> {
+    match file {
+        "app.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/pkg/app.js",
+            embedded: include_bytes!("../../../web/pkg/app.js"),
+        }),
+        "app_bg.wasm" => Some(&StaticAsset {
+            mime: "application/wasm",
+            rel: "web/pkg/app_bg.wasm",
+            embedded: include_bytes!("../../../web/pkg/app_bg.wasm"),
+        }),
+        _ => None,
+    }
+}
+
+fn mm_asset_entry(file: &str) -> Option<&'static StaticAsset> {
+    match file {
+        "core.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/mm/core.js",
+            embedded: include_bytes!("../../../web/mm/core.js"),
+        }),
+        "canvas.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/mm/canvas.js",
+            embedded: include_bytes!("../../../web/mm/canvas.js"),
+        }),
+        "inspector.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/mm/inspector.js",
+            embedded: include_bytes!("../../../web/mm/inspector.js"),
+        }),
+        "ai.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/mm/ai.js",
+            embedded: include_bytes!("../../../web/mm/ai.js"),
+        }),
+        "app.js" => Some(&StaticAsset {
+            mime: "text/javascript; charset=utf-8",
+            rel: "web/mm/app.js",
+            embedded: include_bytes!("../../../web/mm/app.js"),
+        }),
+        "style.css" => Some(&StaticAsset {
+            mime: "text/css; charset=utf-8",
+            rel: "web/mm/style.css",
+            embedded: include_bytes!("../../../web/mm/style.css"),
+        }),
+        _ => None,
+    }
+}
+
+fn asset_candidates(rel: &str) -> [PathBuf; 2] {
+    [
+        PathBuf::from(rel),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel),
+    ]
+}
+
+/// 强 ETag：SHA-256 前 16 字节 hex，带引号（不使用弱缓存验证器）。
+fn strong_etag(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    let digest = h.finalize();
+    format!("\"{}\"", hex::encode(&digest[..16]))
+}
+
+fn gzip_bytes(raw: &[u8]) -> Bytes {
+    let mut encoder = GzEncoder::new(Vec::with_capacity(raw.len() / 4), Compression::best());
+    encoder.write_all(raw).expect("gzip write must succeed");
+    let out = encoder.finish().expect("gzip finish must succeed");
+    Bytes::from(out)
+}
+
+/// 请求是否接受 gzip（`Accept-Encoding` 含 gzip 令牌；不识别 br/deflate 之外的编码）。
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| {
+            s.split(',')
+                .any(|t| t.trim().eq_ignore_ascii_case("gzip"))
+        })
+        .unwrap_or(false)
+}
+
+/// `If-None-Match` 是否包含本资源的 ETag（兼容 `W/` 弱前缀与多 ETag 列表）。
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(',')
+                .map(|t| t.trim())
+                .any(|t| t.strip_prefix("W/").unwrap_or(t) == etag)
+        })
+        .unwrap_or(false)
+}
+
+/// 解析静态资源：磁盘优先 + 编译期嵌入兜底；按 (mtime, len) 命中进程内缓存。
+async fn resolve_static(entry: &StaticAsset) -> CachedStatic {
+    let cache = STATIC_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let candidates = asset_candidates(entry.rel);
+    let disk_path = candidates.iter().find(|p| p.exists()).cloned();
+    let meta = disk_path.as_ref().and_then(|p| std::fs::metadata(p).ok());
+    let (mtime, len) = meta
+        .map(|m| (m.modified().ok(), m.len()))
+        .unwrap_or((None, 0));
+
+    {
+        let guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(cached) = guard.get(entry.rel) {
+            if cached.mtime == mtime && cached.len == len {
+                return cached.clone();
+            }
+        }
+    }
+
+    let bytes: Bytes = match disk_path {
+        Some(path) => {
+            // 冷读走 spawn_blocking，不把同步读盘压在 async worker 上；缓存命中后不再读盘。
+            let read = tokio::task::spawn_blocking(move || std::fs::read(path)).await;
+            match read {
+                Ok(Ok(v)) => Bytes::from(v),
+                _ => Bytes::from_static(entry.embedded),
+            }
+        }
+        None => Bytes::from_static(entry.embedded),
+    };
+    let etag = strong_etag(&bytes);
+    let cached = CachedStatic {
+        mtime,
+        len,
+        bytes,
+        etag,
+        gz: None,
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(entry.rel, cached.clone());
+    cached
+}
+
+async fn serve_static(entry: &StaticAsset, headers: &HeaderMap) -> Response {
+    let cached = resolve_static(entry).await;
+
+    // 条件请求：ETag 命中 → 304，不带 body，保留 ETag / Cache-Control / Vary。
+    if if_none_match_matches(headers, &cached.etag) {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        let h = resp.headers_mut();
+        h.insert(
+            axum::http::header::ETAG,
+            HeaderValue::from_str(&cached.etag).expect("etag header value"),
+        );
+        h.insert(
+            axum::http::header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        );
+        h.insert(
+            axum::http::header::VARY,
+            HeaderValue::from_static("Accept-Encoding"),
+        );
+        return resp;
+    }
+
+    let wants_gzip = accepts_gzip(headers);
+    let body: Bytes;
+    let content_encoding: Option<&'static str>;
+    if wants_gzip {
+        let gz = {
+            let mut map = STATIC_CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let c = map.get_mut(entry.rel).expect("cached entry present");
+            if c.gz.is_none() {
+                c.gz = Some(gzip_bytes(&c.bytes));
+            }
+            c.gz.clone().expect("gz cached")
+        };
+        body = gz;
+        content_encoding = Some("gzip");
+    } else {
+        body = cached.bytes.clone();
+        content_encoding = None;
+    }
+
+    let mut resp = (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static(entry.mime),
+        )],
+        body,
+    )
+        .into_response();
+    let h = resp.headers_mut();
+    if let Some(enc) = content_encoding {
+        h.insert(axum::http::header::CONTENT_ENCODING, HeaderValue::from_static(enc));
+    }
+    h.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    h.insert(
+        axum::http::header::ETAG,
+        HeaderValue::from_str(&cached.etag).expect("etag header value"),
+    );
+    h.insert(
+        axum::http::header::VARY,
+        HeaderValue::from_static("Accept-Encoding"),
+    );
+    resp
 }
 
 /// Rust/WASM 前端产物：`app.js`（wasm-bindgen 胶水）与 `app_bg.wasm`（模块本体）。
 /// 白名单 + 磁盘优先 + 编译期嵌入兜底；未知文件 404，绝不回落成 index HTML。
-async fn pkg_asset(Path(file): Path<String>) -> Response {
-    let (mime, rel, body): (&str, &str, Vec<u8>) = match file.as_str() {
-        "app.js" => (
-            "text/javascript; charset=utf-8",
-            "web/pkg/app.js",
-            include_str!("../../../web/pkg/app.js").as_bytes().to_vec(),
-        ),
-        "app_bg.wasm" => (
-            "application/wasm",
-            "web/pkg/app_bg.wasm",
-            include_bytes!("../../../web/pkg/app_bg.wasm").to_vec(),
-        ),
-        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
-    };
-    let candidates = [
-        std::path::PathBuf::from(rel),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(rel),
-    ];
-    let bytes = candidates
-        .iter()
-        .find_map(|p| std::fs::read(p).ok())
-        .unwrap_or(body);
-    let mut resp = (
-        [(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(mime))],
-        bytes,
-    )
-        .into_response();
-    resp.headers_mut().insert(
-        axum::http::header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store, must-revalidate"),
-    );
-    resp
+async fn pkg_asset(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    match pkg_asset_entry(&file) {
+        Some(entry) => serve_static(entry, &headers).await,
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
 }
 
 /// 思维导图前端静态模块：白名单 + 磁盘优先 + 编译期嵌入兜底。
-async fn mm_asset(Path(file): Path<String>) -> Response {
-    let (mime, rel, embedded): (&str, &str, &str) = match file.as_str() {
-        "core.js" => (
-            "text/javascript; charset=utf-8",
-            "web/mm/core.js",
-            include_str!("../../../web/mm/core.js"),
-        ),
-        "canvas.js" => (
-            "text/javascript; charset=utf-8",
-            "web/mm/canvas.js",
-            include_str!("../../../web/mm/canvas.js"),
-        ),
-        "inspector.js" => (
-            "text/javascript; charset=utf-8",
-            "web/mm/inspector.js",
-            include_str!("../../../web/mm/inspector.js"),
-        ),
-        "ai.js" => (
-            "text/javascript; charset=utf-8",
-            "web/mm/ai.js",
-            include_str!("../../../web/mm/ai.js"),
-        ),
-        "app.js" => (
-            "text/javascript; charset=utf-8",
-            "web/mm/app.js",
-            include_str!("../../../web/mm/app.js"),
-        ),
-        "style.css" => (
-            "text/css; charset=utf-8",
-            "web/mm/style.css",
-            include_str!("../../../web/mm/style.css"),
-        ),
-        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
-    };
+async fn mm_asset(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    match mm_asset_entry(&file) {
+        Some(entry) => serve_static(entry, &headers).await,
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
+}
 
-    let candidates = [
-        std::path::PathBuf::from(rel),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(rel),
-    ];
-    let body = candidates
-        .iter()
-        .find_map(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| embedded.to_string());
-
-    let mut resp = (
-        [(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(mime))],
-        body,
-    )
-        .into_response();
-    resp.headers_mut().insert(
-        axum::http::header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store, must-revalidate"),
-    );
-    resp
+/// RikkaHub 模型/供应商图标：仅允许 `ai_icons_data` 白名单中的 63 个文件名。
+async fn ai_icon_asset(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    match crate::ai_icons_data::asset(&file) {
+        Some((mime, rel, embedded)) => {
+            let entry = StaticAsset { mime, rel, embedded };
+            serve_static(&entry, &headers).await
+        }
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
 }
 
 // ------------------------------------------------------------------ sse
@@ -1571,7 +1852,17 @@ mod regression {
 
     use super::*;
     use crate::config::Config;
+    use flate2::read::GzDecoder;
+    use std::io::Read;
     use std::sync::Arc as StdArc;
+
+    /// 解压 gzip 体（测试专用：服务端 gzip 必须能还原出原始字节）。
+    fn gunzip(data: &[u8]) -> Vec<u8> {
+        let mut dec = GzDecoder::new(data);
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out).expect("gunzip must succeed");
+        out
+    }
 
     /// 起一个真实的服务器（随机端口），返回 (base, token)。
     /// Start a server rooted at a scratch data home, so the test never
@@ -1676,7 +1967,7 @@ mod regression {
             "unknown /mm/* must not fall back to HTML, got {missing_ct:?}"
         );
 
-        // 首页本身仍应正常返回 HTML，并引用新的 /mm/* 模块。
+        // 首页本身仍应正常返回 HTML，并引用 /mm/* 样式与 /pkg/* WASM 产物。
         let idx = client.get(format!("{base}/")).send().await.unwrap();
         assert_eq!(idx.status(), 200);
         let idx_ct = idx
@@ -1686,7 +1977,149 @@ mod regression {
             .unwrap_or("")
             .to_ascii_lowercase();
         assert!(idx_ct.contains("text/html"), "index must stay HTML");
-        assert!(idx.text().await.unwrap().contains("/mm/app.js"));
+        let idx_html = idx.text().await.unwrap();
+        assert!(idx_html.contains("/mm/style.css"), "index must reference the mm stylesheet");
+        assert!(idx_html.contains("/pkg/app.js"), "index must reference the wasm bundle glue");
+    }
+
+    /// 静态资源（/pkg/*、/mm/*）：强 ETag 稳定、支持 If-None-Match → 304、
+    /// gzip 体可解压还原、Vary 头齐全；白名单外仍 404，不回落 index HTML。
+    #[tokio::test]
+    async fn static_asset_etag_conditional_and_gzip() {
+        let (base, _token) = spawn_server("static-assets").await;
+        let client = reqwest::Client::new();
+
+        // 1) 无协商头：200 + 强 ETag + no-cache + Vary: Accept-Encoding。
+        let first = client.get(format!("{base}/mm/core.js")).send().await.unwrap();
+        assert_eq!(first.status(), 200);
+        let etag = first
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .expect("ETag must be present")
+            .to_string();
+        assert!(
+            etag.starts_with('"') && etag.ends_with('"'),
+            "ETag must be a strong quoted validator: {etag}"
+        );
+        assert_eq!(
+            first
+                .headers()
+                .get(reqwest::header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        assert_eq!(
+            first
+                .headers()
+                .get(reqwest::header::VARY)
+                .and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+
+        // 2) ETag 稳定：再拿一次，值不变。
+        let second = client.get(format!("{base}/mm/core.js")).send().await.unwrap();
+        assert_eq!(
+            second
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok()),
+            Some(etag.as_str())
+        );
+
+        // 3) If-None-Match 命中 → 304：无 body，保留 ETag / Cache-Control / Vary。
+        let not_mod = client
+            .get(format!("{base}/mm/core.js"))
+            .header(reqwest::header::IF_NONE_MATCH, &etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(not_mod.status(), 304);
+        let nm_etag = not_mod
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let nm_cc = not_mod
+            .headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let nm_vary = not_mod
+            .headers()
+            .get(reqwest::header::VARY)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        assert!(not_mod.bytes().await.unwrap().is_empty());
+        assert_eq!(nm_etag, Some(etag.to_string()));
+        assert_eq!(nm_cc, Some("no-cache".to_string()));
+        assert_eq!(nm_vary, Some("Accept-Encoding".to_string()));
+
+        // 4) /pkg/* 同样下发 ETag；白名单外文件名必须 404。
+        let pkg = client.get(format!("{base}/pkg/app.js")).send().await.unwrap();
+        assert_eq!(pkg.status(), 200);
+        assert!(pkg.headers().get(reqwest::header::ETAG).is_some());
+        let missing = client.get(format!("{base}/pkg/evil.wasm")).send().await.unwrap();
+        assert_eq!(missing.status(), 404);
+
+        // 5) gzip：Accept-Encoding: gzip → Content-Encoding: gzip，解压后等于原文。
+        let raw = client.get(format!("{base}/mm/core.js")).send().await.unwrap();
+        let raw_body = raw.bytes().await.unwrap();
+        let gz = client
+            .get(format!("{base}/mm/core.js"))
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gz.status(), 200);
+        assert_eq!(
+            gz.headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        let gz_body = gz.bytes().await.unwrap();
+        assert_eq!(gunzip(&gz_body), raw_body.as_ref());
+    }
+
+    /// 首页：保守保持 no-store / Pragma: no-cache，同时 gzip 压缩可解压还原。
+    #[tokio::test]
+    async fn index_stays_no_store_and_gzips() {
+        let (base, _token) = spawn_server("index-gz").await;
+        let client = reqwest::Client::new();
+
+        let idx = client.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(idx.status(), 200);
+        let cc = idx
+            .headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .expect("Cache-Control must be present");
+        assert!(cc.contains("no-store"), "index must stay no-store, got {cc}");
+        assert_eq!(
+            idx.headers()
+                .get(reqwest::header::PRAGMA)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+
+        let gz = client
+            .get(format!("{base}/"))
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gz.status(), 200);
+        assert_eq!(
+            gz.headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        let html = String::from_utf8(gunzip(&gz.bytes().await.unwrap())).expect("utf8 html");
+        assert!(html.trim_start().to_ascii_lowercase().starts_with("<!doctype html"));
+        assert!(html.contains("/mm/style.css"));
+        assert!(html.contains("/pkg/app.js"));
     }
 
     #[tokio::test]

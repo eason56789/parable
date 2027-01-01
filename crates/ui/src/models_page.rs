@@ -26,6 +26,8 @@ crate::gcell!(mp_models: Vec<Value> = Vec::new());
 thread_local! {
     /// 供应商字段输入防抖定时器（对应旧 JS `mpDetail.tm`）。
     static MP_SAVE_TIMER: Cell<i32> = const { Cell::new(0) };
+    /// 供应商图标选择面板是否展开。
+    static MP_ICON_PICK: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 就地修改当前选中的供应商，并同步 `mp_prov` 与聊天选择器的 `MPROV` 副本。
@@ -107,6 +109,7 @@ fn encode_uri(s: &str) -> String {
 
 /// Legacy `openSet(t)` — open the settings modal on the given tab.
 pub fn open_set(t: &str) {
+    MP_ICON_PICK.with(|c| c.set(false));
     let tab = if t.is_empty() { "g" } else { t };
     crate::settings_core::set_tab(tab.to_string());
     // settings_core owns the shared `tab`; nav()/panel() re-render the shell + page.
@@ -129,6 +132,7 @@ pub fn open_set(t: &str) {
 
 /// Legacy `closeSet` — close the settings modal.
 pub fn close_set() {
+    MP_ICON_PICK.with(|c| c.set(false));
     // legacy clearVPoll(): stop the voice-status poller (voice module owns its timers).
     if let Some(m) = dom::by_id("modal") {
         dom::rm_cls(&m, "open");
@@ -188,26 +192,59 @@ pub async fn load_providers() {
     }
 }
 
-fn icon_bg(p: &Value) -> (String, String) {
-    let bg = vstr(p, "color");
-    let bg = if bg.is_empty() { "#4d6bfe".to_string() } else { bg };
-    let ic = vstr(p, "icon");
-    let ic = if ic.is_empty() { "S".to_string() } else { ic };
-    (bg, ic)
+/// 供应商图标选择面板：自动匹配 + 全部导入的 RikkaHub 图标。
+fn icon_picker_html(p: &Value) -> String {
+    let cur = vstr(p, "icon");
+    let cur_trim = cur.trim();
+    let auto_on = !crate::ai_icons::is_library_icon(cur_trim);
+    let auto_badge = crate::ai_icons::provider_badge(p, "", "");
+    let auto_label = i18n::t("mp_icon_auto");
+    let mut grid = format!(
+        "<button type=\"button\" class=\"icpk-it{}\" data-icpick=\"__auto__\" data-iclabel=\"{}\" title=\"{}\"><span class=\"icpk-ic\">{}</span><span class=\"icpk-l\">{}</span></button>",
+        if auto_on { " on" } else { "" },
+        esc(&format!("{auto_label} 自动匹配 auto")),
+        esc(&auto_label),
+        auto_badge,
+        esc(&auto_label),
+    );
+    for (file, label) in crate::ai_icons_data::CATALOG {
+        let on = if cur_trim == *file { " on" } else { "" };
+        let search = format!("{label} {file}").to_lowercase();
+        let badge = crate::ai_icons::library_badge(file);
+        grid.push_str(&format!(
+            "<button type=\"button\" class=\"icpk-it{}\" data-icpick=\"{}\" data-iclabel=\"{}\" title=\"{}\"><span class=\"icpk-ic\">{}</span><span class=\"icpk-l\">{}</span></button>",
+            on,
+            esc(file),
+            esc(&search),
+            esc(label),
+            badge,
+            esc(label),
+        ));
+    }
+    format!(
+        "<div class=\"icpk\" id=\"icpk\">\
+         <div class=\"icpk-h\"><b>{}</b><span class=\"icpk-n\">RikkaHub · {}</span>\
+         <button type=\"button\" class=\"ib icpk-x\" data-icpkclose=\"1\" title=\"{}\">×</button></div>\
+         <input class=\"mp-in icpk-q\" data-icpksearch=\"1\" placeholder=\"{}\" spellcheck=\"false\" autocomplete=\"off\">\
+         <div class=\"icpk-grid\">{grid}</div></div>",
+        esc(&i18n::t("mp_icon_pick")),
+        crate::ai_icons_data::CATALOG.len(),
+        esc(&i18n::t("close")),
+        esc(&i18n::t("mp_icon_search")),
+    )
 }
 
 /// Legacy `mpRow(p)`.
 fn mp_row(p: &Value) -> String {
     let sel = mp_sel().unwrap_or_default();
     let on = if vstr(p, "id") == sel { " on" } else { "" };
-    let (bg, ic) = icon_bg(p);
+    let badge = crate::ai_icons::provider_badge(p, "", "");
     let enabled = vbool(p, "enabled", true);
     let dot = if enabled { "on" } else { "off" };
     format!(
-        "<button class=\"mp-item{on}\" data-mpsel=\"{}\"><span class=\"mp-ic\" style=\"background:{}\">{}</span><b>{}</b><span class=\"mp-dot {}\"></span></button>",
+        "<button class=\"mp-item{on}\" data-mpsel=\"{}\">{}<b>{}</b><span class=\"mp-dot {}\"></span></button>",
         esc(&vstr(p, "id")),
-        esc(&bg),
-        esc(&ic),
+        badge,
         esc(&mp_name(p)),
         dot
     )
@@ -270,8 +307,17 @@ pub fn mp_detail() {
 
     // OpenCode 免费通道：匿名可用，Base URL / API Key 都没有意义，隐藏这两个字段。
     let is_free = vstr(&p, "api") == "opencode-free";
-    let (bg, ic) = icon_bg(&p);
     let enabled = vbool(&p, "enabled", true);
+    let picker_open = MP_ICON_PICK.with(|c| c.get());
+    let icon_btn = crate::ai_icons::provider_badge(
+        &p,
+        if picker_open { " mp-icbtn on" } else { " mp-icbtn" },
+        &format!(
+            "data-mpicpick=\"1\" role=\"button\" tabindex=\"0\" title=\"{}\"",
+            esc(&i18n::t("mp_icon_change"))
+        ),
+    );
+    let picker = if picker_open { icon_picker_html(&p) } else { String::new() };
 
     let base_field = if is_free {
         String::new()
@@ -314,12 +360,12 @@ pub fn mp_detail() {
 
     let html = format!(
         "<div class=\"mp-ph\">\
-            <span class=\"mp-ic\" style=\"background:{}\">{}</span>\
+            {icon_btn}\
             <h3 id=\"mpname\">{}</h3>{free_badge}\
             <button class=\"ib\" data-mpren title=\"{}\">{}</button>\
             <button class=\"ib danger\" data-mppdel=\"1\" title=\"{}\">{}</button>\
             <button class=\"tg{}\" data-mpp=\"1\" title=\"{}\"></button>\
-        </div>\
+        </div>{picker}\
         {base_field}\
         <div class=\"mp-field\"><label>{}</label>\
             <select class=\"mp-in\" data-mpf=\"api\">{api_options}</select></div>\
@@ -334,8 +380,6 @@ pub fn mp_detail() {
             <button class=\"mp-up\" data-mpup=\"1\">{}</button>\
             <button data-mpaddm=\"1\">{}</button></div>\
             <div class=\"mp-rows\">{rows}</div></div>",
-        esc(&bg),
-        esc(&ic),
         esc(&mp_name(&p)),
         i18n::t("mp_rename"),
         icons::ic("edit"),
@@ -535,10 +579,7 @@ pub fn mp_open_editor(idx: i32) {
         let kh = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = kh.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov);
         })
@@ -829,10 +870,7 @@ pub fn mp_pick_upstream(list: Vec<Value>) {
         let kh = key_holder.clone();
         Rc::new(move || {
             if let Some(k) = kh.borrow_mut().take() {
-                let _ = dom::doc().remove_event_listener_with_callback(
-                    "keydown",
-                    k.as_ref().unchecked_ref(),
-                );
+                let _ = dom::doc_off("keydown", k.as_ref());
             }
             dom::remove(&ov);
         })
@@ -1271,8 +1309,41 @@ fn on_sp_click(ev: web_sys::Event) {
 
     if let Some(sel) = g("[data-mpsel]") {
         set_mp_sel(Some(dom::data(&sel, "mpsel")));
+        MP_ICON_PICK.with(|c| c.set(false));
         mp_list();
         mp_detail();
+        return;
+    }
+
+    if g("[data-mpicpick]").is_some() {
+        MP_ICON_PICK.with(|c| c.set(!c.get()));
+        mp_detail();
+        return;
+    }
+
+    if g("[data-icpkclose]").is_some() {
+        MP_ICON_PICK.with(|c| c.set(false));
+        mp_detail();
+        return;
+    }
+
+    if let Some(icb) = g("[data-icpick]") {
+        let picked = dom::data(&icb, "icpick");
+        let new_icon = if picked == "__auto__" { String::new() } else { picked };
+        let local_icon = new_icon.clone();
+        update_local_provider(move |p| {
+            p["icon"] = json!(local_icon);
+        });
+        MP_ICON_PICK.with(|c| c.set(false));
+        if let Some(p) = mp_cur() {
+            let pid = vstr(&p, "id");
+            push_provider(json!({ "id": pid, "icon": new_icon }));
+        }
+        mp_list();
+        mp_detail();
+        if dom::by_id("mm").is_some() {
+            crate::settings_core::render_mm();
+        }
         return;
     }
 
@@ -1428,6 +1499,7 @@ fn on_sp_click(ev: web_sys::Event) {
     }
 
     if g("[data-mpaddp]").is_some() {
+        MP_ICON_PICK.with(|c| c.set(false));
         let id = format!("p{}", dom::now_ms() as i64);
         let id2 = id.clone();
         let body = json!({
@@ -1472,6 +1544,14 @@ fn on_sp_input(ev: web_sys::Event) {
         return;
     }
     let Some(target) = dom::target_el(&ev) else { return };
+    if dom::closest(&target, "[data-icpksearch]").is_some() {
+        let q = dom::val(&target).trim().to_lowercase();
+        for it in dom::qsa(".icpk-it") {
+            let label = dom::data(&it, "iclabel").to_lowercase();
+            dom::set_hidden(&it, !q.is_empty() && !label.contains(&q));
+        }
+        return;
+    }
     let Some(f) = dom::closest(&target, "[data-mpf]") else { return };
     let k = dom::data(&f, "mpf");
     if k.is_empty() {
